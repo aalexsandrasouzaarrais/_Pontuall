@@ -6,6 +6,7 @@ import {
   isBannerDismissed,
   getDismissalExpiryTimestamp,
   requestPwaInstall,
+  shouldShowInstallBanner,
 } from '@/lib/pwa';
 
 describe('PWA Helpers', () => {
@@ -99,6 +100,82 @@ describe('PWA Helpers', () => {
   describe('requestPwaInstall', () => {
     it('falls back to opening the install guide when browser prompt is unavailable', async () => {
       await expect(requestPwaInstall()).resolves.toBe('guide');
+    });
+  });
+
+  describe('shouldShowInstallBanner', () => {
+    it('returns false on desktop viewports even when installable, iOS, or guide is forced', () => {
+      expect(
+        shouldShowInstallBanner({
+          isMobile: false,
+          isInstalled: false,
+          isDismissed: false,
+          canPromptInstall: true,
+          isIos: true,
+          forceShowGuide: true,
+        })
+      ).toBe(false);
+    });
+
+    it('returns true on mobile when install prompt or iOS is available and banner is not dismissed or installed', () => {
+      expect(
+        shouldShowInstallBanner({
+          isMobile: true,
+          isInstalled: false,
+          isDismissed: false,
+          canPromptInstall: true,
+          isIos: false,
+          forceShowGuide: false,
+        })
+      ).toBe(true);
+
+      expect(
+        shouldShowInstallBanner({
+          isMobile: true,
+          isInstalled: false,
+          isDismissed: false,
+          canPromptInstall: false,
+          isIos: true,
+          forceShowGuide: false,
+        })
+      ).toBe(true);
+    });
+
+    it('returns false on mobile when already installed or dismissed without forced guide', () => {
+      expect(
+        shouldShowInstallBanner({
+          isMobile: true,
+          isInstalled: true,
+          isDismissed: false,
+          canPromptInstall: true,
+          isIos: false,
+          forceShowGuide: true,
+        })
+      ).toBe(false);
+
+      expect(
+        shouldShowInstallBanner({
+          isMobile: true,
+          isInstalled: false,
+          isDismissed: true,
+          canPromptInstall: true,
+          isIos: true,
+          forceShowGuide: false,
+        })
+      ).toBe(false);
+    });
+
+    it('returns true on mobile when forceShowGuide is active and app is not installed, even if dismissed', () => {
+      expect(
+        shouldShowInstallBanner({
+          isMobile: true,
+          isInstalled: false,
+          isDismissed: true,
+          canPromptInstall: false,
+          isIos: false,
+          forceShowGuide: true,
+        })
+      ).toBe(true);
     });
   });
 });
