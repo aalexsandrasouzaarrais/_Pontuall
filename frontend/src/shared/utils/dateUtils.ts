@@ -41,19 +41,30 @@ export function formatTime(timeStr: string): string {
   return timeStr;
 }
 
-export function calculateShiftDurationHours(startTime: string, endTime: string, breakMinutes: number = 0): number {
+/** Calcula a duração prevista do turno em minutos inteiros exatos (suporta virada de meia-noite). */
+export function calculateShiftDurationMinutes(
+  startTime?: string,
+  endTime?: string,
+  breakMinutes: number = 0
+): number {
   if (!startTime || !endTime) return 0;
   const [startH, startM] = startTime.split(':').map(Number);
   const [endH, endM] = endTime.split(':').map(Number);
-  
-  let startMinutes = startH * 60 + startM;
+  if (isNaN(startH) || isNaN(startM) || isNaN(endH) || isNaN(endM)) return 0;
+
+  const startMinutes = startH * 60 + startM;
   let endMinutes = endH * 60 + endM;
-  
+
   if (endMinutes < startMinutes) {
     endMinutes += 24 * 60;
   }
-  
-  const totalMinutes = endMinutes - startMinutes - breakMinutes;
+
+  const safeBreak = Number.isFinite(breakMinutes) && breakMinutes > 0 ? breakMinutes : 0;
+  return Math.max(0, endMinutes - startMinutes - safeBreak);
+}
+
+export function calculateShiftDurationHours(startTime: string, endTime: string, breakMinutes: number = 0): number {
+  const totalMinutes = calculateShiftDurationMinutes(startTime, endTime, breakMinutes);
   return Math.max(0, Math.round((totalMinutes / 60) * 10) / 10);
 }
 
@@ -71,19 +82,23 @@ export function hoursToMinutes(hours: number): number {
   return Math.round(hours * 60);
 }
 
-/** Calcula os minutos reais trabalhados entre entrada e saída */
+/** Calcula os minutos reais trabalhados entre entrada e saída (suporta virada de meia-noite e pausa CLT) */
 export function calculatePunchDurationMinutes(checkInTime?: string, checkOutTime?: string, breakMinutes: number = 0): number {
   if (!checkInTime || !checkOutTime) return 0;
   const [inH, inM] = checkInTime.split(':').map(Number);
   const [outH, outM] = checkOutTime.split(':').map(Number);
   if (isNaN(inH) || isNaN(inM) || isNaN(outH) || isNaN(outM)) return 0;
-  
-  let inMinutes = inH * 60 + inM;
+
+  const inMinutes = inH * 60 + inM;
   let outMinutes = outH * 60 + outM;
   if (outMinutes < inMinutes) {
     outMinutes += 24 * 60;
   }
-  return Math.max(0, outMinutes - inMinutes - breakMinutes);
+
+  const rawDiff = outMinutes - inMinutes;
+  const safeBreak = Number.isFinite(breakMinutes) && breakMinutes > 0 ? breakMinutes : 0;
+  const netMinutes = safeBreak > 0 && rawDiff > safeBreak + 60 ? rawDiff - safeBreak : rawDiff;
+  return Math.max(0, netMinutes);
 }
 
 export interface PunchToleranceResult {
@@ -117,9 +132,23 @@ export function evaluatePunchTolerance(
 
   const [sH, sM] = scheduledTime.split(':').map(Number);
   const [aH, aM] = actualTime.split(':').map(Number);
+  if (isNaN(sH) || isNaN(sM) || isNaN(aH) || isNaN(aM)) {
+    return {
+      isOntime: true,
+      isLate: false,
+      isEarly: false,
+      isOvertime: false,
+      isEarlyLeave: false,
+      diffMinutes: 0,
+      message: 'No horário',
+    };
+  }
+
   const scheduledMin = sH * 60 + sM;
   const actualMin = aH * 60 + aM;
-  const diff = actualMin - scheduledMin;
+  let diff = actualMin - scheduledMin;
+  if (diff > 720) diff -= 24 * 60;
+  if (diff < -720) diff += 24 * 60;
 
   if (type === 'entrada') {
     if (diff > toleranceMinutes) {

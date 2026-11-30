@@ -118,8 +118,10 @@ export function evaluateServerEntryTolerance(
   const schedMins = parseMins(scheduledStart);
   const actualMins = parseMins(serverTimeHHMM);
   if (schedMins === null || actualMins === null) return 'present';
-  const diff = actualMins - schedMins;
-  return diff > toleranceMinutes && diff < 720 ? 'late' : 'present';
+  let diff = actualMins - schedMins;
+  if (diff > 720) diff -= 1440;
+  if (diff < -720) diff += 1440;
+  return diff > toleranceMinutes ? 'late' : 'present';
 }
 
 export function isUuid(value: unknown): value is string {

@@ -27,11 +27,15 @@ import { getWeekDates,
   getTodayDateString,
   formatMinutesToHoursString,
   hoursToMinutes,
-  calculatePunchDurationMinutes,
   evaluatePunchTolerance,
   isShiftPast24hWithoutPunch, formatDateBR, addDaysLocal, toLocalDateString, normalizeDateToISO } from '@/shared/utils/dateUtils';
 import { ReminderDetailModal } from './ReminderDetailModal';
-import { selectActiveTodayShift, isDirectionalForgetfulnessMatch } from '@/shared/utils/attendanceUtils';
+import {
+  selectActiveTodayShift,
+  isDirectionalForgetfulnessMatch,
+  isTimeDeviationJustification,
+  computeShiftAttendanceMetrics,
+} from '@/shared/utils/attendanceUtils';
 import { getCurrentCoordinates, reverseGeocode, validateGeofence, calculateHaversineDistance } from '@/shared/utils/geolocation';
 import { findWorkplaceByName, getStoredWorkplaces } from '@/shared/services/workplaceService';
 import { supabase } from '@/shared/services/supabase';
@@ -147,21 +151,33 @@ export const EmployeeMainView: React.FC<EmployeeMainViewProps> = ({
     s => currentWeekDateStrings.includes(s.date)
   );
 
-  // 1. Atestados homologados: considera tanto os turnos marcados como 'justified' quanto justificativas homologadas da semana
-  const weeklyApprovedJustifications = (justifications || []).filter(j => {
+  // 1. Atestados homologados: considera apenas abonos de ausência integral (exclui justificativas de atraso/HE/esquecimento)
+  const isAbsenceApprovedJustification = (j: AbsenceJustification) => {
     const isApproved = j.status === 'approved' || (j as any).Tpo_Status === 'approved';
+    if (!isApproved) return false;
+    return !isTimeDeviationJustification({
+      reason: j.reason || (j as any).Des_Motivo,
+      justificationType: (j as any).justificationType || (j as any).Tpo_Justificativa,
+    });
+  };
+
+  const weeklyApprovedJustifications = (justifications || []).filter(j => {
+    if (!isAbsenceApprovedJustification(j)) return false;
     const isThisEmp = !j.employeeId || j.employeeId === employee.id;
-    const jDate = (j.date || (j as any).Dta_Ausencia || '').slice(0, 10);
-    const isThisWeek = currentWeekDateStrings.includes(jDate);
-    return isApproved && isThisEmp && isThisWeek;
+    const jDate = normalizeDateToISO(j.date || (j as any).Dta_Ausencia || '');
+    const isThisWeek = Boolean(jDate) && currentWeekDateStrings.includes(jDate);
+    return isThisEmp && isThisWeek;
   });
 
   const justifiedShifts = weeklyShifts.filter(s => {
+    // Dia efetivamente trabalhado nunca vira atestado mesmo que tenha justificativa de HE/atraso aprovada
+    if (s.checkInTime || s.checkOutTime) return false;
     if (s.attendanceStatus === 'justified') return true;
+    const shiftIso = normalizeDateToISO(s.date);
     return (justifications || []).some(j => {
-      const isApproved = j.status === 'approved' || (j as any).Tpo_Status === 'approved';
-      const jDate = (j.date || (j as any).Dta_Ausencia || '').slice(0, 10);
-      return isApproved && (j.shiftId === s.id || ((!j.employeeId || j.employeeId === employee.id) && jDate === s.date));
+      if (!isAbsenceApprovedJustification(j)) return false;
+      const jDate = normalizeDateToISO(j.date || (j as any).Dta_Ausencia || '');
+      return j.shiftId === s.id || ((!j.employeeId || j.employeeId === employee.id) && Boolean(jDate) && jDate === shiftIso);
     });
   });
 
@@ -439,9 +455,15 @@ export const EmployeeMainView: React.FC<EmployeeMainViewProps> = ({
     // B) Turnos do colaborador (empShifts) para detectar Faltas (>24h sem ponto), ou se não há dbPunches
     empShifts.forEach(shift => {
       const matchingJust = (justifications || []).find(j => {
-        const jDate = (j.date || (j as any).Dta_Ausencia || '').slice(0, 10);
+        if (isTimeDeviationJustification({
+          reason: j.reason || (j as any).Des_Motivo,
+          justificationType: (j as any).justificationType || (j as any).Tpo_Justificativa,
+        })) {
+          return false;
+        }
+        const jDate = normalizeDateToISO(j.date || (j as any).Dta_Ausencia || '');
         const isThisEmp = !j.employeeId || j.employeeId === employee.id;
-        return isThisEmp && (j.shiftId === shift.id || jDate === shift.date);
+        return isThisEmp && (j.shiftId === shift.id || (Boolean(jDate) && jDate === normalizeDateToISO(shift.date)));
       });
       const justStatus = matchingJust?.status || (matchingJust as any)?.Tpo_Status;
 
@@ -621,36 +643,58 @@ export const EmployeeMainView: React.FC<EmployeeMainViewProps> = ({
     return occurrences;
   }, [occurrences, historyFilter]);
 
-  // 4. Carga Horária: minutos reais das batidas + abono integral de atestados homologados
+  // 4. Carga Horária: minutos reais exatos das batidas + homologações + abono integral de atestados
+  const yesterdayStr = toLocalDateString(addDaysLocal(new Date(), -1));
   let totalWorkedMinutes = weeklyShifts.reduce((acc, s) => {
-    // Atestado médico homologado abona a jornada prevista integral
-    const isJustified = justifiedShifts.some(js => js.id === s.id);
-    if (isJustified) {
-      const scheduledHours = calculateShiftDurationHours(s.startTime, s.endTime, s.breakMinutes);
-      return acc + hoursToMinutes(scheduledHours);
-    }
-
-    // Se possui entrada e saída: calcula duração real das batidas
-    if (s.checkInTime && s.checkOutTime) {
-      return acc + calculatePunchDurationMinutes(s.checkInTime, s.checkOutTime, s.breakMinutes);
-    }
-
-    // Se possui apenas entrada hoje (turno em andamento): calcula tempo decorrido até agora
-    if (s.checkInTime && !s.checkOutTime && s.date === todayStr) {
+    // Turno em andamento hoje (ou turno noturno iniciado ontem e ainda em aberto após meia-noite)
+    if (s.checkInTime && !s.checkOutTime && (s.date === todayStr || s.date === yesterdayStr)) {
       const [inH, inM] = s.checkInTime.split(':').map(Number);
-      const inMinutes = inH * 60 + inM;
-      const currentMin = currentTime.getHours() * 60 + currentTime.getMinutes();
-      const elapsed = Math.max(0, currentMin - inMinutes);
-      return acc + elapsed;
+      if (!isNaN(inH) && !isNaN(inM)) {
+        const inMinutes = inH * 60 + inM;
+        const currentMin = currentTime.getHours() * 60 + currentTime.getMinutes();
+        if (s.date === todayStr) {
+          let elapsed = currentMin - inMinutes;
+          if (elapsed < -720) elapsed += 24 * 60;
+          return acc + Math.max(0, elapsed);
+        }
+        // Turno noturno de ontem ainda em aberto na madrugada de hoje
+        const isOvernightShift = Boolean(s.startTime && s.endTime && s.endTime < s.startTime);
+        if (isOvernightShift) {
+          const elapsed = (24 * 60 - inMinutes) + currentMin;
+          if (elapsed > 0 && elapsed <= 16 * 60) {
+            return acc + elapsed;
+          }
+        }
+      }
+      return acc;
     }
 
-    // Fallback: se status for presente mas sem horas registradas
-    if (s.attendanceStatus === 'present' || s.attendanceStatus === 'late') {
-      const scheduledHours = calculateShiftDurationHours(s.startTime, s.endTime, s.breakMinutes);
-      return acc + hoursToMinutes(scheduledHours);
-    }
+    const shiftIso = normalizeDateToISO(s.date);
+    const shiftJusts = (justifications || [])
+      .filter(j => {
+        const isThisEmp = !j.employeeId || j.employeeId === employee.id;
+        const jDate = normalizeDateToISO(j.date || (j as any).Dta_Ausencia || '');
+        return isThisEmp && (j.shiftId === s.id || (Boolean(jDate) && jDate === shiftIso));
+      })
+      .map(j => ({
+        status: j.status || (j as any).Tpo_Status,
+        reason: j.reason || (j as any).Des_Motivo,
+        justificationType: (j as any).justificationType || (j as any).Tpo_Justificativa,
+      }));
 
-    return acc;
+    const metrics = computeShiftAttendanceMetrics({
+      startTime: s.startTime,
+      endTime: s.endTime,
+      breakMinutes: s.breakMinutes,
+      checkInTime: s.checkInTime,
+      checkOutTime: s.checkOutTime,
+      attendanceStatus: s.attendanceStatus,
+      notes: s.notes,
+      isPast24h: isShiftPast24hWithoutPunch(s),
+      justifications: shiftJusts,
+    });
+
+    return acc + metrics.workedMinutes;
   }, 0);
 
   // Se houver atestado homologado sem turno cadastrado na escala, abona jornada padrão (ex: 8h)

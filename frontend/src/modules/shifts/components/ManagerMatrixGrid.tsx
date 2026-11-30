@@ -71,8 +71,8 @@ import {
 import { EmployeesManagementView } from '@/modules/manager/components/EmployeesManagementView';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
 import { DeleteShiftsModal } from './DeleteShiftsModal';
-import { addDaysLocal, startOfWeekMonday, toLocalDateString, getTodayDateString, formatDateBR, normalizeDateToISO, isShiftPast24hWithoutPunch, evaluatePunchTolerance, parseDateSortTimestamp, matchesDateSearchQuery } from '@/shared/utils/dateUtils';
-import { resolveAttendanceReportStatusAndObs } from '@/shared/utils/attendanceUtils';
+import { addDaysLocal, startOfWeekMonday, toLocalDateString, getTodayDateString, formatDateBR, normalizeDateToISO, isShiftPast24hWithoutPunch, evaluatePunchTolerance, parseDateSortTimestamp, matchesDateSearchQuery, formatMinutesToHoursString } from '@/shared/utils/dateUtils';
+import { computeShiftAttendanceMetrics, consolidateAttendanceMetrics } from '@/shared/utils/attendanceUtils';
 import { showPolishedToast } from '@/components/ui/halo-toast';
 import {
   ReminderItem,
@@ -1782,40 +1782,61 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     };
   }, [activeTab, employees]);
 
-  const reportRows = useMemo(() => {
-    if (shifts && shifts.length > 0) {
-      const cutoff60 = toLocalDateString(addDaysLocal(new Date(), -60));
-      return shifts
-        .filter(s => !s.date || normalizeDateToISO(s.date) >= cutoff60)
-        .map(rawShift => {
-        // Mescla batidas ao vivo do banco caso o estado local ainda não tenha recebido a saída
-        let s = rawShift;
-        if (livePunches.length > 0 && (!s.checkInTime || !s.checkOutTime)) {
-          const matching = livePunches.filter(p => {
-            if (p.Idf_Turno) return p.Idf_Turno === s.id;
-            if (p.Idf_Colaborador === s.employeeId && p.Dta_Hora_Registro) {
-              const dt = new Date(p.Dta_Hora_Registro);
-              const localIso = !isNaN(dt.getTime()) ? toLocalDateString(dt) : p.Dta_Hora_Registro.slice(0, 10);
-              return localIso === normalizeDateToISO(s.date);
-            }
-            return false;
-          });
-          if (matching.length > 0) {
-            const inRec = matching.find(p => p.Tpo_Registro?.toLowerCase() === 'entrada') || matching[0];
-            const outRec = [...matching].reverse().find(p => p.Tpo_Registro?.toLowerCase() === 'saida');
-            const fmtTime = (rec: any) => {
-              const dt = new Date(rec.Dta_Hora_Registro);
-              if (isNaN(dt.getTime())) return undefined;
-              return `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
-            };
-            s = {
-              ...s,
-              checkInTime: s.checkInTime || (inRec ? fmtTime(inRec) : undefined),
-              checkOutTime: s.checkOutTime || (outRec && outRec !== inRec ? fmtTime(outRec) : undefined),
-            };
-          }
+  const mergedShifts = useMemo(() => {
+    if (!shifts || shifts.length === 0) return [];
+    if (livePunches.length === 0) return shifts;
+    return shifts.map(rawShift => {
+      if (rawShift.checkInTime && rawShift.checkOutTime) return rawShift;
+      const matching = livePunches.filter(p => {
+        if (p.Idf_Turno) return p.Idf_Turno === rawShift.id;
+        if (p.Idf_Colaborador === rawShift.employeeId && p.Dta_Hora_Registro) {
+          const dt = new Date(p.Dta_Hora_Registro);
+          const localIso = !isNaN(dt.getTime()) ? toLocalDateString(dt) : p.Dta_Hora_Registro.slice(0, 10);
+          return localIso === normalizeDateToISO(rawShift.date);
         }
+        return false;
+      });
+      if (matching.length === 0) return rawShift;
+      const inRec = matching.find(p => p.Tpo_Registro?.toLowerCase() === 'entrada') || matching[0];
+      const outRec = [...matching].reverse().find(p => p.Tpo_Registro?.toLowerCase() === 'saida');
+      const fmtTime = (rec: any) => {
+        const dt = new Date(rec.Dta_Hora_Registro);
+        if (isNaN(dt.getTime())) return undefined;
+        return `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+      };
+      return {
+        ...rawShift,
+        checkInTime: rawShift.checkInTime || (inRec ? fmtTime(inRec) : undefined),
+        checkOutTime: rawShift.checkOutTime || (outRec && outRec !== inRec ? fmtTime(outRec) : undefined),
+      };
+    });
+  }, [shifts, livePunches]);
 
+  const evaluateShiftMetrics = React.useCallback((s: Shift) => {
+    const shiftIso = s.date ? normalizeDateToISO(s.date) : '';
+    const shiftJusts = (justifications || []).filter(j =>
+      (j.shiftId && j.shiftId === s.id) ||
+      (j.employeeId === s.employeeId && j.date && shiftIso && normalizeDateToISO(j.date) === shiftIso)
+    );
+    return computeShiftAttendanceMetrics({
+      startTime: s.startTime,
+      endTime: s.endTime,
+      breakMinutes: s.breakMinutes,
+      checkInTime: s.checkInTime,
+      checkOutTime: s.checkOutTime,
+      attendanceStatus: s.attendanceStatus,
+      notes: s.notes,
+      isPast24h: isShiftPast24hWithoutPunch(s),
+      justifications: shiftJusts,
+    });
+  }, [justifications]);
+
+  const reportRows = useMemo(() => {
+    if (mergedShifts.length > 0) {
+      const cutoff60 = toLocalDateString(addDaysLocal(new Date(), -60));
+      return mergedShifts
+        .filter(s => !s.date || normalizeDateToISO(s.date) >= cutoff60)
+        .map(s => {
         const emp = employees.find(e => e.id === s.employeeId);
         const hasRealExit = Boolean(s.checkOutTime);
 
@@ -1835,106 +1856,28 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
             : `${Math.round(s.checkOutLocation.distanceMeters)} m`;
         }
 
-        let scheduledMin = 0;
-        let scheduledHoursFormatted = '—';
-        if (s.startTime && s.endTime) {
-          const [sInH, sInM] = s.startTime.split(':').map(Number);
-          const [sOutH, sOutM] = s.endTime.split(':').map(Number);
-          let diff = (sOutH * 60 + sOutM) - (sInH * 60 + sInM);
-          if (diff < 0) diff += 24 * 60;
-          if (s.breakMinutes) diff = Math.max(0, diff - s.breakMinutes);
-          scheduledMin = diff;
-          const sH = Math.floor(diff / 60);
-          const sM = diff % 60;
-          scheduledHoursFormatted = `${sH}h${sM > 0 ? ` ${sM}m` : ''}`;
-        }
-
-        let workedMin = 0;
-        let calculatedHours = '—';
-        if (s.checkInTime && hasRealExit) {
-          const [inH, inM] = s.checkInTime.split(':').map(Number);
-          const [outH, outM] = s.checkOutTime!.split(':').map(Number);
-          let diffMin = (outH * 60 + outM) - (inH * 60 + inM);
-          if (diffMin < 0) diffMin += 24 * 60;
-          if (s.breakMinutes && diffMin > s.breakMinutes + 60) {
-            diffMin = Math.max(0, diffMin - s.breakMinutes);
-          }
-          workedMin = diffMin;
-          const h = Math.floor(diffMin / 60);
-          const m = diffMin % 60;
-          calculatedHours = diffMin === 0 ? '< 1m' : `${h}h${m > 0 ? ` ${m}m` : ''}`;
-        } else if (s.checkInTime && !hasRealExit) {
-          calculatedHours = 'Em andamento';
-        } else if (!s.checkInTime) {
-          calculatedHours = '0h';
-        }
-
-        let apuracaoSaldo = 'Regular';
-        let apuracaoKind: 'overtime' | 'deficit' | 'regular' | 'falta' | 'pending' = 'regular';
-
-        if (!s.checkInTime) {
-          apuracaoSaldo = 'Falta (0h)';
-          apuracaoKind = 'falta';
-        } else if (!hasRealExit) {
-          apuracaoSaldo = 'Em andamento';
-          apuracaoKind = 'pending';
-        } else if (scheduledMin > 0) {
-          const balance = workedMin - scheduledMin;
-          // CLT Art. 58 § 1º: tolerância geral de até 10 minutos no dia
-          if (balance > 10) {
-            const extraH = Math.floor(balance / 60);
-            const extraM = balance % 60;
-            apuracaoSaldo = `Hora Extra (+${extraH > 0 ? `${extraH}h ` : ''}${extraM}m)`;
-            apuracaoKind = 'overtime';
-          } else if (balance < -10) {
-            const absBal = Math.abs(balance);
-            const defH = Math.floor(absBal / 60);
-            const defM = absBal % 60;
-            apuracaoSaldo = `Déficit (-${defH > 0 ? `${defH}h ` : ''}${defM}m)`;
-            apuracaoKind = 'deficit';
-          } else {
-            apuracaoSaldo = 'Regular (No horário)';
-            apuracaoKind = 'regular';
-          }
-        } else {
-          apuracaoSaldo = 'Trabalhado';
-          apuracaoKind = 'regular';
-        }
+        const metrics = evaluateShiftMetrics(s);
 
         const scheduledShift = (s.startTime && s.endTime)
-          ? `${s.startTime} às ${s.endTime}${scheduledHoursFormatted !== '—' ? ` (${scheduledHoursFormatted})` : ''}`
+          ? `${s.startTime} às ${s.endTime}${metrics.scheduledHoursFormatted !== '—' ? ` (${metrics.scheduledHoursFormatted})` : ''}`
           : 'Sem escala definida';
 
         const punchReal = s.checkInTime
           ? `${s.checkInTime}${hasRealExit ? ` → ${s.checkOutTime}` : ' (Em andamento)'}`
           : 'Sem registro';
 
-        const isPast24h = isShiftPast24hWithoutPunch(s);
-        const shiftJusts = (justifications || []).filter(j =>
-          (j.shiftId && j.shiftId === s.id) || (j.employeeId === s.employeeId && j.date === s.date)
-        );
-        const {
-          status: finalReportStatus,
-          isDecisionPending,
-          cleanObs,
-        } = resolveAttendanceReportStatusAndObs({
-          hasWorkedPunch: Boolean(s.checkInTime) || Boolean(s.checkOutTime),
-          attendanceStatus: s.attendanceStatus,
-          notes: s.notes,
-          isPast24h,
-          justifications: shiftJusts,
-        });
-
         const obsParts: string[] = [];
         if (isGpsOutside) {
           obsParts.push(`Fora do Posto ${gpsDist ? `(${gpsDist})` : ''}`);
         }
-        if (cleanObs) {
-          obsParts.push(cleanObs);
+        if (metrics.cleanObs) {
+          obsParts.push(metrics.cleanObs);
         }
         const obsFull = obsParts.join(' • ') || '—';
 
         return {
+          shiftId: s.id,
+          employeeId: s.employeeId,
           date: s.date,
           avatar: emp?.avatar || '',
           name: emp?.name || 'Colaborador',
@@ -1945,17 +1888,21 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
           time: s.checkInTime 
             ? `${s.checkInTime}${hasRealExit ? ` → ${s.checkOutTime}` : ' (Entrada)'}` 
             : `${s.startTime} – ${s.endTime}`,
-          hours: calculatedHours,
-          status: finalReportStatus,
-          isDecisionPending,
-          type: apuracaoSaldo,
-          apuracao: apuracaoSaldo,
-          apuracaoKind,
+          hours: metrics.hoursFormatted,
+          status: metrics.status,
+          isDecisionPending: metrics.isDecisionPending,
+          type: metrics.apuracaoSaldo,
+          apuracao: metrics.apuracaoSaldo,
+          apuracaoKind: metrics.apuracaoKind,
+          scheduledMinutes: metrics.scheduledMinutes,
+          workedMinutes: metrics.workedMinutes,
+          balanceMinutes: metrics.balanceMinutes,
+          evaluatedForBalance: metrics.evaluatedForBalance,
           checkInLocation: s.checkInLocation,
           checkOutLocation: s.checkOutLocation,
           isGpsOutside,
           gpsDist,
-          cleanObs: cleanObs || '—',
+          cleanObs: metrics.cleanObs || '—',
           obsFull,
           obs: obsFull
         };
@@ -1963,7 +1910,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     }
 
     return [];
-  }, [shifts, employees, justifications, livePunches]);
+  }, [mergedShifts, employees, evaluateShiftMetrics]);
 
   // Consolidação por Departamento: Presença, Assiduidade, Absenteísmo e Horas Trabalhadas (Fechamento Contábil & Folha)
   const departmentConsolidatedRows = useMemo(() => {
@@ -1971,7 +1918,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     employees.forEach(e => {
       if (e.department) deptSet.add(e.department);
     });
-    shifts.forEach(s => {
+    mergedShifts.forEach(s => {
       const emp = employees.find(e => e.id === s.employeeId);
       if (emp?.department) deptSet.add(emp.department);
     });
@@ -1982,88 +1929,32 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     return Array.from(deptSet).map(deptName => {
       const deptEmployees = employees.filter(e => (e.department || 'Geral') === deptName);
       const deptShifts = reportRows.filter(r => r.dept === deptName);
+      const summary = consolidateAttendanceMetrics(deptShifts);
 
-      const totalShifts = deptShifts.length;
-      const presentCount = deptShifts.filter(r => r.status === 'Presente').length;
-      const lateCount = deptShifts.filter(r => r.status === 'Atrasado').length;
-      const justifiedCount = deptShifts.filter(r => r.status === 'Justificado').length;
-      const absentCount = deptShifts.filter(r => r.status === 'Ausente').length;
-
-      const effectivePresent = presentCount + lateCount + justifiedCount;
-      const evaluatedTotal = effectivePresent + absentCount;
-
-      const assiduidadePct = evaluatedTotal > 0
-        ? Math.round((effectivePresent / evaluatedTotal) * 1000) / 10
-        : 100;
-      const absenteismoPct = evaluatedTotal > 0
-        ? Math.round((absentCount / evaluatedTotal) * 1000) / 10
-        : 0;
-
-      // Soma de horas trabalhadas e previstas no departamento
-      let workedMinutes = 0;
-      let scheduledMinutes = 0;
-      shifts.forEach(s => {
-        const emp = employees.find(e => e.id === s.employeeId);
-        const empDept = emp?.department || 'Geral';
-        if (empDept !== deptName) return;
-
-        if (s.startTime && s.endTime) {
-          const [sH, sM] = s.startTime.split(':').map(Number);
-          const [eH, eM] = s.endTime.split(':').map(Number);
-          let dur = (eH * 60 + eM) - (sH * 60 + sM) - (s.breakMinutes ?? 60);
-          if (dur < 0) dur += 24 * 60;
-          if (!isNaN(dur) && dur > 0) scheduledMinutes += dur;
-        }
-
-        const hasRealExit = Boolean(s.checkOutTime);
-        if (s.checkInTime && hasRealExit) {
-          const [inH, inM] = s.checkInTime.split(':').map(Number);
-          const [outH, outM] = s.checkOutTime!.split(':').map(Number);
-          let diff = (outH * 60 + outM) - (inH * 60 + inM) - (s.breakMinutes ?? 60);
-          if (diff < 0) diff += 24 * 60;
-          if (!isNaN(diff) && diff > 0) workedMinutes += diff;
-        } else if (s.attendanceStatus === 'present' || s.attendanceStatus === 'late' || s.attendanceStatus === 'justified') {
-          if (s.startTime && s.endTime) {
-            const [sH, sM] = s.startTime.split(':').map(Number);
-            const [eH, eM] = s.endTime.split(':').map(Number);
-            let dur = (eH * 60 + eM) - (sH * 60 + sM) - (s.breakMinutes ?? 60);
-            if (dur < 0) dur += 24 * 60;
-            if (!isNaN(dur) && dur > 0) workedMinutes += dur;
-          }
-        }
-      });
-
-      const formatMinToHHMM = (min: number) => {
-        const h = Math.floor(min / 60);
-        const m = min % 60;
-        return `${h}h${m > 0 ? ` ${String(m).padStart(2, '0')}m` : ''}`;
-      };
-
-      const workedDecimal = (workedMinutes / 60).toFixed(2).replace('.', ',');
-      const scheduledDecimal = (scheduledMinutes / 60).toFixed(2).replace('.', ',');
-      const balanceMinutes = workedMinutes - scheduledMinutes;
-      const balanceDecimal = (balanceMinutes / 60).toFixed(2).replace('.', ',');
+      const workedDecimal = (summary.workedMinutes / 60).toFixed(2).replace('.', ',');
+      const scheduledDecimal = (summary.scheduledMinutes / 60).toFixed(2).replace('.', ',');
+      const balanceDecimal = (summary.balanceMinutes / 60).toFixed(2).replace('.', ',');
 
       return {
         dept: deptName,
         employeesCount: deptEmployees.length,
-        totalShifts,
-        presentCount,
-        lateCount,
-        justifiedCount,
-        absentCount,
-        assiduidadePct,
-        absenteismoPct,
-        scheduledFormatted: formatMinToHHMM(scheduledMinutes),
-        workedFormatted: formatMinToHHMM(workedMinutes),
+        totalShifts: summary.totalShifts,
+        presentCount: summary.presentCount,
+        lateCount: summary.lateCount,
+        justifiedCount: summary.justifiedCount,
+        absentCount: summary.absentCount,
+        assiduidadePct: summary.assiduidadePct,
+        absenteismoPct: summary.absenteismoPct,
+        scheduledFormatted: formatMinutesToHoursString(summary.scheduledMinutes),
+        workedFormatted: formatMinutesToHoursString(summary.workedMinutes),
         scheduledDecimal,
         workedDecimal,
         balanceDecimal,
-        workedMinutes,
-        scheduledMinutes,
+        workedMinutes: summary.workedMinutes,
+        scheduledMinutes: summary.scheduledMinutes,
       };
     });
-  }, [employees, reportRows, shifts]);
+  }, [employees, reportRows, mergedShifts]);
 
   const handleExportConsolidatedDepartmentCsv = (
     targetMonth?: string,
@@ -2071,11 +1962,6 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     mode: 'consolidated_employees_dept' | 'consolidated_dept' = 'consolidated_employees_dept'
   ) => {
     const escapeCsv = sanitizeCsvCell;
-    const formatMinToHHMM = (min: number) => {
-      const h = Math.floor(min / 60);
-      const m = min % 60;
-      return `${h}h${m > 0 ? ` ${String(m).padStart(2, '0')}m` : ''}`;
-    };
 
     const deptSlug = targetDept && targetDept !== 'all'
       ? `-${targetDept.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-')}`
@@ -2101,9 +1987,40 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         'Situação Contábil / Fechamento'
       ];
 
+      let baseDeptRows = departmentConsolidatedRows;
+      if (targetMonth && targetMonth !== 'all') {
+        const monthShifts = mergedShifts.filter(s => s.date && normalizeDateToISO(s.date).startsWith(targetMonth));
+        baseDeptRows = departmentConsolidatedRows.map(d => {
+          const deptMonthMetrics = monthShifts
+            .filter(s => {
+              const emp = employees.find(e => e.id === s.employeeId);
+              return (emp?.department || 'Geral') === d.dept;
+            })
+            .map(s => evaluateShiftMetrics(s));
+          const summary = consolidateAttendanceMetrics(deptMonthMetrics);
+          return {
+            ...d,
+            totalShifts: summary.totalShifts,
+            presentCount: summary.presentCount,
+            lateCount: summary.lateCount,
+            justifiedCount: summary.justifiedCount,
+            absentCount: summary.absentCount,
+            assiduidadePct: summary.assiduidadePct,
+            absenteismoPct: summary.absenteismoPct,
+            scheduledFormatted: formatMinutesToHoursString(summary.scheduledMinutes),
+            workedFormatted: formatMinutesToHoursString(summary.workedMinutes),
+            scheduledDecimal: (summary.scheduledMinutes / 60).toFixed(2).replace('.', ','),
+            workedDecimal: (summary.workedMinutes / 60).toFixed(2).replace('.', ','),
+            balanceDecimal: (summary.balanceMinutes / 60).toFixed(2).replace('.', ','),
+            workedMinutes: summary.workedMinutes,
+            scheduledMinutes: summary.scheduledMinutes,
+          };
+        });
+      }
+
       const filteredDepts = targetDept && targetDept !== 'all'
-        ? departmentConsolidatedRows.filter(d => d.dept === targetDept)
-        : departmentConsolidatedRows;
+        ? baseDeptRows.filter(d => d.dept === targetDept)
+        : baseDeptRows;
 
       const rows = filteredDepts.map(d => [
         escapeCsv(d.dept),
@@ -2169,7 +2086,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     ];
 
     const empRows = targetEmployees.map(emp => {
-      const empShifts = shifts.filter(s => {
+      const empShifts = mergedShifts.filter(s => {
         if (s.employeeId !== emp.id) return false;
         if (targetMonth && targetMonth !== 'all' && s.date) {
           return normalizeDateToISO(s.date).startsWith(targetMonth);
@@ -2177,63 +2094,10 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         return true;
       });
 
-      let presentCount = 0;
-      let lateCount = 0;
-      let justifiedCount = 0;
-      let absentCount = 0;
-      let scheduledMinutes = 0;
-      let workedMinutes = 0;
-
-      empShifts.forEach(s => {
-        const just = (justifications || []).find(
-          j => (j.shiftId && j.shiftId === s.id) || (j.employeeId === s.employeeId && j.date === s.date)
-        );
-        const isPast24h = isShiftPast24hWithoutPunch(s);
-
-        if (just?.status === 'approved' || s.attendanceStatus === 'justified') {
-          justifiedCount++;
-        } else if (s.attendanceStatus === 'late') {
-          lateCount++;
-        } else if (s.attendanceStatus === 'present' || Boolean(s.checkInTime)) {
-          presentCount++;
-        } else if (s.attendanceStatus === 'absent' || just?.status === 'rejected' || isPast24h) {
-          absentCount++;
-        }
-
-        if (s.startTime && s.endTime) {
-          const [sH, sM] = s.startTime.split(':').map(Number);
-          const [eH, eM] = s.endTime.split(':').map(Number);
-          let dur = (eH * 60 + eM) - (sH * 60 + sM) - (s.breakMinutes ?? 60);
-          if (dur < 0) dur += 24 * 60;
-          if (!isNaN(dur) && dur > 0) scheduledMinutes += dur;
-        }
-
-        const hasRealExit = Boolean(s.checkOutTime);
-        if (s.checkInTime && hasRealExit) {
-          const [inH, inM] = s.checkInTime.split(':').map(Number);
-          const [outH, outM] = s.checkOutTime!.split(':').map(Number);
-          let diff = (outH * 60 + outM) - (inH * 60 + inM) - (s.breakMinutes ?? 60);
-          if (diff < 0) diff += 24 * 60;
-          if (!isNaN(diff) && diff > 0) workedMinutes += diff;
-        } else if (s.attendanceStatus === 'present' || s.attendanceStatus === 'late' || s.attendanceStatus === 'justified') {
-          if (s.startTime && s.endTime) {
-            const [sH, sM] = s.startTime.split(':').map(Number);
-            const [eH, eM] = s.endTime.split(':').map(Number);
-            let dur = (eH * 60 + eM) - (sH * 60 + sM) - (s.breakMinutes ?? 60);
-            if (dur < 0) dur += 24 * 60;
-            if (!isNaN(dur) && dur > 0) workedMinutes += dur;
-          }
-        }
-      });
-
-      const effectivePresent = presentCount + lateCount + justifiedCount;
-      const evaluatedTotal = effectivePresent + absentCount;
-      const assiduidadePct = evaluatedTotal > 0 ? Math.round((effectivePresent / evaluatedTotal) * 1000) / 10 : 100;
-      const absenteismoPct = evaluatedTotal > 0 ? Math.round((absentCount / evaluatedTotal) * 1000) / 10 : 0;
-
-      const scheduledDecimal = (scheduledMinutes / 60).toFixed(2).replace('.', ',');
-      const workedDecimal = (workedMinutes / 60).toFixed(2).replace('.', ',');
-      const balanceDecimal = ((workedMinutes - scheduledMinutes) / 60).toFixed(2).replace('.', ',');
+      const summary = consolidateAttendanceMetrics(empShifts.map(s => evaluateShiftMetrics(s)));
+      const scheduledDecimal = (summary.scheduledMinutes / 60).toFixed(2).replace('.', ',');
+      const workedDecimal = (summary.workedMinutes / 60).toFixed(2).replace('.', ',');
+      const balanceDecimal = (summary.balanceMinutes / 60).toFixed(2).replace('.', ',');
 
       return [
         escapeCsv(emp.department || 'Geral'),
@@ -2242,18 +2106,18 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         escapeCsv(emp.role || 'Colaborador'),
         escapeCsv(emp.contractType || 'CLT'),
         empShifts.length,
-        presentCount,
-        lateCount,
-        justifiedCount,
-        absentCount,
-        escapeCsv(`${assiduidadePct.toFixed(1).replace('.', ',')}%`),
-        escapeCsv(`${absenteismoPct.toFixed(1).replace('.', ',')}%`),
-        escapeCsv(formatMinToHHMM(scheduledMinutes)),
+        summary.presentCount,
+        summary.lateCount,
+        summary.justifiedCount,
+        summary.absentCount,
+        escapeCsv(`${summary.assiduidadePct.toFixed(1).replace('.', ',')}%`),
+        escapeCsv(`${summary.absenteismoPct.toFixed(1).replace('.', ',')}%`),
+        escapeCsv(formatMinutesToHoursString(summary.scheduledMinutes)),
         escapeCsv(scheduledDecimal),
-        escapeCsv(formatMinToHHMM(workedMinutes)),
+        escapeCsv(formatMinutesToHoursString(summary.workedMinutes)),
         escapeCsv(workedDecimal),
         escapeCsv(balanceDecimal),
-        escapeCsv(absentCount === 0 ? 'Regular — Pronto p/ Folha' : `Desconto / Revisão: ${absentCount} falta(s)`)
+        escapeCsv(summary.absentCount === 0 ? 'Regular — Pronto p/ Folha' : `Desconto / Revisão: ${summary.absentCount} falta(s)`)
       ].join(';');
     });
 

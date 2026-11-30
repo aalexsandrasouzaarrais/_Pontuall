@@ -1,11 +1,10 @@
 import { 
   getTodayDateString,
-  calculateShiftDurationHours,
   formatMinutesToHoursString,
-  hoursToMinutes,
-  calculatePunchDurationMinutes,
+  isShiftPast24hWithoutPunch,
   normalizeDateToISO
 } from '@/shared/utils/dateUtils';
+import { computeShiftAttendanceMetrics } from '@/shared/utils/attendanceUtils';
 import React, { useState } from 'react';
 import { sanitizeCsvCell } from '@/shared/utils/security';
 import { ManagerSidebar, ManagerTabId } from './ManagerSidebar';
@@ -143,18 +142,25 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
       const realIn = s.checkInTime || '--:--';
       const realOut = s.checkOutTime || '--:--';
 
-      const scheduledHours = calculateShiftDurationHours(s.startTime, s.endTime, s.breakMinutes);
-      const scheduledMinutes = hoursToMinutes(scheduledHours);
+      const shiftIso = s.date ? normalizeDateToISO(s.date) : '';
+      const shiftJusts = (justifications || []).filter(j =>
+        (j.shiftId && j.shiftId === s.id) ||
+        (j.employeeId === s.employeeId && j.date && shiftIso && normalizeDateToISO(j.date) === shiftIso)
+      );
+      const metrics = computeShiftAttendanceMetrics({
+        startTime: s.startTime,
+        endTime: s.endTime,
+        breakMinutes: s.breakMinutes,
+        checkInTime: s.checkInTime,
+        checkOutTime: s.checkOutTime,
+        attendanceStatus: s.attendanceStatus,
+        notes: s.notes,
+        isPast24h: isShiftPast24hWithoutPunch(s),
+        justifications: shiftJusts,
+      });
 
-      let realMinutes = 0;
-      if (s.checkInTime && s.checkOutTime) {
-        realMinutes = calculatePunchDurationMinutes(s.checkInTime, s.checkOutTime, s.breakMinutes);
-      } else if (s.attendanceStatus === 'present' || s.attendanceStatus === 'late' || s.attendanceStatus === 'justified') {
-        realMinutes = scheduledMinutes;
-      }
-
-      const realHoursFormatted = formatMinutesToHoursString(realMinutes);
-      const saldoMinutes = realMinutes - scheduledMinutes;
+      const realHoursFormatted = metrics.hoursFormatted;
+      const saldoMinutes = metrics.evaluatedForBalance ? metrics.balanceMinutes : 0;
       const saldoFormatted = saldoMinutes > 0
         ? `+${formatMinutesToHoursString(saldoMinutes)}`
         : saldoMinutes < 0
@@ -169,28 +175,35 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
         const lateMatch = s.notes.match(/\[Atraso (\d+)m/);
         if (lateMatch) lateMin = Number(lateMatch[1]);
       }
+      if (metrics.isAdjustedToNormal) heMin = 0;
+      if (metrics.isDelayAbonado) lateMin = 0;
 
-      let statusPresenca = 'Pendente';
-      if (s.attendanceStatus === 'justified') statusPresenca = 'Atestado / Justificado';
-      else if (s.attendanceStatus === 'late') statusPresenca = 'Entrada com Atraso';
-      else if (s.attendanceStatus === 'absent') statusPresenca = 'Falta';
-      else if (s.attendanceStatus === 'present') statusPresenca = 'Presente';
+      let statusPresenca: string = metrics.status;
+      if (metrics.status === 'Justificado') statusPresenca = 'Atestado / Justificado';
+      else if (metrics.status === 'Atrasado') statusPresenca = 'Entrada com Atraso';
+      else if (metrics.status === 'Ausente') statusPresenca = 'Falta';
 
       const notesClean = sanitizeCsvCell(s.notes || '');
 
       let auditStatus = 'Conforme escala';
-      if (s.notes?.includes('Esquecimento')) {
-        auditStatus = 'Ajuste de Tratamento: Saída efetiva considerada no horário contratual (sem HE indevida)';
+      if (metrics.isForgetfulnessHomologated) {
+        auditStatus = 'Ajuste de Tratamento: Saída/entrada regularizada no horário contratual (sem HE indevida)';
+      } else if (metrics.isDelayAbonado) {
+        auditStatus = 'Ocorrência abonada pelo gestor na folha';
+      } else if (s.notes?.includes('Esquecimento')) {
+        auditStatus = 'Esquecimento de ponto registrado — aguardando homologação do gestor';
       } else if (s.notes?.includes('HOMOLOGADO')) {
         auditStatus = 'Horas extras homologadas pelo gestor para Banco de Horas';
       } else if (s.notes?.includes('AJUSTE GESTOR')) {
         auditStatus = 'Ajuste do Gestor: Regularizado na jornada contratual (Art. 4º CLT)';
+      } else if (metrics.status === 'Justificado') {
+        auditStatus = 'Atestado médico homologado com abono legal';
+      } else if (metrics.status === 'Ausente') {
+        auditStatus = 'Falta apurada sem justificativa homologada';
       } else if (heMin > 0) {
         auditStatus = `Hora extra registrada: +${heMin}m aguardando homologação`;
       } else if (lateMin > 0) {
         auditStatus = `Atraso apurado: ${lateMin}m`;
-      } else if (s.attendanceStatus === 'justified') {
-        auditStatus = 'Atestado médico homologado com abono legal';
       }
 
       return [
@@ -202,7 +215,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
         sanitizeCsvCell(scheduledEnd),
         sanitizeCsvCell(realIn),
         sanitizeCsvCell(realOut),
-        sanitizeCsvCell(`${scheduledHours}h`),
+        sanitizeCsvCell(metrics.scheduledHoursFormatted),
         sanitizeCsvCell(realHoursFormatted),
         sanitizeCsvCell(saldoFormatted),
         heMin,
