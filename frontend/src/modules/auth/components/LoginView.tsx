@@ -8,6 +8,7 @@ import { safeStorage } from '@/shared/utils/safeStorage';
 import { quotePostgrestValue } from '@/shared/utils/security';
 import { resetWorkplacesToDefaultForActiveCompany } from '@/shared/services/workplaceService';
 import bcrypt from 'bcryptjs';
+import { verifyClientFallbackPassword } from '../domain/passwordVerification';
 
 // Imagens originais idênticas ao login do projeto
 import logoPontualTransparente from '../assets/images/logo_pontual_transparente.png';
@@ -390,80 +391,31 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, externalFe
         setCurrentRole(userPerfil === 'rh' || userPerfil === 'gestor' ? 'gestor' : 'colaborador');
       }
 
-      // 3. Validação segura da senha com hash bcrypt:
-      const matriculaNorm = matchedUser.Cod_Matricula ? matchedUser.Cod_Matricula.trim().toLowerCase() : '';
-      const matriculaDigits = matriculaNorm.replace(/^pnt-|^gst-|^col-|^mat-/i, '');
-      const isPasswordEqualToMatricula = Boolean(
-        matriculaNorm && (
-          passNorm.toLowerCase() === matriculaNorm ||
-          (matriculaDigits.length >= 3 && passNorm.toLowerCase() === matriculaDigits)
-        )
-      );
-      const isBcrypt = Boolean(
-        matchedUser.Des_Senha_Hash && (
-          matchedUser.Des_Senha_Hash.startsWith('$2a$') ||
-          matchedUser.Des_Senha_Hash.startsWith('$2b$') ||
-          matchedUser.Des_Senha_Hash.startsWith('$2y$')
-        )
-      );
+      // 3. Validação segura da senha via regra de domínio DDD-Lite (com suporte a contas antigas 123456):
+      const passCheck = verifyClientFallbackPassword({
+        storedHash: matchedUser.Des_Senha_Hash,
+        matricula: matchedUser.Cod_Matricula,
+        createdAt: matchedUser.Dta_Cadastro,
+        inputPassword: passNorm,
+        explicitPasswordChangedLocally: hasUserChangedPasswordLocal(matchedUser),
+      });
 
-      // Verifica se o usuário já alterou sua senha provisória (hash no banco não é mais o da matrícula ou já possui registro de troca)
-      let hashStillMatchesMatricula = false;
-      if (isBcrypt && matriculaNorm) {
-        try {
-          hashStillMatchesMatricula =
-            bcrypt.compareSync(matchedUser.Cod_Matricula.trim(), matchedUser.Des_Senha_Hash) ||
-            bcrypt.compareSync(matchedUser.Cod_Matricula.trim().toUpperCase(), matchedUser.Des_Senha_Hash);
-        } catch {
-          hashStillMatchesMatricula = false;
-        }
-      }
-      const alreadyChangedPassword = !hashStillMatchesMatricula || hasUserChangedPasswordLocal(matchedUser);
-
-      // REGRA ESTRITA: Quando a pessoa muda a senha, não é mais possível logar utilizando a matrícula
-      if (alreadyChangedPassword && isPasswordEqualToMatricula) {
-        showFeedback('Sua senha já foi alterada. Não é mais possível fazer login utilizando a matrícula. Digite sua nova senha.', 'error');
-        setIsLoading(false);
-        passwordInputRef.current?.focus();
-        return;
-      }
-
-      let senhaValida = false;
-      if (isBcrypt) {
-        try {
-          senhaValida = bcrypt.compareSync(passNorm, matchedUser.Des_Senha_Hash);
-          // Caso o colaborador digite a matrícula provisória em minúsculas apenas no 1º acesso (quando ainda não trocou a senha)
-          if (!senhaValida && !alreadyChangedPassword && matriculaNorm && passNorm.toLowerCase() === matriculaNorm) {
-            senhaValida = bcrypt.compareSync(passNorm.toUpperCase(), matchedUser.Des_Senha_Hash);
-          }
-        } catch {
-          senhaValida = false;
-        }
-      } else {
-        // Suporte retrocompatível apenas se a senha no banco ainda estiver em texto plano ou vazia no 1º acesso
-        const storedPlain = matchedUser.Des_Senha_Hash ? String(matchedUser.Des_Senha_Hash).trim() : '';
-        senhaValida =
-          (Boolean(storedPlain) && storedPlain !== 'google_oauth_authenticated' && storedPlain === passNorm && !(alreadyChangedPassword && isPasswordEqualToMatricula)) ||
-          (!storedPlain && !alreadyChangedPassword && Boolean(matriculaNorm) && matriculaNorm === passNorm.toLowerCase());
-
-        // Se a senha estiver correta mas não estava hasheada, atualiza automaticamente no banco com bcrypt
-        if (senhaValida && matchedUser.Idf_Colaborador) {
-          try {
-            const autoHash = bcrypt.hashSync(passNorm, 10);
-            supabase
-              .from('TAB_Colaborador')
-              .update({ Des_Senha_Hash: autoHash })
-              .eq('Idf_Colaborador', matchedUser.Idf_Colaborador)
-              .then(() => {});
-          } catch {}
-        }
-      }
-
-      if (!senhaValida) {
+      if (!passCheck.valid) {
         showFeedback('E-mail, matrícula ou senha inválidos.', 'error');
         setIsLoading(false);
         passwordInputRef.current?.focus();
         return;
+      }
+
+      if (passCheck.shouldRehashToBcrypt && passCheck.passwordToHash && matchedUser.Idf_Colaborador) {
+        try {
+          const autoHash = bcrypt.hashSync(passCheck.passwordToHash, 10);
+          supabase
+            .from('TAB_Colaborador')
+            .update({ Des_Senha_Hash: autoHash })
+            .eq('Idf_Colaborador', matchedUser.Idf_Colaborador)
+            .then(() => {});
+        } catch {}
       }
 
       // 4. Sucesso!
@@ -548,7 +500,11 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, externalFe
         onLoginSuccess(employeeObj, systemRole);
       }, 600);
     } catch (err) {
-      console.error('Erro ao autenticar:', err);
+      if (import.meta.env.DEV) {
+        console.error('Erro ao autenticar:', err);
+      } else {
+        console.error('Erro ao autenticar.');
+      }
       showFeedback('Ocorreu um erro ao processar o login. Tente novamente.', 'error');
       setIsLoading(false);
     }
@@ -800,7 +756,11 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, externalFe
         onLoginSuccess(createdEmployee, 'manager');
       }, 750);
     } catch (err) {
-      console.error('Erro ao cadastrar empresa/RH:', err);
+      if (import.meta.env.DEV) {
+        console.error('Erro ao cadastrar empresa/RH:', err);
+      } else {
+        console.error('Erro ao cadastrar empresa/RH.');
+      }
       showFeedback('Ocorreu um erro ao realizar o cadastro. Tente novamente.', 'error');
       setIsRegLoading(false);
     }

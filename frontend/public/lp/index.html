@@ -88,6 +88,10 @@
                 Como funciona
             </a>
 
+            <a href="#planos">
+                Planos
+            </a>
+
             <a href="perfil.html">
                 Perfis
             </a>
@@ -162,6 +166,23 @@
             </button>
 
 
+            <!-- BOTÃO BAIXAR APP (PWA) -->
+
+            <button
+                type="button"
+                class="header-download-app"
+                data-action="install-pwa"
+                aria-label="Baixar aplicativo Pontual"
+                title="Baixar App">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                    <polyline points="7 10 12 15 17 10"></polyline>
+                    <line x1="12" y1="15" x2="12" y2="3"></line>
+                </svg>
+                <span class="header-download-label">Baixar App</span>
+            </button>
+
+
             <!-- BOTÃO ENTRAR -->
 
             <button type="button" class="login-alt" data-action="go-login">
@@ -226,10 +247,6 @@
 
                     </a>
 
-
-                
-
-                    
                 </div>
 
             </div>
@@ -950,6 +967,241 @@
     </section>
 
 
+
+    <section class="pricing" id="planos">
+
+        <div class="pricing-glow pricing-glow-left" aria-hidden="true"></div>
+        <div class="pricing-glow pricing-glow-right" aria-hidden="true"></div>
+
+        <div class="pricing-header">
+
+            <div class="pricing-header-left">
+
+                <span class="label">
+                    PLANOS E PREÇOS
+                </span>
+
+                <h2>
+                    Planos feitos para
+                    <br>
+                    <strong>cada ritmo.</strong>
+                </h2>
+
+            </div>
+
+            <div class="pricing-header-right">
+
+                <p>
+                    Escolha a opção ideal para o momento da sua empresa e escale sua gestão de equipes com transparência e sem burocracia.
+                </p>
+
+                <!-- SELETOR MENSAL / ANUAL -->
+                <div class="pricing-billing-toggle" role="group" aria-label="Periodicidade de cobrança">
+                    <button type="button" class="billing-btn active" data-billing="mensal" aria-pressed="true">
+                        Mensal
+                    </button>
+                    <button type="button" class="billing-btn" data-billing="anual" aria-pressed="false">
+                        Anual
+                        <span class="billing-discount-pill">-20%</span>
+                    </button>
+                </div>
+
+            </div>
+
+        </div>
+
+
+        <div class="pricing-grid">
+
+            <!-- PLANO 01: ESSENCIAL -->
+            <article class="pricing-card plan-essencial">
+
+                <div class="pricing-card-top">
+                    <span class="pricing-index">01</span>
+                    <span class="pricing-badge badge-plan-essencial">Equipes em início</span>
+                </div>
+
+                <div class="pricing-card-head">
+                    <h3>Essencial</h3>
+                    <p>Tudo o que pequenas equipes precisam para organizar escalas e registrar presenças.</p>
+                </div>
+
+                <div class="pricing-price-block">
+                    <div class="pricing-price-row">
+                        <span class="pricing-currency">R$</span>
+                        <span class="pricing-amount" data-mensal="149" data-anual="119">149</span>
+                        <span class="pricing-period">/mês</span>
+                    </div>
+                    <span class="pricing-billing-note" data-mensal="Cobrança mensal · Até 25 colaboradores" data-anual="Cobrado anualmente (R$ 1.428/ano) · Até 25 colaboradores">
+                        Cobrança mensal · Até 25 colaboradores
+                    </span>
+                </div>
+
+                <ul class="pricing-features">
+                    <li>
+                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                        <span>Montagem de escalas (5x2, 6x1 e 12x36)</span>
+                    </li>
+                    <li>
+                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                        <span>Ponto digital pelo celular com validação GPS</span>
+                    </li>
+                    <li>
+                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                        <span>Histórico de presenças, atrasos e faltas</span>
+                    </li>
+                    <li>
+                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                        <span>Perfis de Gestor e Colaborador inclusos</span>
+                    </li>
+                    <li>
+                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                        <span>Suporte dedicado via e-mail</span>
+                    </li>
+                </ul>
+
+                <button type="button" class="pricing-cta-btn" data-plan="Essencial">
+                    Começar com Essencial
+                    <span>↗</span>
+                </button>
+
+            </article>
+
+
+            <!-- PLANO 02: PROFISSIONAL (DESTAQUE) -->
+            <article class="pricing-card plan-profissional featured">
+
+                <div class="pricing-card-top">
+                    <span class="pricing-index">02</span>
+                    <span class="pricing-popular-ribbon">✦ Mais escolhido</span>
+                </div>
+
+                <div class="pricing-card-head">
+                    <h3>Profissional</h3>
+                    <p>Ideal para empresas em crescimento que precisam de acompanhamento em tempo real.</p>
+                </div>
+
+                <div class="pricing-price-block">
+                    <div class="pricing-price-row">
+                        <span class="pricing-currency">R$</span>
+                        <span class="pricing-amount" data-mensal="349" data-anual="279">349</span>
+                        <span class="pricing-period">/mês</span>
+                    </div>
+                    <span class="pricing-billing-note" data-mensal="Cobrança mensal · Até 100 colaboradores" data-anual="Cobrado anualmente (R$ 3.348/ano) · Até 100 colaboradores">
+                        Cobrança mensal · Até 100 colaboradores
+                    </span>
+                </div>
+
+                <ul class="pricing-features">
+                    <li>
+                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                        <span>Tudo do plano Essencial incluso</span>
+                    </li>
+                    <li>
+                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                        <span>Trocas de plantão com aprovação em 1 clique</span>
+                    </li>
+                    <li>
+                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                        <span>Envio e auditoria de atestados e justificativas</span>
+                    </li>
+                    <li>
+                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                        <span>Relatórios consolidados de assiduidade (CSV)</span>
+                    </li>
+                    <li>
+                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                        <span>Chat interno da equipe e alertas automáticos</span>
+                    </li>
+                    <li>
+                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                        <span>Suporte prioritário via WhatsApp</span>
+                    </li>
+                </ul>
+
+                <button type="button" class="pricing-cta-btn pricing-cta-primary" data-plan="Profissional">
+                    Escolher Profissional
+                    <span>↗</span>
+                </button>
+
+            </article>
+
+
+            <!-- PLANO 03: CORPORATIVO -->
+            <article class="pricing-card plan-corporativo">
+
+                <div class="pricing-card-top">
+                    <span class="pricing-index">03</span>
+                    <span class="pricing-badge badge-plan-corporativo">Operação em escala</span>
+                </div>
+
+                <div class="pricing-card-head">
+                    <h3>Corporativo</h3>
+                    <p>Governança completa sob medida para múltiplas unidades e operações robustas.</p>
+                </div>
+
+                <div class="pricing-price-block">
+                    <div class="pricing-price-row">
+                        <span class="pricing-custom-price">Sob consulta</span>
+                    </div>
+                    <span class="pricing-billing-note">
+                        Proposta personalizada · Colaboradores ilimitados
+                    </span>
+                </div>
+
+                <ul class="pricing-features">
+                    <li>
+                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                        <span>Tudo do plano Profissional incluso</span>
+                    </li>
+                    <li>
+                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                        <span>Múltiplas filiais, setores e centros de custo</span>
+                    </li>
+                    <li>
+                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                        <span>Governança avançada (RH, Gestor, CLT e PJ)</span>
+                    </li>
+                    <li>
+                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                        <span>Implantação assistida e treinamento da equipe</span>
+                    </li>
+                    <li>
+                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                        <span>Gerente de conta dedicado e SLA garantido</span>
+                    </li>
+                </ul>
+
+                <button type="button" class="pricing-cta-btn" data-plan="Corporativo">
+                    Falar com especialista
+                    <span>↗</span>
+                </button>
+
+            </article>
+
+        </div>
+
+
+        <!-- BARRA DE CONFIANÇA E FORMAS DE PAGAMENTO -->
+        <div class="pricing-trust-bar">
+            <div class="pricing-trust-item">
+                <span class="badge-dot"></span>
+                <span><strong>14 dias grátis</strong> para testar sem compromisso</span>
+            </div>
+            <div class="pricing-trust-item">
+                <span class="badge-dot"></span>
+                <span>Pagamento via <strong>PIX, Cartão de Crédito ou Boleto</strong></span>
+            </div>
+            <div class="pricing-trust-item">
+                <span class="badge-dot"></span>
+                <span><strong>Sem fidelidade</strong> — altere ou cancele quando quiser</span>
+            </div>
+        </div>
+
+    </section>
+
+
+
     <!-- CTA FINAL -->
 
     <section class="final-cta brand-bg" id="comece">
@@ -967,14 +1219,25 @@
                 acontecer.
             </h2>
 
-            <button type="button" class="primary-button" data-action="go-login">
+            <div class="cta-actions">
+                <button type="button" class="primary-button" data-action="go-login">
 
-                Acessar plataforma
+                    Acessar plataforma
 
-                <span>↗</span>
-                
+                    <span>↗</span>
+                    
 
-            </button>
+                </button>
+
+                <button type="button" class="cta-download-app" data-action="install-pwa">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                        <polyline points="7 10 12 15 17 10"></polyline>
+                        <line x1="12" y1="15" x2="12" y2="3"></line>
+                    </svg>
+                    <span class="download-btn-text">Baixar App</span>
+                </button>
+            </div>
 
         </div>
 
@@ -1006,6 +1269,8 @@
             <a href="#inicio">Início</a>
             <a href="#funcionalidades">Recursos</a>
             <a href="#sobre">Sobre</a>
+            <a href="#como-funciona">Como funciona</a>
+            <a href="#planos">Planos</a>
             <a href="perfil.html">Perfis</a>
             <a href="/?login=true" class="footer-link-highlight" data-action="go-login">Portal de Acesso</a>
         </div>
@@ -1040,6 +1305,12 @@
             <div class="lightbox-caption" id="lightboxCaption"></div>
         </div>
     </div>
+
+    <div class="pricing-toast" id="pricingToast" role="status" aria-live="polite" aria-hidden="true">
+        <span class="pricing-toast-dot"></span>
+        <span class="pricing-toast-text" id="pricingToastText"></span>
+    </div>
+
 
     <!-- SCRIPT PRINCIPAL -->
     <script src="script.js"></script>
