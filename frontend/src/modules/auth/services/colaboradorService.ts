@@ -1097,3 +1097,104 @@ export async function confirmPasswordResetWithToken(
 export async function updateColaboradorPasswordSupabase(_identifier: string, _novaSenha: string): Promise<boolean> {
   throw new Error('Redefinição direta desativada por segurança. Utilize o link com token enviado ao seu e-mail.');
 }
+
+/**
+ * Encerra eventual sessão OAuth remanescente no Supabase quando o e-mail logado difere da conta atual.
+ */
+export async function clearMismatchedOAuthSessionSupabase(expectedEmail?: string | null): Promise<void> {
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const sessionEmail = sessionData?.session?.user?.email?.toLowerCase();
+    const targetEmail = String(expectedEmail || '').toLowerCase();
+    if (sessionEmail && sessionEmail !== targetEmail) {
+      await supabase.auth.signOut();
+    }
+  } catch {}
+}
+
+/**
+ * Busca colaborador ativo no Supabase por e-mail corporativo/secundário ou matrícula
+ * para o fluxo de contingência do login (sanitizado contra curingas e PostgREST injection).
+ */
+export async function findActiveColaboradoresForLoginSupabase(cleanInput: string): Promise<any | null> {
+  const input = String(cleanInput || '').trim();
+  if (!input) return null;
+
+  try {
+    const escapeLike = (v: string) => v.replace(/[\\%_]/g, '\\$&');
+    let query = supabase.from('TAB_Colaborador').select('*').eq('Flg_Ativo', true);
+    const matriculaCandidates: string[] = [];
+
+    if (input.includes('@')) {
+      const quotedEmail = quotePostgrestValue(escapeLike(input.toLowerCase()));
+      query = query.or(`Eml_Corporativo.ilike.${quotedEmail},Eml_Secundario.ilike.${quotedEmail}`);
+    } else {
+      matriculaCandidates.push(input);
+      if (!input.includes('-') && /^[a-z0-9]{3,}$/i.test(input)) {
+        for (const prefix of ['PNT-', 'GST-', 'COL-', 'PJ-', 'MAT-']) {
+          matriculaCandidates.push(`${prefix}${input}`);
+        }
+      }
+      const orFilter = matriculaCandidates
+        .map((c) => `Cod_Matricula.ilike.${quotePostgrestValue(escapeLike(c))}`)
+        .join(',');
+      query = query.or(orFilter);
+    }
+
+    const { data: rows } = await query.limit(10);
+    if (!rows || rows.length === 0) return null;
+
+    const normInput = input.toLowerCase();
+    const candidateSet = new Set(matriculaCandidates.map((c) => c.toLowerCase()));
+    const exactMatches = rows.filter((r: any) => {
+      const eml = String(r.Eml_Corporativo || '').trim().toLowerCase();
+      const sec = String(r.Eml_Secundario || '').trim().toLowerCase();
+      const mat = String(r.Cod_Matricula || '').trim().toLowerCase();
+      return (
+        eml === normInput ||
+        sec === normInput ||
+        mat === normInput ||
+        (candidateSet.size > 0 && candidateSet.has(mat))
+      );
+    });
+    const pool = exactMatches.length > 0 ? exactMatches : rows;
+    return (
+      pool.find((r: any) => String(r.Cod_Matricula || '').trim().toLowerCase() === normInput) ||
+      pool[0]
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Atualiza oportunisticamente o hash de senha legado para bcrypt na TAB_Colaborador.
+ */
+export async function upgradeColaboradorPasswordHashSupabase(colaboradorId: string, bcryptHash: string): Promise<void> {
+  if (!isUuid(colaboradorId) || !bcryptHash) return;
+  try {
+    await supabase
+      .from('TAB_Colaborador')
+      .update({ Des_Senha_Hash: bcryptHash })
+      .eq('Idf_Colaborador', colaboradorId);
+  } catch {}
+}
+
+/**
+ * Inicia o fluxo OAuth com Google Workspace preservando redirecionamento e seleção de conta.
+ */
+export async function startGoogleOAuthLoginSupabase(
+  redirectUrl: string
+): Promise<{ url?: string; error?: { message?: string } | null }> {
+  const { data, error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo: redirectUrl,
+      queryParams: {
+        access_type: 'offline',
+        prompt: 'select_account',
+      },
+    },
+  });
+  return { url: data?.url, error };
+}

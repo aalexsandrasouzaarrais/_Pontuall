@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
-import { sanitizeSafeUrl, sanitizeCsvCell, quotePostgrestValue } from '@/shared/utils/security';
+import { sanitizeSafeUrl, sanitizeCsvCell } from '@/shared/utils/security';
 import { isUuid } from '@/modules/auth/services/colaboradorService';
 import { 
   ChevronLeft, 
@@ -49,8 +49,16 @@ import {
   ArrowDown
 } from 'lucide-react';
 import { Employee, Shift, TimeOffRequest, AbsenceJustification } from '@/types';
-import { supabase } from '@/shared/services/supabase';
 import { DEFAULT_TEAM_CHANNELS, ChatChannelItem, ChatMessage } from '@/modules/chat/components/ChatModal';
+import {
+  fetchDeletedGroupNoticesSupabase,
+  fetchCompanyChatChannelsSupabase,
+  fetchGroupMetaMessagesSupabase,
+  fetchConversationMessagesSupabase,
+  subscribeChatMessagesRealtime,
+  deleteChatGroupSupabase,
+} from '@/modules/chat/services/chatService';
+import { getPunchesByEmployeeIdsSupabase } from '../services/shiftService';
 import { 
   ChatAttachment, 
   ChatReplyInfo,
@@ -1795,13 +1803,8 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       }
 
       try {
-        const { data } = await supabase
-          .from('TAB_Registro_Ponto')
-          .select('*')
-          .in('Idf_Colaborador', employeeIds)
-          .gte('Dta_Hora_Registro', cutoff60Iso)
-          .order('Dta_Hora_Registro', { ascending: true });
-        if (mounted && data) {
+        const data = await getPunchesByEmployeeIdsSupabase(employeeIds, cutoff60Iso);
+        if (mounted) {
           setLivePunches(data);
         }
       } catch {}
@@ -2600,8 +2603,6 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       const deletedIds = new Set<string>();
       const deletedNames = new Set<string>();
       const companyPrefix = `cmp_${companyKey}__`;
-      const companyChannelsLike = `${companyPrefix}%`;
-      const systemMetaScoped = getScopedChatChannel(activeEmployee?.companyId, 'system_meta');
       try {
         const savedDel = localStorage.getItem(`pontuall_deleted_channels_${companyKey}`);
         if (savedDel) {
@@ -2611,13 +2612,9 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
 
       // 0. Busca avisos de exclusão de grupos desta empresa no Supabase para sincronizar entre contas
       try {
-        const { data: delMsgs } = await supabase
-          .from('messages')
-          .select('channel, recipient_id, text')
-          .like('channel', companyChannelsLike)
-          .or('recipient_id.like.group_deleted:%,text.like.🗑️ O grupo #%');
+        const delMsgs = await fetchDeletedGroupNoticesSupabase(companyKey);
 
-        if (delMsgs && delMsgs.length > 0) {
+        if (delMsgs.length > 0) {
           delMsgs.forEach((m: any) => {
             if (m.recipient_id && m.recipient_id.startsWith('group_deleted:')) {
               const rawDelId = getDisplayChatChannel(m.recipient_id.replace('group_deleted:', ''));
@@ -2639,10 +2636,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       let dbChannelIds: Set<string> | null = null;
       const loadedFromDb = new Map<string, ChatChannelItem>();
       try {
-        const { data, error } = await supabase
-          .from('chat_channels')
-          .select('*')
-          .like('id', companyChannelsLike);
+        const { data, error } = await fetchCompanyChatChannelsSupabase(companyKey);
         if (!error && data) {
           dbChannelIds = new Set(data.map((d: any) => getDisplayChatChannel(d.id)));
           data.forEach((d: any) => {
@@ -2667,12 +2661,10 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       // Descobre metadados e imagens de grupos desta empresa gravados na tabela messages
       const foundMetaMap = new Map<string, ChatChannelItem>();
       try {
-        const groupPrefix = `${companyPrefix}grupo_%`;
-        const { data: groupMsgs } = await supabase
-          .from('messages')
-          .select('channel, recipient_id, attachment, text')
-          .or(`channel.eq.${quotePostgrestValue(systemMetaScoped)},and(channel.like.${quotePostgrestValue(groupPrefix)},recipient_id.like.group_meta%)`)
-          .order('created_at', { ascending: true });
+        const groupMsgs = await fetchGroupMetaMessagesSupabase({
+          companyId: activeEmployee?.companyId,
+          companyKey,
+        });
 
         if (groupMsgs && groupMsgs.length > 0) {
           for (const msg of groupMsgs) {
@@ -2757,21 +2749,13 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         return;
       }
 
-      let query = supabase.from('messages').select('*');
-      if (activeChatMode === 'direct' && activeEmployee?.id && selectedDirectEmployee?.id) {
-        const pair = [activeEmployee.id, selectedDirectEmployee.id].sort().join('_');
-        const scopedDirect = getScopedDirectChannel(activeEmployee?.companyId, activeEmployee.id, selectedDirectEmployee.id);
-        const legacyDirect = `direct_${pair}`;
-        const qScopedDirect = quotePostgrestValue(scopedDirect);
-        const qLegacyDirect = quotePostgrestValue(legacyDirect);
-        const qSelf = quotePostgrestValue(activeEmployee.id);
-        const qOther = quotePostgrestValue(selectedDirectEmployee.id);
-        query = query.or(`channel.eq.${qScopedDirect},channel.eq.${qLegacyDirect},and(sender_id.eq.${qSelf},recipient_id.eq.${qOther}),and(sender_id.eq.${qOther},recipient_id.eq.${qSelf})`);
-      } else {
-        query = query.eq('channel', currentChatChannel);
-      }
-
-      const { data, error } = await query.order('created_at', { ascending: true });
+      const { data, error } = await fetchConversationMessagesSupabase({
+        mode: activeChatMode === 'direct' ? 'direct' : 'group',
+        companyId: activeEmployee?.companyId,
+        currentUserId: activeEmployee?.id,
+        targetEmployeeId: selectedDirectEmployee?.id,
+        channel: currentChatChannel,
+      });
 
       if (!error && data) {
         // Filtra mensagens técnicas de controle de grupo para não poluir nem disparar scroll
@@ -2800,12 +2784,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     const interval = setInterval(fetchMessages, 3000);
 
     const realtimeSubId = `mgrid_chat_rt_${activeEmployee?.id || 'mgr'}_${Date.now()}`;
-    const realtimeChannel = supabase
-      .channel(realtimeSubId)
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'messages' },
-        (payload) => {
+    const unsubscribeRealtime = subscribeChatMessagesRealtime(realtimeSubId, (payload) => {
           if (payload.eventType === 'DELETE') {
             const oldId = (payload.old as any)?.id;
             if (oldId) {
@@ -2909,13 +2888,11 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
               return [...filtered, newMsg];
             });
           }
-        }
-      )
-      .subscribe();
+    });
 
     return () => {
       clearInterval(interval);
-      supabase.removeChannel(realtimeChannel);
+      unsubscribeRealtime();
     };
   }, [activeTab, currentChatChannel, activeChatMode, selectedDirectEmployee?.id, activeEmployee?.id, companyKey]);
 
@@ -3145,35 +3122,16 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     setIsDeletingGroup(true);
     const groupId = groupToDelete.id;
     const groupName = groupToDelete.name;
-    const scopedGroupId = getScopedChatChannel(activeEmployee?.companyId, groupId);
-    const systemMetaScoped = getScopedChatChannel(activeEmployee?.companyId, 'system_meta');
 
-    try {
-      await supabase.from('messages').delete().eq('channel', scopedGroupId);
-      await supabase
-        .from('messages')
-        .delete()
-        .eq('channel', systemMetaScoped)
-        .eq('recipient_id', `group_meta_id:${groupId}`);
-    } catch {}
-
-    try {
-      await supabase.from('chat_channels').delete().eq('id', scopedGroupId);
-    } catch {}
-
-    try {
-      await supabase.from('messages').insert([
-        {
-          channel: getScopedChatChannel(activeEmployee?.companyId, 'geral'),
-          text: `🗑️ O grupo #${groupName} foi excluído por ${activeEmployee?.name || 'Gestão'}.`,
-          recipient_id: `group_deleted:${groupId}`,
-          sender_id: activeEmployee?.id || 'gestor',
-          sender_name: activeEmployee?.name || 'Gestor',
-          sender_role: activeEmployee?.role || 'Gestor',
-          sender_avatar: activeEmployee?.avatar || '',
-        }
-      ]);
-    } catch {}
+    await deleteChatGroupSupabase({
+      companyId: activeEmployee?.companyId,
+      groupId,
+      groupName,
+      actorId: activeEmployee?.id || 'gestor',
+      actorName: activeEmployee?.name || 'Gestão',
+      actorRole: activeEmployee?.role || 'Gestor',
+      actorAvatar: activeEmployee?.avatar || '',
+    });
 
     try {
       const deletedList: string[] = JSON.parse(localStorage.getItem(`pontuall_deleted_channels_${companyKey}`) || '[]');

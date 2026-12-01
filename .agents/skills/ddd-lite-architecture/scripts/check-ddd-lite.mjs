@@ -42,17 +42,10 @@ const FRONTEND_SRC_ALLOWED_ENTRIES = new Set([
   'assets',
 ]);
 
-// Dívida técnica legada já catalogada em references/bounded-contexts.md
-const LEGACY_SHARED_IMPORTS_MODULE_ALLOWLIST = new Set([
-  'frontend/src/shared/components/ProfileEditModal.tsx',
-]);
+// Fronteiras DDD-Lite estritas (todas as antigas violações legadas foram eliminadas)
+const LEGACY_SHARED_IMPORTS_MODULE_ALLOWLIST = new Set([]);
 
-const LEGACY_COMPONENT_SUPABASE_ALLOWLIST = new Set([
-  'frontend/src/modules/attendance/components/EmployeeMainView.tsx',
-  'frontend/src/modules/auth/components/LoginView.tsx',
-  'frontend/src/modules/chat/components/ChatModal.tsx',
-  'frontend/src/modules/shifts/components/ManagerMatrixGrid.tsx',
-]);
+const LEGACY_COMPONENT_SUPABASE_ALLOWLIST = new Set([]);
 
 const errors = [];
 const warnings = [];

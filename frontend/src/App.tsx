@@ -54,6 +54,7 @@ import {
   createColaboradorSupabase,
   deactivateColaboradorSupabase,
   updateColaboradorSupabase,
+  updateColaboradorAvatarSupabase,
   syncGoogleUserWithSupabase,
   isUuid
 } from '@/modules/auth/services/colaboradorService';
@@ -2809,6 +2810,7 @@ function AppContent() {
         currentUser={activeEmployee}
         employees={employees}
         onUpdateAvatar={handleUpdateAvatar}
+        onPersistAvatar={updateColaboradorAvatarSupabase}
         onLogout={handleLogout}
         theme={theme}
       />

@@ -20,7 +20,6 @@ import {
 } from 'lucide-react';
 import { validateUploadFile, validateUploadMagicBytes } from '@/shared/utils/security';
 import { Employee } from '@/types';
-import { updateColaboradorAvatarSupabase } from '@/modules/auth/services/colaboradorService';
 import { safeStorage } from '@/shared/utils/safeStorage';
 import { formatDateBR } from '@/shared/utils/dateUtils';
 
@@ -30,6 +29,7 @@ interface ProfileEditModalProps {
   currentUser: Employee;
   employees?: Employee[];
   onUpdateAvatar: (newAvatarUrl: string) => void;
+  onPersistAvatar?: (userId: string, email: string | undefined, avatarUrl: string) => Promise<boolean | void>;
   onLogout?: () => void;
   theme?: 'light' | 'dark';
 }
@@ -40,6 +40,7 @@ export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({
   currentUser,
   employees = [],
   onUpdateAvatar,
+  onPersistAvatar,
   onLogout,
   theme = 'dark',
 }) => {
@@ -143,8 +144,10 @@ export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({
     const finalUrl = previewUrl.trim() || currentUser.avatar;
 
     try {
-      // 1. Atualiza no Supabase na tabela TAB_Colaborador
-      await updateColaboradorAvatarSupabase(currentUser.id, currentUser.email, finalUrl);
+      // 1. Atualiza no Supabase na tabela TAB_Colaborador via callback injetado pelo módulo
+      if (onPersistAvatar) {
+        await onPersistAvatar(currentUser.id, currentUser.email, finalUrl);
+      }
 
       // 2. Atualiza no safeStorage
       try {

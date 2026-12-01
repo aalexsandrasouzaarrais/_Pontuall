@@ -518,3 +518,30 @@ export async function getPunchesSupabase(employeeId: string): Promise<any[]> {
     return [];
   }
 }
+
+// Busca registros de ponto em lote para múltiplos colaboradores (usado nos relatórios e aprovações do gestor)
+export async function getPunchesByEmployeeIdsSupabase(
+  employeeIds: string[],
+  sinceIso?: string
+): Promise<any[]> {
+  const validIds = employeeIds.filter((id) =>
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
+  );
+  if (validIds.length === 0) return [];
+  try {
+    let query = supabase
+      .from('TAB_Registro_Ponto')
+      .select('*')
+      .in('Idf_Colaborador', validIds);
+
+    if (sinceIso) {
+      query = query.gte('Dta_Hora_Registro', sinceIso);
+    }
+
+    const { data, error } = await query.order('Dta_Hora_Registro', { ascending: true });
+    if (error || !data) return [];
+    return data;
+  } catch {
+    return [];
+  }
+}

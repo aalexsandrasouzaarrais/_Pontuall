@@ -34,7 +34,6 @@ import { ReminderDetailModal } from './ReminderDetailModal';
 import { selectActiveTodayShift, isDirectionalForgetfulnessMatch } from '@/shared/utils/attendanceUtils';
 import { getCurrentCoordinates, reverseGeocode, validateGeofence, calculateHaversineDistance } from '@/shared/utils/geolocation';
 import { findWorkplaceByName, getStoredWorkplaces } from '@/shared/services/workplaceService';
-import { supabase } from '@/shared/services/supabase';
 import { getPunchesSupabase } from '@/modules/shifts/services/shiftService';
 import { PjTimesheetTracker } from './PjTimesheetTracker';
 import { PjNotepadSection } from './PjNotepadSection';
