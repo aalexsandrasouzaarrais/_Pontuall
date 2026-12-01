@@ -5,9 +5,9 @@ import {
   getSupabaseAdmin,
   isValidEmail,
   quotePostgrestValue,
-  safeTimingEqual,
   setSessionCookie,
   signHs256Jwt,
+  verifyLoginPassword,
 } from './_security.js';
 
 export default async function handler(req, res) {
@@ -51,7 +51,7 @@ export default async function handler(req, res) {
 
       const { data, error } = await supabaseAdmin
         .from('TAB_Colaborador')
-        .select('Idf_Colaborador, Cod_Matricula, Nme_Colaborador, Eml_Corporativo, Tpo_Perfil, Tpo_Cargo, Des_Departamento, Des_Avatar_Url, Num_Horas_Semanais, Idf_Empresa, Flg_Gestor_Master, Des_Senha_Hash, Flg_Ativo')
+        .select('Idf_Colaborador, Cod_Matricula, Nme_Colaborador, Eml_Corporativo, Tpo_Perfil, Tpo_Cargo, Des_Departamento, Des_Avatar_Url, Num_Horas_Semanais, Idf_Empresa, Flg_Gestor_Master, Des_Senha_Hash, Flg_Ativo, Dta_Cadastro, Dta_Atualizacao')
         .or(`Eml_Corporativo.ilike.${quotedEmail},Eml_Secundario.ilike.${quotedEmail}`)
         .eq('Flg_Ativo', true)
         .limit(1)
@@ -71,7 +71,7 @@ export default async function handler(req, res) {
 
       const { data: rows, error } = await supabaseAdmin
         .from('TAB_Colaborador')
-        .select('Idf_Colaborador, Cod_Matricula, Nme_Colaborador, Eml_Corporativo, Tpo_Perfil, Tpo_Cargo, Des_Departamento, Des_Avatar_Url, Num_Horas_Semanais, Idf_Empresa, Flg_Gestor_Master, Des_Senha_Hash, Flg_Ativo')
+        .select('Idf_Colaborador, Cod_Matricula, Nme_Colaborador, Eml_Corporativo, Tpo_Perfil, Tpo_Cargo, Des_Departamento, Des_Avatar_Url, Num_Horas_Semanais, Idf_Empresa, Flg_Gestor_Master, Des_Senha_Hash, Flg_Ativo, Dta_Cadastro, Dta_Atualizacao')
         .or(`Cod_Matricula.ilike.${quotedLike},Cod_Matricula.ilike.${quotedExact}`)
         .eq('Flg_Ativo', true)
         .limit(10);
@@ -102,26 +102,22 @@ export default async function handler(req, res) {
       return res.status(401).json({ error: 'E-mail, matrícula ou senha inválidos.' });
     }
 
-    const isBcrypt = usuario.Des_Senha_Hash?.startsWith('$2');
-    let senhaValida = false;
-    if (isBcrypt) {
-      senhaValida = await bcrypt.compare(senha, usuario.Des_Senha_Hash);
-      if (!senhaValida && usuario.Cod_Matricula) {
-        const matTrim = String(usuario.Cod_Matricula).trim();
-        if (senha.trim().toLowerCase() === matTrim.toLowerCase()) {
-          senhaValida =
-            (await bcrypt.compare(matTrim, usuario.Des_Senha_Hash)) ||
-            (await bcrypt.compare(matTrim.toUpperCase(), usuario.Des_Senha_Hash));
-        }
-      }
-    } else if (typeof usuario.Des_Senha_Hash === 'string' && usuario.Des_Senha_Hash.length > 0) {
-      senhaValida = safeTimingEqual(usuario.Des_Senha_Hash, senha);
-      if (senhaValida) {
-        const novoHash = await bcrypt.hash(senha, 12);
+    const passCheck = await verifyLoginPassword({
+      storedHash: usuario.Des_Senha_Hash,
+      matricula: usuario.Cod_Matricula,
+      createdAt: usuario.Dta_Cadastro,
+      inputPassword: senha,
+    });
+    const senhaValida = passCheck.valid;
+    if (senhaValida && passCheck.shouldRehashToBcrypt && passCheck.passwordToHash) {
+      try {
+        const novoHash = await bcrypt.hash(passCheck.passwordToHash, 12);
         await supabaseAdmin
           .from('TAB_Colaborador')
           .update({ Des_Senha_Hash: novoHash })
           .eq('Idf_Colaborador', usuario.Idf_Colaborador);
+      } catch {
+        // Não bloqueia login caso a atualização oportunista do hash falhe
       }
     }
 
