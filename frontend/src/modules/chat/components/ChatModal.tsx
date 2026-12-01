@@ -20,8 +20,16 @@ import {
   Reply
 } from 'lucide-react';
 import { Employee } from '@/types';
-import { supabase } from '@/shared/services/supabase';
-import { sanitizeSafeUrl, quotePostgrestValue } from '@/shared/utils/security';
+import { sanitizeSafeUrl } from '@/shared/utils/security';
+import {
+  fetchRecentDirectMessagesSupabase,
+  fetchDeletedGroupNoticesSupabase,
+  fetchCompanyChatChannelsSupabase,
+  fetchGroupMetaMessagesSupabase,
+  fetchConversationMessagesSupabase,
+  subscribeChatMessagesRealtime,
+  deleteChatGroupSupabase,
+} from '../services/chatService';
 import { 
   ChatAttachment, 
   ChatReplyInfo,
@@ -195,17 +203,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const fetchRecentDirectStats = async () => {
       try {
         const lastReadTs = getChatLastReadTimestamp(currentEmployee.companyId, currentEmployee.id) || new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
-        const qSelf = quotePostgrestValue(currentEmployee.id);
-        const qScopedDirectLike = quotePostgrestValue(`cmp_${companyKey}__direct_%${currentEmployee.id}%`);
-        const qLegacyDirectLike = quotePostgrestValue(`direct_%${currentEmployee.id}%`);
-        const { data } = await supabase
-          .from('messages')
-          .select('channel, sender_id, recipient_id, text, created_at')
-          .or(`recipient_id.eq.${qSelf},channel.like.${qScopedDirectLike},channel.like.${qLegacyDirectLike}`)
-          .neq('sender_id', currentEmployee.id)
-          .gt('created_at', lastReadTs);
+        const data = await fetchRecentDirectMessagesSupabase({
+          companyKey,
+          userId: currentEmployee.id,
+          sinceIso: lastReadTs,
+        });
 
-        if (data && data.length > 0) {
+        if (data.length > 0) {
           const contactIds = new Set(directContacts.map(c => c.id));
           const counts: Record<string, number> = {};
           let latestSender = '';
@@ -372,8 +376,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       const deletedIds = new Set<string>();
       const deletedNames = new Set<string>();
       const companyPrefix = `cmp_${companyKey}__`;
-      const companyChannelsLike = `${companyPrefix}%`;
-      const systemMetaScoped = getScopedChatChannel(currentEmployee?.companyId, 'system_meta');
       try {
         const savedDeleted = localStorage.getItem(`pontuall_deleted_channels_${companyKey}`);
         if (savedDeleted) {
@@ -383,13 +385,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
       // 0. Busca avisos de exclusão de grupos desta empresa no Supabase para sincronizar entre contas
       try {
-        const { data: delMsgs } = await supabase
-          .from('messages')
-          .select('channel, recipient_id, text')
-          .like('channel', companyChannelsLike)
-          .or('recipient_id.like.group_deleted:%,text.like.🗑️ O grupo #%');
+        const delMsgs = await fetchDeletedGroupNoticesSupabase(companyKey);
 
-        if (delMsgs && delMsgs.length > 0) {
+        if (delMsgs.length > 0) {
           delMsgs.forEach((m: any) => {
             if (m.recipient_id && m.recipient_id.startsWith('group_deleted:')) {
               const rawDelId = getDisplayChatChannel(m.recipient_id.replace('group_deleted:', ''));
@@ -412,10 +410,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       let dbChannelIds: Set<string> | null = null;
       const loadedFromDb = new Map<string, ChatChannelItem>();
       try {
-        const { data, error } = await supabase
-          .from('chat_channels')
-          .select('*')
-          .like('id', companyChannelsLike);
+        const { data, error } = await fetchCompanyChatChannelsSupabase(companyKey);
         if (!error && data) {
           dbChannelIds = new Set(data.map((d: any) => getDisplayChatChannel(d.id)));
           data.forEach((d: any) => {
@@ -440,12 +435,10 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       // 2. Busca metadados e imagens de grupos desta empresa gravados na tabela messages
       const foundMetaMap = new Map<string, ChatChannelItem>();
       try {
-        const groupPrefix = `${companyPrefix}grupo_%`;
-        const { data: groupMsgs } = await supabase
-          .from('messages')
-          .select('channel, recipient_id, attachment, text')
-          .or(`channel.eq.${quotePostgrestValue(systemMetaScoped)},and(channel.like.${quotePostgrestValue(groupPrefix)},recipient_id.like.group_meta%)`)
-          .order('created_at', { ascending: true });
+        const groupMsgs = await fetchGroupMetaMessagesSupabase({
+          companyId: currentEmployee?.companyId,
+          companyKey,
+        });
 
         if (groupMsgs && groupMsgs.length > 0) {
           for (const msg of groupMsgs) {
@@ -534,22 +527,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         return;
       }
 
-      let query = supabase.from('messages').select('*');
-
-      if (chatType === 'direct') {
-        const pair = [currentEmployee.id, selectedDirectEmployee!.id].sort().join('_');
-        const scopedDirect = getScopedDirectChannel(currentEmployee?.companyId, currentEmployee.id, selectedDirectEmployee!.id);
-        const legacyDirect = `direct_${pair}`;
-        const qScopedDirect = quotePostgrestValue(scopedDirect);
-        const qLegacyDirect = quotePostgrestValue(legacyDirect);
-        const qSelf = quotePostgrestValue(currentEmployee.id);
-        const qOther = quotePostgrestValue(selectedDirectEmployee!.id);
-        query = query.or(`channel.eq.${qScopedDirect},channel.eq.${qLegacyDirect},and(sender_id.eq.${qSelf},recipient_id.eq.${qOther}),and(sender_id.eq.${qOther},recipient_id.eq.${qSelf})`);
-      } else {
-        query = query.eq('channel', currentChannel);
-      }
-
-      const { data, error } = await query.order('created_at', { ascending: true });
+      const { data, error } = await fetchConversationMessagesSupabase({
+        mode: chatType,
+        companyId: currentEmployee?.companyId,
+        currentUserId: currentEmployee.id,
+        targetEmployeeId: selectedDirectEmployee?.id,
+        channel: currentChannel,
+      });
 
       if (error) {
         console.error('Erro ao buscar mensagens do Supabase:', error);
@@ -584,14 +568,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     // Sincronização periódica a cada 3 segundos (garantia de entrega)
     const interval = setInterval(fetchMessages, 3000);
 
-    // Canal Realtime do Supabase via WebSocket
+    // Canal Realtime do Supabase via serviço do módulo Chat
     const channelSubId = `chat_rt_${currentEmployee.id}_${Date.now()}`;
-    const channel = supabase
-      .channel(channelSubId)
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'messages' },
-        (payload) => {
+    const unsubscribeRealtime = subscribeChatMessagesRealtime(channelSubId, (payload) => {
           if (payload.eventType === 'DELETE') {
             const oldId = (payload.old as any)?.id;
             if (oldId) {
@@ -717,13 +696,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
               }));
             }
           }
-        }
-      )
-      .subscribe();
+    });
 
     return () => {
       clearInterval(interval);
-      supabase.removeChannel(channel);
+      unsubscribeRealtime();
     };
   }, [isOpen, currentChannel, chatType, selectedDirectEmployee?.id, selectedGroupId, currentEmployee.id, companyKey]);
 
@@ -921,35 +898,16 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     setIsDeleting(true);
     const groupId = targetGroup.id;
     const groupName = targetGroup.name;
-    const scopedGroupId = getScopedChatChannel(currentEmployee?.companyId, groupId);
-    const systemMetaScoped = getScopedChatChannel(currentEmployee?.companyId, 'system_meta');
 
-    try {
-      await supabase.from('messages').delete().eq('channel', scopedGroupId);
-      await supabase
-        .from('messages')
-        .delete()
-        .eq('channel', systemMetaScoped)
-        .eq('recipient_id', `group_meta_id:${groupId}`);
-    } catch {}
-
-    try {
-      await supabase.from('chat_channels').delete().eq('id', scopedGroupId);
-    } catch {}
-
-    try {
-      await supabase.from('messages').insert([
-        {
-          channel: getScopedChatChannel(currentEmployee?.companyId, 'geral'),
-          text: `🗑️ O grupo #${groupName} foi excluído por ${currentEmployee.name}.`,
-          recipient_id: `group_deleted:${groupId}`,
-          sender_id: currentEmployee.id,
-          sender_name: currentEmployee.name,
-          sender_role: currentEmployee.role,
-          sender_avatar: currentEmployee.avatar || '',
-        }
-      ]);
-    } catch {}
+    await deleteChatGroupSupabase({
+      companyId: currentEmployee?.companyId,
+      groupId,
+      groupName,
+      actorId: currentEmployee.id,
+      actorName: currentEmployee.name,
+      actorRole: currentEmployee.role,
+      actorAvatar: currentEmployee.avatar || '',
+    });
 
     setTeamChannels(prev => {
       const updated = prev.filter(c => c.id !== groupId);
