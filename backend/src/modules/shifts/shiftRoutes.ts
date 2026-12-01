@@ -109,6 +109,31 @@ shiftRoutes.post('/', requireManagerOrRhAuth, async (req: Request, res: Response
       return;
     }
 
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dta_turno).trim())) {
+      res.status(400).json({ error: 'Formato de data do turno inválido (esperado YYYY-MM-DD).' });
+      return;
+    }
+
+    const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+    if (!timeRe.test(String(dta_hora_inicio).trim()) || !timeRe.test(String(dta_hora_fim).trim())) {
+      res.status(400).json({ error: 'Horários de início/fim inválidos (esperado HH:mm).' });
+      return;
+    }
+
+    const parsedBreak =
+      num_minutos_intervalo !== undefined && num_minutos_intervalo !== null && num_minutos_intervalo !== ''
+        ? Number(num_minutos_intervalo)
+        : 60;
+    if (!Number.isFinite(parsedBreak) || parsedBreak < 0 || parsedBreak > 720) {
+      res.status(400).json({ error: 'Duração de intervalo inválida.' });
+      return;
+    }
+
+    if (!authUser.companyId || !isUuid(authUser.companyId)) {
+      res.status(403).json({ error: 'Gestor sem organização vinculada.' });
+      return;
+    }
+
     // Valida se o colaborador pertence à mesma empresa do gestor autenticado
     const { data: targetColab } = await supabaseAdmin
       .from('TAB_Colaborador')
@@ -122,7 +147,7 @@ shiftRoutes.post('/', requireManagerOrRhAuth, async (req: Request, res: Response
       return;
     }
 
-    if (authUser.companyId && targetColab.Idf_Empresa !== authUser.companyId) {
+    if (!targetColab.Idf_Empresa || targetColab.Idf_Empresa !== authUser.companyId) {
       res.status(403).json({ error: 'Não é permitido criar escala para colaborador de outra organização.' });
       return;
     }
@@ -131,10 +156,10 @@ shiftRoutes.post('/', requireManagerOrRhAuth, async (req: Request, res: Response
       .from('TAB_Escala_Turno')
       .insert({
         Idf_Colaborador: idf_colaborador,
-        Dta_Turno: dta_turno,
-        Dta_Hora_Inicio: dta_hora_inicio,
-        Dta_Hora_Fim: dta_hora_fim,
-        Num_Minutos_Intervalo: Number(num_minutos_intervalo) || 60,
+        Dta_Turno: String(dta_turno).trim(),
+        Dta_Hora_Inicio: String(dta_hora_inicio).trim(),
+        Dta_Hora_Fim: String(dta_hora_fim).trim(),
+        Num_Minutos_Intervalo: Math.round(parsedBreak),
         Tpo_Status_Escala: tpo_status_escala || 'published',
         Tpo_Turno: tpo_turno || 'regular',
         Titulo_Turno: titulo_turno ? String(titulo_turno).slice(0, 120) : null,

@@ -7,6 +7,7 @@ import { supabase } from '@/shared/services/supabase';
 import { createNotificationSupabase } from '@/modules/notifications/services/notificationService';
 import { safeStorage } from '@/shared/utils/safeStorage';
 import { sanitizeCsvCell, sanitizeSpreadsheetFormulaText } from '@/shared/utils/security';
+import { getTodayDateString } from '@/shared/utils/dateUtils';
 import { PjDeliverableReport, PjReportLink, PjTimesheetEntry, PjActiveTimerState } from '@/types';
 
 const STORAGE_KEY_PJ_REPORTS = 'pontual_pj_reports';
@@ -40,112 +41,103 @@ function saveLocalReports(reports: PjDeliverableReport[]): void {
 /**
  * Retorna os relatórios cadastrados no Supabase (com fallback no LocalStorage)
  */
-export async function getPjReportsSupabase(employeeId?: string): Promise<PjDeliverableReport[]> {
+export async function getPjReportsSupabase(employeeScope?: string | string[]): Promise<PjDeliverableReport[]> {
+  if (!employeeScope || (Array.isArray(employeeScope) && employeeScope.length === 0)) {
+    return [];
+  }
+
+  const scopeIds = Array.isArray(employeeScope) ? employeeScope : [employeeScope];
+  const validUuids = Array.from(new Set(scopeIds.filter(isUuid)));
+
   try {
-    let query = supabase
-      .from('TAB_Relatorio_Pj')
-      .select('*, TAB_Colaborador(Nme_Colaborador)')
-      .order('Dta_Envio', { ascending: false });
+    if (validUuids.length > 0) {
+      let query = supabase
+        .from('TAB_Relatorio_Pj')
+        .select('*, TAB_Colaborador(Nme_Colaborador)')
+        .in('Idf_Colaborador', validUuids)
+        .order('Dta_Envio', { ascending: false });
 
-    if (employeeId) {
-      query = query.eq('Idf_Colaborador', employeeId);
-    }
+      const { data, error } = await query;
 
-    const { data, error } = await query;
-
-    if (!error && data) {
-      const localCache = getLocalReports();
-      // Sincroniza apenas o rascunho mais recente (__DRAFT_TIMESHEET__) de cada colaborador e limpa duplicatas antigas
-      const seenDraftEmpIds = new Set<string>();
-      const duplicateDraftRowIds: string[] = [];
-      for (const row of data) {
-        if (row.Des_Periodo_Referencia === '__DRAFT_TIMESHEET__' && row.Idf_Colaborador) {
-          if (!seenDraftEmpIds.has(row.Idf_Colaborador)) {
-            seenDraftEmpIds.add(row.Idf_Colaborador);
-            const rawLinks: any[] = Array.isArray(row.Des_Links_Json) ? row.Des_Links_Json : [];
-            const meta = rawLinks.find(l => l && l.title === '__TIMESHEET_META__');
-            if (meta?.url) {
-              try {
-                const parsedDraft = JSON.parse(meta.url);
-                if (Array.isArray(parsedDraft)) {
-                  saveDraftTimesheet(row.Idf_Colaborador, parsedDraft);
-                }
-              } catch {}
+      if (!error && data) {
+        const localCache = getLocalReports();
+        // Sincroniza apenas o rascunho mais recente (__DRAFT_TIMESHEET__) de cada colaborador no escopo
+        const seenDraftEmpIds = new Set<string>();
+        for (const row of data) {
+          if (row.Des_Periodo_Referencia === '__DRAFT_TIMESHEET__' && row.Idf_Colaborador) {
+            if (!seenDraftEmpIds.has(row.Idf_Colaborador)) {
+              seenDraftEmpIds.add(row.Idf_Colaborador);
+              const rawLinks: any[] = Array.isArray(row.Des_Links_Json) ? row.Des_Links_Json : [];
+              const meta = rawLinks.find(l => l && l.title === '__TIMESHEET_META__');
+              if (meta?.url) {
+                try {
+                  const parsedDraft = JSON.parse(meta.url);
+                  if (Array.isArray(parsedDraft)) {
+                    saveDraftTimesheet(row.Idf_Colaborador, parsedDraft);
+                  }
+                } catch {}
+              }
             }
-          } else if (row.Idf_Relatorio_Pj) {
-            duplicateDraftRowIds.push(row.Idf_Relatorio_Pj);
           }
         }
-      }
-      if (duplicateDraftRowIds.length > 0) {
-        supabase.from('TAB_Relatorio_Pj').delete().in('Idf_Relatorio_Pj', duplicateDraftRowIds).then(() => {});
-      }
 
-      const validRows = data.filter((row: any) => !isInternalPjMetaRow(row.Des_Periodo_Referencia, row.Tpo_Status));
-      const mapped: PjDeliverableReport[] = validRows.map((row: any) => {
-        const rawLinks: any[] = Array.isArray(row.Des_Links_Json) ? row.Des_Links_Json : [];
-        const metaItem = rawLinks.find(l => l && l.title === '__TIMESHEET_META__');
-        let timesheetParsed: PjTimesheetEntry[] = [];
-        if (metaItem?.url) {
-          try {
-            timesheetParsed = JSON.parse(metaItem.url);
-          } catch {}
-        }
-        if ((!timesheetParsed || timesheetParsed.length === 0) && Array.isArray(row.Des_Timesheet_Json)) {
-          timesheetParsed = row.Des_Timesheet_Json;
-        } else if ((!timesheetParsed || timesheetParsed.length === 0) && typeof row.Des_Timesheet_Json === 'string') {
-          try {
-            timesheetParsed = JSON.parse(row.Des_Timesheet_Json);
-          } catch {}
-        }
-        const cleanLinks: PjReportLink[] = rawLinks.filter(l => l && l.title !== '__TIMESHEET_META__');
+        const validRows = data.filter((row: any) => !isInternalPjMetaRow(row.Des_Periodo_Referencia, row.Tpo_Status));
+        const mapped: PjDeliverableReport[] = validRows.map((row: any) => {
+          const rawLinks: any[] = Array.isArray(row.Des_Links_Json) ? row.Des_Links_Json : [];
+          const metaItem = rawLinks.find(l => l && l.title === '__TIMESHEET_META__');
+          let timesheetParsed: PjTimesheetEntry[] = [];
+          if (metaItem?.url) {
+            try {
+              timesheetParsed = JSON.parse(metaItem.url);
+            } catch {}
+          }
+          if ((!timesheetParsed || timesheetParsed.length === 0) && Array.isArray(row.Des_Timesheet_Json)) {
+            timesheetParsed = row.Des_Timesheet_Json;
+          } else if ((!timesheetParsed || timesheetParsed.length === 0) && typeof row.Des_Timesheet_Json === 'string') {
+            try {
+              timesheetParsed = JSON.parse(row.Des_Timesheet_Json);
+            } catch {}
+          }
+          const cleanLinks: PjReportLink[] = rawLinks.filter(l => l && l.title !== '__TIMESHEET_META__');
 
-        // Fallback adicional: se ainda estiver vazio, recupera do cache local
-        const cachedMatch = localCache.find(c => c.id === row.Idf_Relatorio_Pj);
-        if ((!timesheetParsed || timesheetParsed.length === 0) && cachedMatch?.timesheetEntries?.length) {
-          timesheetParsed = cachedMatch.timesheetEntries;
-        }
+          const cachedMatch = localCache.find(c => c.id === row.Idf_Relatorio_Pj);
+          if ((!timesheetParsed || timesheetParsed.length === 0) && cachedMatch?.timesheetEntries?.length) {
+            timesheetParsed = cachedMatch.timesheetEntries;
+          }
 
-        return {
-          id: row.Idf_Relatorio_Pj,
-          employeeId: row.Idf_Colaborador,
-          employeeName: row.TAB_Colaborador?.Nme_Colaborador || cachedMatch?.employeeName || 'Colaborador PJ',
-          period: row.Des_Periodo_Referencia,
-          hoursWorked: Number(row.Num_Horas_Trabalhadas) || 0,
-          activitiesDescription: row.Des_Atividades || '',
-          timesheetEntries: timesheetParsed,
-          links: cleanLinks.length > 0 ? cleanLinks : (cachedMatch?.links || []),
-          images: Array.isArray(row.Des_Imagens_Json) ? row.Des_Imagens_Json : (cachedMatch?.images || []),
-          status: row.Tpo_Status || 'pending',
-          managerFeedback: row.Des_Parecer_Gestor || undefined,
-          submittedAt: row.Dta_Envio,
-          evaluatedAt: row.Dta_Avaliacao || undefined,
-        };
-      });
+          return {
+            id: row.Idf_Relatorio_Pj,
+            employeeId: row.Idf_Colaborador,
+            employeeName: row.TAB_Colaborador?.Nme_Colaborador || cachedMatch?.employeeName || 'Colaborador PJ',
+            period: row.Des_Periodo_Referencia,
+            hoursWorked: Number(row.Num_Horas_Trabalhadas) || 0,
+            activitiesDescription: row.Des_Atividades || '',
+            timesheetEntries: timesheetParsed,
+            links: cleanLinks.length > 0 ? cleanLinks : (cachedMatch?.links || []),
+            images: Array.isArray(row.Des_Imagens_Json) ? row.Des_Imagens_Json : (cachedMatch?.images || []),
+            status: row.Tpo_Status || 'pending',
+            managerFeedback: row.Des_Parecer_Gestor || undefined,
+            submittedAt: row.Dta_Envio,
+            evaluatedAt: row.Dta_Avaliacao || undefined,
+          };
+        });
 
-      // Atualiza o cache local preservando relatórios de outros colaboradores se filtrado por employeeId
-      if (employeeId) {
-        const others = localCache.filter(c => c.employeeId !== employeeId);
+        const scopeSet = new Set(scopeIds);
+        const others = localCache.filter(c => !scopeSet.has(c.employeeId));
         saveLocalReports([...mapped, ...others]);
-      } else {
-        saveLocalReports(mapped);
+        return mapped;
       }
-      return mapped;
-    }
 
-    if (error) {
-      console.warn('Aviso ao carregar TAB_Relatorio_Pj do Supabase (utilizando fallback local):', error.message);
+      if (error) {
+        console.warn('Aviso ao carregar TAB_Relatorio_Pj do Supabase (utilizando fallback local):', error.message);
+      }
     }
   } catch (err: any) {
     console.warn('Erro de conexão com TAB_Relatorio_Pj:', err?.message || err);
   }
 
-  // Fallback local
-  const local = getLocalReports();
-  if (employeeId) {
-    return local.filter(r => r.employeeId === employeeId);
-  }
-  return local;
+  const scopeSet = new Set(scopeIds);
+  return getLocalReports().filter(r => scopeSet.has(r.employeeId));
 }
 
 /**
@@ -583,7 +575,7 @@ export function exportPjTimesheetSpreadsheet(params: {
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-zA-Z0-9_-]/g, '_');
 
-  const dateStamp = new Date().toISOString().slice(0, 10);
+  const dateStamp = getTodayDateString();
   const totalHours = entries.reduce((acc, e) => acc + (Number(e.durationHours) || 0), 0);
   const totalBreakMins = entries.reduce((acc, e) => acc + (Number(e.breakMinutes) || 0), 0);
 

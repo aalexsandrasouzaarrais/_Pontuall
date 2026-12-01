@@ -118,8 +118,10 @@ export function evaluateServerEntryTolerance(
   const schedMins = parseMins(scheduledStart);
   const actualMins = parseMins(serverTimeHHMM);
   if (schedMins === null || actualMins === null) return 'present';
-  const diff = actualMins - schedMins;
-  return diff > toleranceMinutes && diff < 720 ? 'late' : 'present';
+  let diff = actualMins - schedMins;
+  if (diff > 720) diff -= 1440;
+  else if (diff < -720) diff += 1440;
+  return diff > toleranceMinutes ? 'late' : 'present';
 }
 
 export function isUuid(value: unknown): value is string {
@@ -130,6 +132,10 @@ export function quotePostgrestValue(value: string): string {
   const cleaned = String(value ?? '').replace(/[\r\n\0]/g, '');
   const escaped = cleaned.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   return `"${escaped}"`;
+}
+
+export function escapeLikePattern(value: string): string {
+  return String(value ?? '').replace(/[\\%_]/g, '\\$&');
 }
 
 export function generateSecureMatricula(prefix: 'PNT' | 'GST' | 'COL' | 'PJ' = 'PNT'): string {
@@ -228,67 +234,72 @@ export function verifyAuthToken(token: string): AuthTokenPayload | null {
 async function resolveAuthenticatedUser(
   req: Request
 ): Promise<{ ok: true; user: AuthTokenPayload } | { ok: false; status: number; error: string }> {
-  const authHeader = req.headers.authorization;
-  const match = typeof authHeader === 'string' ? authHeader.match(/^Bearer\s+(.+)$/i) : null;
-  const bearerToken = match?.[1]?.trim();
-  const cookies = parseCookies(req.headers.cookie);
-  const cookieToken = cookies[SESSION_COOKIE_NAME]?.trim();
-  const token = bearerToken || cookieToken;
+  try {
+    const authHeader = req.headers.authorization;
+    const match = typeof authHeader === 'string' ? authHeader.match(/^Bearer\s+(.+)$/i) : null;
+    const bearerToken = match?.[1]?.trim();
+    const cookies = parseCookies(req.headers.cookie);
+    const cookieToken = cookies[SESSION_COOKIE_NAME]?.trim();
+    const token = bearerToken || cookieToken;
 
-  if (!token) {
-    return { ok: false, status: 401, error: 'Autenticação obrigatória.' };
-  }
-
-  // 1. Tenta validar JWT assinado pelo próprio backend e confirma usuário ativo no banco
-  const decoded = verifyAuthToken(token);
-  if (decoded && isUuid(decoded.sub)) {
-    const { data: activeColab } = await supabaseAdmin
-      .from('TAB_Colaborador')
-      .select('Idf_Colaborador, Eml_Corporativo, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa, Flg_Ativo')
-      .eq('Idf_Colaborador', decoded.sub)
-      .eq('Flg_Ativo', true)
-      .maybeSingle();
-
-    if (!activeColab) {
-      return { ok: false, status: 401, error: 'Usuário não autorizado ou inativo.' };
+    if (!token) {
+      return { ok: false, status: 401, error: 'Autenticação obrigatória.' };
     }
 
-    return {
-      ok: true,
-      user: {
-        sub: activeColab.Idf_Colaborador,
-        email: activeColab.Eml_Corporativo || decoded.email,
-        perfil: activeColab.Tpo_Perfil,
-        isMasterManager: Boolean(activeColab.Flg_Gestor_Master),
-        companyId: activeColab.Idf_Empresa || null,
-      },
-    };
-  }
+    // 1. Tenta validar JWT assinado pelo próprio backend e confirma usuário ativo no banco
+    const decoded = verifyAuthToken(token);
+    if (decoded && isUuid(decoded.sub)) {
+      const { data: activeColab, error: dbErr } = await supabaseAdmin
+        .from('TAB_Colaborador')
+        .select('Idf_Colaborador, Eml_Corporativo, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa, Flg_Ativo')
+        .eq('Idf_Colaborador', decoded.sub)
+        .eq('Flg_Ativo', true)
+        .maybeSingle();
 
-  // 2. Fallback: valida token de sessão do Supabase Auth (ex.: Google OAuth)
-  try {
+      if (dbErr) {
+        return { ok: false, status: 500, error: 'Erro interno ao validar sessão.' };
+      }
+
+      if (!activeColab) {
+        return { ok: false, status: 401, error: 'Usuário não autorizado ou inativo.' };
+      }
+
+      return {
+        ok: true,
+        user: {
+          sub: activeColab.Idf_Colaborador,
+          email: activeColab.Eml_Corporativo || decoded.email,
+          perfil: activeColab.Tpo_Perfil,
+          isMasterManager: Boolean(activeColab.Flg_Gestor_Master),
+          companyId: activeColab.Idf_Empresa || null,
+        },
+      };
+    }
+
+    // 2. Fallback: valida token de sessão do Supabase Auth (ex.: Google OAuth)
     const { data, error } = await supabaseAdmin.auth.getUser(token);
     const userEmail = data?.user?.email?.trim().toLowerCase();
     if (error || !userEmail || !isValidEmail(userEmail)) {
       return { ok: false, status: 401, error: 'Sessão inválida ou expirada.' };
     }
 
-    let { data: colab } = await supabaseAdmin
+    const quotedEscapedEmail = quotePostgrestValue(escapeLikePattern(userEmail));
+    const { data: colabRows, error: colabErr } = await supabaseAdmin
       .from('TAB_Colaborador')
-      .select('Idf_Colaborador, Eml_Corporativo, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa')
-      .eq('Eml_Corporativo', userEmail)
+      .select('Idf_Colaborador, Eml_Corporativo, Eml_Secundario, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa')
+      .or(`Eml_Corporativo.ilike.${quotedEscapedEmail},Eml_Secundario.ilike.${quotedEscapedEmail}`)
       .eq('Flg_Ativo', true)
-      .maybeSingle();
+      .limit(5);
 
-    if (!colab) {
-      const secondaryRes = await supabaseAdmin
-        .from('TAB_Colaborador')
-        .select('Idf_Colaborador, Eml_Corporativo, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa')
-        .eq('Eml_Secundario', userEmail)
-        .eq('Flg_Ativo', true)
-        .maybeSingle();
-      colab = secondaryRes.data;
+    if (colabErr) {
+      return { ok: false, status: 500, error: 'Erro interno ao validar sessão.' };
     }
+
+    const colab = (colabRows || []).find(
+      (c: any) =>
+        String(c.Eml_Corporativo || '').trim().toLowerCase() === userEmail ||
+        String(c.Eml_Secundario || '').trim().toLowerCase() === userEmail
+    );
 
     if (!colab) {
       return { ok: false, status: 401, error: 'Usuário não autorizado ou inativo.' };
@@ -310,13 +321,17 @@ async function resolveAuthenticatedUser(
 }
 
 export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
-  const result = await resolveAuthenticatedUser(req);
-  if (!result.ok) {
-    res.status(result.status).json({ success: false, error: result.error });
-    return;
+  try {
+    const result = await resolveAuthenticatedUser(req);
+    if (!result.ok) {
+      res.status(result.status).json({ success: false, error: result.error });
+      return;
+    }
+    (req as AuthenticatedRequest).authUser = result.user;
+    next();
+  } catch {
+    res.status(500).json({ success: false, error: 'Falha ao validar sessão.' });
   }
-  (req as AuthenticatedRequest).authUser = result.user;
-  next();
 }
 
 export function requireRole(...allowedRoles: string[]) {
@@ -325,29 +340,33 @@ export function requireRole(...allowedRoles: string[]) {
   );
 
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-    const result = await resolveAuthenticatedUser(req);
-    if (!result.ok) {
-      res.status(result.status).json({ success: false, error: result.error });
-      return;
+    try {
+      const result = await resolveAuthenticatedUser(req);
+      if (!result.ok) {
+        res.status(result.status).json({ success: false, error: result.error });
+        return;
+      }
+
+      const perfilLower = String(result.user.perfil || '').toLowerCase();
+      const allowsManagerial =
+        normalizedAllowed.has('gestor') ||
+        normalizedAllowed.has('rh') ||
+        normalizedAllowed.has('admin');
+
+      const hasRole =
+        normalizedAllowed.has(perfilLower) ||
+        (allowsManagerial && result.user.isMasterManager === true);
+
+      if (!hasRole) {
+        res.status(403).json({ success: false, error: 'Permissão insuficiente para executar esta ação.' });
+        return;
+      }
+
+      (req as AuthenticatedRequest).authUser = result.user;
+      next();
+    } catch {
+      res.status(500).json({ success: false, error: 'Falha ao validar permissões.' });
     }
-
-    const perfilLower = String(result.user.perfil || '').toLowerCase();
-    const allowsManagerial =
-      normalizedAllowed.has('gestor') ||
-      normalizedAllowed.has('rh') ||
-      normalizedAllowed.has('admin');
-
-    const hasRole =
-      normalizedAllowed.has(perfilLower) ||
-      (allowsManagerial && result.user.isMasterManager === true);
-
-    if (!hasRole) {
-      res.status(403).json({ success: false, error: 'Permissão insuficiente para executar esta ação.' });
-      return;
-    }
-
-    (req as AuthenticatedRequest).authUser = result.user;
-    next();
   };
 }
 
@@ -444,6 +463,49 @@ export async function createPasswordResetToken(colaboradorId: string, matricula 
   });
 
   return rawToken;
+}
+
+export async function peekPasswordResetToken(
+  rawToken: string
+): Promise<{ colaboradorId: string; matricula: string } | null> {
+  if (typeof rawToken !== 'string' || !/^[a-f0-9]{64}$/i.test(rawToken.trim())) {
+    return null;
+  }
+
+  const tokenHash = hashToken(rawToken.trim().toLowerCase());
+  const nowIso = new Date().toISOString();
+
+  try {
+    const { data, error } = await supabaseAdmin
+      .from('TAB_Password_Reset_Token')
+      .select('Idf_Colaborador, Cod_Matricula')
+      .eq('Cod_Token_Hash', tokenHash)
+      .eq('Flg_Utilizado', false)
+      .gt('Dta_Expira_Em', nowIso)
+      .maybeSingle();
+
+    if (!error && data) {
+      return {
+        colaboradorId: data.Idf_Colaborador,
+        matricula: data.Cod_Matricula || '',
+      };
+    }
+  } catch {
+    // Fallback para cache em memória
+  }
+
+  const entry = passwordResetTokens.get(tokenHash);
+  if (!entry) return null;
+
+  if (entry.used || Date.now() > entry.expiresAt) {
+    passwordResetTokens.delete(tokenHash);
+    return null;
+  }
+
+  return {
+    colaboradorId: entry.colaboradorId,
+    matricula: entry.matricula,
+  };
 }
 
 export async function consumePasswordResetToken(

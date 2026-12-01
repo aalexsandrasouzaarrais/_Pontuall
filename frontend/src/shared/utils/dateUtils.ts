@@ -117,9 +117,23 @@ export function evaluatePunchTolerance(
 
   const [sH, sM] = scheduledTime.split(':').map(Number);
   const [aH, aM] = actualTime.split(':').map(Number);
+  if (isNaN(sH) || isNaN(sM) || isNaN(aH) || isNaN(aM)) {
+    return {
+      isOntime: true,
+      isLate: false,
+      isEarly: false,
+      isOvertime: false,
+      isEarlyLeave: false,
+      diffMinutes: 0,
+      message: 'No horário',
+    };
+  }
   const scheduledMin = sH * 60 + sM;
   const actualMin = aH * 60 + aM;
-  const diff = actualMin - scheduledMin;
+  let diff = actualMin - scheduledMin;
+  // Normaliza cruzamento da meia-noite (ex.: turno 23:55 com batida 00:02 => +7 min; 00:05 com batida 23:50 => -15 min)
+  if (diff > 720) diff -= 1440;
+  else if (diff < -720) diff += 1440;
 
   if (type === 'entrada') {
     if (diff > toleranceMinutes) {
@@ -260,13 +274,16 @@ export function formatDateBR(val?: string | Date | number | null): string {
   if (/^\d{2}-\d{2}-\d{4}$/.test(clean)) {
     return clean.replace(/-/g, '/');
   }
-  // Se começar com YYYY-MM-DD ou YYYY/MM/DD (com ou sem horário posterior)
-  const ymdMatch = clean.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
-  if (ymdMatch) {
-    const y = ymdMatch[1];
-    const m = ymdMatch[2].padStart(2, '0');
-    const d = ymdMatch[3].padStart(2, '0');
-    return `${d}/${m}/${y}`;
+  // Se começar com YYYY-MM-DD ou YYYY/MM/DD sem fuso explícito (evita deslocamento UTC em datas civis)
+  const hasExplicitTz = /T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(clean);
+  if (!hasExplicitTz) {
+    const ymdMatch = clean.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (ymdMatch) {
+      const y = ymdMatch[1];
+      const m = ymdMatch[2].padStart(2, '0');
+      const d = ymdMatch[3].padStart(2, '0');
+      return `${d}/${m}/${y}`;
+    }
   }
 
   // Se for timestamp ou string ISO com fuso
@@ -294,10 +311,13 @@ export function normalizeDateToISO(val?: string | Date | number | null): string 
   const clean = String(val).trim();
   if (!clean) return '';
 
-  // Se começar com YYYY-MM-DD
-  const ymdMatch = clean.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
-  if (ymdMatch) {
-    return `${ymdMatch[1]}-${ymdMatch[2].padStart(2, '0')}-${ymdMatch[3].padStart(2, '0')}`;
+  // Se começar com YYYY-MM-DD sem fuso explícito
+  const hasExplicitTz = /T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(clean);
+  if (!hasExplicitTz) {
+    const ymdMatch = clean.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (ymdMatch) {
+      return `${ymdMatch[1]}-${ymdMatch[2].padStart(2, '0')}-${ymdMatch[3].padStart(2, '0')}`;
+    }
   }
 
   // Se for DD/MM/AAAA ou DD-MM-AAAA
@@ -330,6 +350,12 @@ export function isSameDate(d1?: string | Date | number | null, d2?: string | Dat
  */
 export function formatDateTimeBR(val?: string | Date | null, withAt: boolean = false): string {
   if (!val) return '';
+  if (typeof val === 'string') {
+    const clean = val.trim();
+    if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}$/.test(clean) || /^\d{1,2}[-/]\d{1,2}[-/]\d{4}$/.test(clean)) {
+      return formatDateBR(clean);
+    }
+  }
   const d = val instanceof Date ? val : new Date(val);
   if (isNaN(d.getTime())) {
     return formatDateBR(val);
@@ -368,7 +394,9 @@ export function isShiftPast24hWithoutPunch(
       year = parts[2];
     }
     const [startH, startM] = (shift.startTime || '08:00').split(':').map(Number);
-    const shiftDateTime = new Date(year, month - 1, day, startH || 8, startM || 0);
+    const safeH = Number.isFinite(startH) ? startH : 8;
+    const safeM = Number.isFinite(startM) ? startM : 0;
+    const shiftDateTime = new Date(year, month - 1, day, safeH, safeM);
     if (isNaN(shiftDateTime.getTime())) return false;
 
     const diffMs = now.getTime() - shiftDateTime.getTime();

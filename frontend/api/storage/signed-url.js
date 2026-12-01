@@ -3,6 +3,7 @@ import {
   authenticateRequest,
   checkRateLimit,
   getSupabaseAdmin,
+  safeParseJsonBody,
 } from '../auth/_security.js';
 import { parseAndAuthorizeStoragePath } from './_storageSecurity.js';
 
@@ -33,7 +34,11 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: 'Configuração administrativa do Storage ausente no servidor.' });
   }
 
-  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const parsedBody = safeParseJsonBody(req);
+  if (!parsedBody.ok) {
+    return res.status(400).json({ error: parsedBody.error });
+  }
+  const body = parsedBody.data;
   const pathCheck = await parseAndAuthorizeStoragePath({
     rawPath: body.path,
     requestedBucket: body.bucket,

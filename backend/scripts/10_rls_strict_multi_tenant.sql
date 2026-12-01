@@ -42,7 +42,9 @@ STABLE
 SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
-  SELECT LOWER(COALESCE(auth.jwt() -> 'app_metadata' ->> 'perfil', '')) IN ('gestor', 'rh', 'admin');
+  SELECT
+    LOWER(COALESCE(auth.jwt() -> 'app_metadata' ->> 'perfil', '')) IN ('gestor', 'rh', 'admin')
+    OR LOWER(COALESCE(auth.jwt() -> 'app_metadata' ->> 'is_master_manager', '')) = 'true';
 $$;
 
 REVOKE ALL ON FUNCTION public.fn_rls_company_id() FROM PUBLIC, anon;
@@ -101,7 +103,10 @@ CREATE POLICY "rls_empresa_update_gestor" ON public."TAB_Empresa"
   USING ("Idf_Empresa" = public.fn_rls_company_id() AND public.fn_rls_is_gestor())
   WITH CHECK ("Idf_Empresa" = public.fn_rls_company_id() AND public.fn_rls_is_gestor());
 
--- TAB_Colaborador: vê própria linha ou colegas da mesma empresa; gestão apenas por gestor da mesma empresa
+-- TAB_Colaborador: revoga leitura direta da coluna de hash por anon/authenticated;
+-- vê própria linha ou colegas da mesma empresa; gestão apenas por gestor da mesma empresa
+REVOKE SELECT ("Des_Senha_Hash") ON public."TAB_Colaborador" FROM anon, authenticated;
+
 CREATE POLICY "rls_colaborador_select_tenant" ON public."TAB_Colaborador"
   FOR SELECT TO authenticated
   USING (
@@ -194,18 +199,36 @@ CREATE POLICY "rls_solicitacao_insert_self" ON public."TAB_Solicitacao_Colaborad
   FOR INSERT TO authenticated
   WITH CHECK ("Idf_Colaborador_Solicitante" = public.fn_rls_colaborador_id());
 
-CREATE POLICY "rls_solicitacao_update_gestor_or_dest" ON public."TAB_Solicitacao_Colaborador"
+DROP POLICY IF EXISTS "rls_solicitacao_update_gestor_or_dest" ON public."TAB_Solicitacao_Colaborador";
+
+CREATE POLICY "rls_solicitacao_update_gestor" ON public."TAB_Solicitacao_Colaborador"
+  FOR UPDATE TO authenticated
+  USING (
+    public.fn_rls_is_gestor()
+    AND EXISTS (
+      SELECT 1 FROM public."TAB_Colaborador" c
+      WHERE c."Idf_Colaborador" = "TAB_Solicitacao_Colaborador"."Idf_Colaborador_Solicitante"
+        AND c."Idf_Empresa" = public.fn_rls_company_id()
+    )
+  )
+  WITH CHECK (
+    public.fn_rls_is_gestor()
+    AND EXISTS (
+      SELECT 1 FROM public."TAB_Colaborador" c
+      WHERE c."Idf_Colaborador" = "TAB_Solicitacao_Colaborador"."Idf_Colaborador_Solicitante"
+        AND c."Idf_Empresa" = public.fn_rls_company_id()
+    )
+  );
+
+CREATE POLICY "rls_solicitacao_update_dest" ON public."TAB_Solicitacao_Colaborador"
   FOR UPDATE TO authenticated
   USING (
     "Idf_Colaborador_Destino" = public.fn_rls_colaborador_id()
-    OR (
-      public.fn_rls_is_gestor()
-      AND EXISTS (
-        SELECT 1 FROM public."TAB_Colaborador" c
-        WHERE c."Idf_Colaborador" = "TAB_Solicitacao_Colaborador"."Idf_Colaborador_Solicitante"
-          AND c."Idf_Empresa" = public.fn_rls_company_id()
-      )
-    )
+    AND "Tpo_Status_Solicitacao" = 'pending'
+  )
+  WITH CHECK (
+    "Idf_Colaborador_Destino" = public.fn_rls_colaborador_id()
+    AND "Tpo_Status_Solicitacao" IN ('pending', 'rejected')
   );
 
 -- TAB_Justificativa_Ausencia: próprio colaborador ou gestor da mesma empresa
@@ -236,9 +259,17 @@ CREATE POLICY "rls_justificativa_update_gestor" ON public."TAB_Justificativa_Aus
       WHERE c."Idf_Colaborador" = "TAB_Justificativa_Ausencia"."Idf_Colaborador"
         AND c."Idf_Empresa" = public.fn_rls_company_id()
     )
+  )
+  WITH CHECK (
+    public.fn_rls_is_gestor()
+    AND EXISTS (
+      SELECT 1 FROM public."TAB_Colaborador" c
+      WHERE c."Idf_Colaborador" = "TAB_Justificativa_Ausencia"."Idf_Colaborador"
+        AND c."Idf_Empresa" = public.fn_rls_company_id()
+    )
   );
 
--- TAB_Relatorio_Pj: próprio PJ ou gestor da mesma empresa
+-- TAB_Relatorio_Pj: próprio PJ lê/escreve; gestor da mesma empresa lê e homologa
 CREATE POLICY "rls_relatorio_pj_select" ON public."TAB_Relatorio_Pj"
   FOR SELECT TO authenticated
   USING (
@@ -257,6 +288,25 @@ CREATE POLICY "rls_relatorio_pj_write_self" ON public."TAB_Relatorio_Pj"
   FOR ALL TO authenticated
   USING ("Idf_Colaborador" = public.fn_rls_colaborador_id())
   WITH CHECK ("Idf_Colaborador" = public.fn_rls_colaborador_id());
+
+CREATE POLICY "rls_relatorio_pj_update_gestor" ON public."TAB_Relatorio_Pj"
+  FOR UPDATE TO authenticated
+  USING (
+    public.fn_rls_is_gestor()
+    AND EXISTS (
+      SELECT 1 FROM public."TAB_Colaborador" c
+      WHERE c."Idf_Colaborador" = "TAB_Relatorio_Pj"."Idf_Colaborador"
+        AND c."Idf_Empresa" = public.fn_rls_company_id()
+    )
+  )
+  WITH CHECK (
+    public.fn_rls_is_gestor()
+    AND EXISTS (
+      SELECT 1 FROM public."TAB_Colaborador" c
+      WHERE c."Idf_Colaborador" = "TAB_Relatorio_Pj"."Idf_Colaborador"
+        AND c."Idf_Empresa" = public.fn_rls_company_id()
+    )
+  );
 
 -- TAB_Notificacao: somente destinatário lê/atualiza/deleta próprias notificações
 CREATE POLICY "rls_notificacao_self" ON public."TAB_Notificacao"
@@ -342,34 +392,80 @@ CREATE POLICY "rls_lembrete_colab_manage_gestor" ON public."TAB_Lembrete_Colabor
     )
   );
 
--- 4. Tabelas chat_channels e messages (escopo de tenant via prefixo cmp_<companyId>__)
+-- 4. Tabelas chat_channels e messages (escopo estrito de tenant via prefixo cmp_<companyId>__)
 DO $$
 BEGIN
   IF to_regclass('public.chat_channels') IS NOT NULL THEN
     EXECUTE 'ALTER TABLE public.chat_channels ENABLE ROW LEVEL SECURITY;';
     EXECUTE 'DROP POLICY IF EXISTS "rls_chat_channels_tenant" ON public.chat_channels;';
+    EXECUTE 'DROP POLICY IF EXISTS "rls_chat_channels_select" ON public.chat_channels;';
+    EXECUTE 'DROP POLICY IF EXISTS "rls_chat_channels_manage_gestor" ON public.chat_channels;';
     EXECUTE $p$
-      CREATE POLICY "rls_chat_channels_tenant" ON public.chat_channels
+      CREATE POLICY "rls_chat_channels_select" ON public.chat_channels
+        FOR SELECT TO authenticated
+        USING (starts_with(id, 'cmp_' || public.fn_rls_company_id()::text || '__'));
+    $p$;
+    EXECUTE $p$
+      CREATE POLICY "rls_chat_channels_manage_gestor" ON public.chat_channels
         FOR ALL TO authenticated
-        USING (starts_with(id, 'cmp_' || public.fn_rls_company_id()::text || '__'))
-        WITH CHECK (starts_with(id, 'cmp_' || public.fn_rls_company_id()::text || '__'));
+        USING (starts_with(id, 'cmp_' || public.fn_rls_company_id()::text || '__') AND public.fn_rls_is_gestor())
+        WITH CHECK (starts_with(id, 'cmp_' || public.fn_rls_company_id()::text || '__') AND public.fn_rls_is_gestor());
     $p$;
   END IF;
 
   IF to_regclass('public.messages') IS NOT NULL THEN
     EXECUTE 'ALTER TABLE public.messages ENABLE ROW LEVEL SECURITY;';
     EXECUTE 'DROP POLICY IF EXISTS "rls_messages_tenant" ON public.messages;';
+    EXECUTE 'DROP POLICY IF EXISTS "rls_messages_select" ON public.messages;';
+    EXECUTE 'DROP POLICY IF EXISTS "rls_messages_insert" ON public.messages;';
+    EXECUTE 'DROP POLICY IF EXISTS "rls_messages_update" ON public.messages;';
+    EXECUTE 'DROP POLICY IF EXISTS "rls_messages_delete" ON public.messages;';
     EXECUTE $p$
-      CREATE POLICY "rls_messages_tenant" ON public.messages
-        FOR ALL TO authenticated
+      CREATE POLICY "rls_messages_select" ON public.messages
+        FOR SELECT TO authenticated
         USING (
           starts_with(channel, 'cmp_' || public.fn_rls_company_id()::text || '__')
-          OR sender_id = public.fn_rls_colaborador_id()::text
-          OR recipient_id = public.fn_rls_colaborador_id()::text
+          OR (
+            channel LIKE 'direct_%'
+            AND (
+              sender_id = public.fn_rls_colaborador_id()::text
+              OR recipient_id = public.fn_rls_colaborador_id()::text
+            )
+          )
+        );
+    $p$;
+    EXECUTE $p$
+      CREATE POLICY "rls_messages_insert" ON public.messages
+        FOR INSERT TO authenticated
+        WITH CHECK (
+          starts_with(channel, 'cmp_' || public.fn_rls_company_id()::text || '__')
+          AND (
+            sender_id = public.fn_rls_colaborador_id()::text
+            OR (sender_id = 'system_meta' AND public.fn_rls_is_gestor())
+          )
+        );
+    $p$;
+    EXECUTE $p$
+      CREATE POLICY "rls_messages_update" ON public.messages
+        FOR UPDATE TO authenticated
+        USING (
+          starts_with(channel, 'cmp_' || public.fn_rls_company_id()::text || '__')
+          AND sender_id = public.fn_rls_colaborador_id()::text
         )
         WITH CHECK (
-          sender_id = public.fn_rls_colaborador_id()::text
-          OR starts_with(channel, 'cmp_' || public.fn_rls_company_id()::text || '__')
+          starts_with(channel, 'cmp_' || public.fn_rls_company_id()::text || '__')
+          AND sender_id = public.fn_rls_colaborador_id()::text
+        );
+    $p$;
+    EXECUTE $p$
+      CREATE POLICY "rls_messages_delete" ON public.messages
+        FOR DELETE TO authenticated
+        USING (
+          starts_with(channel, 'cmp_' || public.fn_rls_company_id()::text || '__')
+          AND (
+            sender_id = public.fn_rls_colaborador_id()::text
+            OR public.fn_rls_is_gestor()
+          )
         );
     $p$;
   END IF;

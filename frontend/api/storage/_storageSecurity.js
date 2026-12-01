@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { escapeLikePattern, isUuid } from '../auth/_security.js';
 
 export const ALLOWED_STORAGE_BUCKETS = new Set(['atestados', 'documentos']);
 
@@ -28,7 +29,8 @@ export function validateStorageUploadMetadata({ bucket, fileName, contentType, f
   const lowerName = baseName.toLowerCase();
   const dotIdx = lowerName.lastIndexOf('.');
   const ext = dotIdx >= 0 ? lowerName.slice(dotIdx) : '';
-  const mime = String(contentType || '').trim().toLowerCase();
+  const rawMime = String(contentType || '').trim().toLowerCase();
+  const mime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
 
   if (
     ext === '.svg' ||
@@ -82,7 +84,10 @@ export function validateStorageUploadMetadata({ bucket, fileName, contentType, f
 }
 
 export function buildScopedStoragePath({ user, safeFileName }) {
-  const cleanCompany = String(user?.companyId || 'sem_empresa').replace(/[^a-zA-Z0-9_-]/g, '_');
+  if (!user?.companyId || !isUuid(user.companyId)) {
+    return null;
+  }
+  const cleanCompany = user.companyId.trim().replace(/[^a-zA-Z0-9_-]/g, '_');
   const cleanUser = String(user?.sub || 'anon').replace(/[^a-zA-Z0-9_-]/g, '_');
   const nonce = crypto.randomBytes(6).toString('hex');
   return `cmp_${cleanCompany}/${cleanUser}/${Date.now()}_${nonce}_${safeFileName}`;
@@ -153,8 +158,12 @@ export async function parseAndAuthorizeStoragePath({
   }
 
   const normalizedPath = segments.join('/');
+  if (!user?.companyId || !isUuid(user.companyId)) {
+    return { ok: false, status: 403, error: 'Usuário sem organização vinculada.' };
+  }
+
   const cleanUserId = String(user?.sub || '').replace(/[^a-zA-Z0-9_-]/g, '_');
-  const cleanUserCompany = String(user?.companyId || 'sem_empresa').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const cleanUserCompany = user.companyId.trim().replace(/[^a-zA-Z0-9_-]/g, '_');
   const perfilLower = String(user?.perfil || '').toLowerCase();
   const isManagerial =
     perfilLower === 'gestor' ||
@@ -172,38 +181,60 @@ export async function parseAndAuthorizeStoragePath({
     if (!isManagerial && ownerId !== cleanUserId) {
       return { ok: false, status: 403, error: 'Sem permissão para acessar documento de outro colaborador.' };
     }
-  } else if (supabaseAdmin) {
-    // Caminhos legados na raiz do bucket: valida vínculo de empresa/titularidade quando registrado em TAB_Justificativa_Ausencia
+  } else {
+    if (!supabaseAdmin) {
+      return { ok: false, status: 503, error: 'Configuração administrativa do Storage ausente no servidor.' };
+    }
+
+    // Caminhos legados na raiz do bucket: exige vínculo explícito de titularidade/empresa em TAB_Justificativa_Ausencia
     const fileNamePart = segments[segments.length - 1];
+    const escapedFileName = escapeLikePattern(fileNamePart);
     const { data: justRows } = await supabaseAdmin
       .from('TAB_Justificativa_Ausencia')
       .select('Idf_Colaborador, Des_Url_Documento')
-      .ilike('Des_Url_Documento', `%${fileNamePart}%`)
-      .limit(5);
+      .ilike('Des_Url_Documento', `%${escapedFileName}%`)
+      .limit(10);
 
-    if (justRows && justRows.length > 0) {
-      const ownerIds = [...new Set(justRows.map((r) => r.Idf_Colaborador).filter(Boolean))];
-      if (!isManagerial && !ownerIds.includes(user?.sub)) {
-        return { ok: false, status: 403, error: 'Sem permissão para visualizar este comprovante.' };
-      }
+    const exactMatches = (justRows || []).filter((r) => {
+      const stored = String(r.Des_Url_Documento || '').trim();
+      return (
+        stored === normalizedPath ||
+        stored === `${bucket}/${normalizedPath}` ||
+        stored.endsWith(`/${normalizedPath}`)
+      );
+    });
+    const filenameMatches = (justRows || []).filter((r) => {
+      const stored = String(r.Des_Url_Documento || '').trim().split('?')[0];
+      const base = stored.split('/').pop() || '';
+      return base === fileNamePart;
+    });
+    const matchedRows = exactMatches.length > 0 ? exactMatches : filenameMatches;
 
-      if (user?.companyId && ownerIds.length > 0) {
-        const { data: owners } = await supabaseAdmin
-          .from('TAB_Colaborador')
-          .select('Idf_Colaborador, Idf_Empresa')
-          .in('Idf_Colaborador', ownerIds);
+    if (matchedRows.length === 0) {
+      return { ok: false, status: 403, error: 'Documento legado não vinculado ao seu escopo organizacional.' };
+    }
 
-        if (owners && owners.length > 0) {
-          const sameTenant = owners.some(
-            (o) => !o.Idf_Empresa || o.Idf_Empresa === user.companyId
-          );
-          if (!sameTenant) {
-            return { ok: false, status: 403, error: 'Acesso negado a documento de outra empresa.' };
-          }
-        }
-      }
-    } else if (!isManagerial) {
-      return { ok: false, status: 403, error: 'Documento legado fora do seu escopo de acesso.' };
+    const ownerIds = [...new Set(matchedRows.map((r) => r.Idf_Colaborador).filter(Boolean))];
+    if (ownerIds.length === 0) {
+      return { ok: false, status: 403, error: 'Documento legado sem titular identificável.' };
+    }
+
+    if (!isManagerial && !ownerIds.includes(user?.sub)) {
+      return { ok: false, status: 403, error: 'Sem permissão para visualizar este comprovante.' };
+    }
+
+    const { data: owners } = await supabaseAdmin
+      .from('TAB_Colaborador')
+      .select('Idf_Colaborador, Idf_Empresa')
+      .in('Idf_Colaborador', ownerIds);
+
+    const validOwners = owners || [];
+    const allSameTenant =
+      validOwners.length === ownerIds.length &&
+      validOwners.every((o) => o.Idf_Empresa && o.Idf_Empresa === user.companyId);
+
+    if (!allSameTenant) {
+      return { ok: false, status: 403, error: 'Acesso negado a documento de outra empresa.' };
     }
   }
 

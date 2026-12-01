@@ -1,14 +1,17 @@
-import { 
+import {
   getTodayDateString,
-  calculateShiftDurationHours,
   formatMinutesToHoursString,
-  hoursToMinutes,
-  calculatePunchDurationMinutes,
   normalizeDateToISO
 } from '@/shared/utils/dateUtils';
+import {
+  calculateScheduledMinutes,
+  calculateWorkedMinutes,
+  classifyShiftAttendance
+} from '@/shared/utils/attendanceAnalytics';
 import React, { useState } from 'react';
 import { sanitizeCsvCell } from '@/shared/utils/security';
 import { ManagerSidebar, ManagerTabId } from './ManagerSidebar';
+import { ManagerDashboardView } from './ManagerDashboardView';
 import { ManagerMatrixGrid } from '@/modules/shifts/components/ManagerMatrixGrid';
 import { OrbitCalendarView } from '@/modules/shifts/components/OrbitCalendarView';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
@@ -143,38 +146,40 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
       const realIn = s.checkInTime || '--:--';
       const realOut = s.checkOutTime || '--:--';
 
-      const scheduledHours = calculateShiftDurationHours(s.startTime, s.endTime, s.breakMinutes);
-      const scheduledMinutes = hoursToMinutes(scheduledHours);
+      const classified = classifyShiftAttendance({
+        shift: s,
+        employee: emp,
+        justifications: justifications || [],
+      });
+
+      const scheduledMinutes = calculateScheduledMinutes(s);
+      const scheduledFormatted = scheduledMinutes > 0 ? formatMinutesToHoursString(scheduledMinutes) : '0h';
 
       let realMinutes = 0;
       if (s.checkInTime && s.checkOutTime) {
-        realMinutes = calculatePunchDurationMinutes(s.checkInTime, s.checkOutTime, s.breakMinutes);
-      } else if (s.attendanceStatus === 'present' || s.attendanceStatus === 'late' || s.attendanceStatus === 'justified') {
+        realMinutes = calculateWorkedMinutes(s);
+      } else if (classified.category === 'justified') {
         realMinutes = scheduledMinutes;
       }
 
       const realHoursFormatted = formatMinutesToHoursString(realMinutes);
-      const saldoMinutes = realMinutes - scheduledMinutes;
+      const saldoMinutes = (s.checkInTime && s.checkOutTime) || classified.category === 'justified'
+        ? realMinutes - scheduledMinutes
+        : 0;
       const saldoFormatted = saldoMinutes > 0
         ? `+${formatMinutesToHoursString(saldoMinutes)}`
         : saldoMinutes < 0
         ? `-${formatMinutesToHoursString(Math.abs(saldoMinutes))}`
         : '0h 00m';
 
-      let heMin = 0;
-      let lateMin = 0;
-      if (s.notes) {
-        const heMatch = s.notes.match(/\[HE \+(\d+)m/);
-        if (heMatch) heMin = Number(heMatch[1]);
-        const lateMatch = s.notes.match(/\[Atraso (\d+)m/);
-        if (lateMatch) lateMin = Number(lateMatch[1]);
-      }
+      const heMin = classified.overtimeMinutes;
+      const lateMin = classified.lateMinutes;
 
-      let statusPresenca = 'Pendente';
-      if (s.attendanceStatus === 'justified') statusPresenca = 'Atestado / Justificado';
-      else if (s.attendanceStatus === 'late') statusPresenca = 'Entrada com Atraso';
-      else if (s.attendanceStatus === 'absent') statusPresenca = 'Falta';
-      else if (s.attendanceStatus === 'present') statusPresenca = 'Presente';
+      let statusPresenca: string = classified.statusLabel;
+      if (classified.category === 'justified') statusPresenca = 'Atestado / Justificado';
+      else if (classified.category === 'late') statusPresenca = 'Entrada com Atraso';
+      else if (classified.category === 'absent') statusPresenca = 'Falta';
+      else if (classified.category === 'present') statusPresenca = 'Presente';
 
       const notesClean = sanitizeCsvCell(s.notes || '');
 
@@ -189,7 +194,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
         auditStatus = `Hora extra registrada: +${heMin}m aguardando homologação`;
       } else if (lateMin > 0) {
         auditStatus = `Atraso apurado: ${lateMin}m`;
-      } else if (s.attendanceStatus === 'justified') {
+      } else if (classified.category === 'justified') {
         auditStatus = 'Atestado médico homologado com abono legal';
       }
 
@@ -202,7 +207,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
         sanitizeCsvCell(scheduledEnd),
         sanitizeCsvCell(realIn),
         sanitizeCsvCell(realOut),
-        sanitizeCsvCell(`${scheduledHours}h`),
+        sanitizeCsvCell(scheduledFormatted),
         sanitizeCsvCell(realHoursFormatted),
         sanitizeCsvCell(saldoFormatted),
         heMin,
@@ -258,7 +263,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
       <main className={`min-w-0 flex-1 overflow-auto transition-colors duration-300 ${
         activeTab === 'orbit' 
           ? (isDark ? 'bg-[#0F1117] p-0 flex flex-col' : 'bg-[#f8fafc] p-0 flex flex-col') 
-          : (activeTab === 'tarefas' || activeTab === 'aprovacoes' || activeTab === 'pj_entregas' || activeTab === 'relatorios' || activeTab === 'chat' || activeTab === 'colaboradores')
+          : (activeTab === 'dashboard' || activeTab === 'tarefas' || activeTab === 'aprovacoes' || activeTab === 'pj_entregas' || activeTab === 'relatorios' || activeTab === 'chat' || activeTab === 'colaboradores')
           ? (isDark ? 'bg-[#0F1117] p-3 sm:p-6' : 'bg-[#f8fafc] p-3 sm:p-6')
           : (isDark ? 'bg-[#15161b] p-3 sm:p-5' : 'bg-slate-100 p-3 sm:p-5')
       }`}>
@@ -266,6 +271,8 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
           <OrbitCalendarView
             employees={employees}
             shifts={shifts}
+            requests={requests}
+            justifications={justifications}
             onAddShift={onAddShift}
             onUpdateShift={onUpdateShift}
             onDeleteShift={onDeleteShift}
@@ -275,6 +282,19 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
             activeEmployee={activeEmployee}
             isRh={activeEmployee?.isRh || activeEmployee?.roleType === 'rh' || activeEmployee?.isMasterManager}
           />
+        ) : activeTab === 'dashboard' ? (
+          <ErrorBoundary fallbackTitle="Dashboard Gerencial" fallbackMessage="Ocorreu uma instabilidade ao carregar os gráficos e indicadores.">
+            <ManagerDashboardView
+              employees={employees}
+              shifts={shifts}
+              justifications={justifications || []}
+              requests={requests || []}
+              pjReports={pjReports}
+              isDark={isDark}
+              isRh={activeEmployee?.isRh || activeEmployee?.roleType === 'rh' || activeEmployee?.isMasterManager}
+              onNavigateTab={setActiveTab}
+            />
+          </ErrorBoundary>
         ) : activeTab === 'pj_entregas' ? (
           <ManagerPjDeliverablesView
             employees={employees}

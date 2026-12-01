@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import rateLimit from 'express-rate-limit';
 import { Router, Request, Response } from 'express';
 import { supabaseAdmin } from '../../shared/supabase.js';
-import { AuthenticatedRequest, requireAuth } from '../../shared/authSecurity.js';
+import { AuthenticatedRequest, escapeLikePattern, isUuid, requireAuth } from '../../shared/authSecurity.js';
 
 export const storageRoutes = Router();
 
@@ -42,6 +42,11 @@ storageRoutes.post('/upload-url', requireAuth, uploadUrlLimiter, async (req: Req
       return;
     }
 
+    if (!authUser.companyId || !isUuid(authUser.companyId)) {
+      res.status(403).json({ error: 'Usuário sem organização vinculada para upload privado.' });
+      return;
+    }
+
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const targetBucketInitial = String(body.bucket || 'atestados').trim().toLowerCase();
     if (!ALLOWED_STORAGE_BUCKETS.has(targetBucketInitial)) {
@@ -59,7 +64,8 @@ storageRoutes.post('/upload-url', requireAuth, uploadUrlLimiter, async (req: Req
     const lowerName = baseName.toLowerCase();
     const dotIdx = lowerName.lastIndexOf('.');
     const ext = dotIdx >= 0 ? lowerName.slice(dotIdx) : '';
-    const mime = String(body.contentType || '').trim().toLowerCase();
+    const rawMime = String(body.contentType || '').trim().toLowerCase();
+    const mime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
 
     if (
       ext === '.svg' ||
@@ -98,7 +104,7 @@ storageRoutes.post('/upload-url', requireAuth, uploadUrlLimiter, async (req: Req
       ? trimmedBase
       : `${trimmedBase.slice(0, 110)}${ext}`;
 
-    const cleanCompany = String(authUser.companyId || 'sem_empresa').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const cleanCompany = authUser.companyId.trim().replace(/[^a-zA-Z0-9_-]/g, '_');
     const cleanUser = String(authUser.sub || 'anon').replace(/[^a-zA-Z0-9_-]/g, '_');
     const nonce = crypto.randomBytes(6).toString('hex');
     const scopedPath = `cmp_${cleanCompany}/${cleanUser}/${Date.now()}_${nonce}_${safeFileName}`;
@@ -213,8 +219,13 @@ storageRoutes.post('/signed-url', requireAuth, signedUrlLimiter, async (req: Req
     }
 
     const normalizedPath = segments.join('/');
+    if (!authUser.companyId || !isUuid(authUser.companyId)) {
+      res.status(403).json({ error: 'Usuário sem organização vinculada.' });
+      return;
+    }
+
     const cleanUserId = String(authUser.sub || '').replace(/[^a-zA-Z0-9_-]/g, '_');
-    const cleanUserCompany = String(authUser.companyId || 'sem_empresa').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const cleanUserCompany = authUser.companyId.trim().replace(/[^a-zA-Z0-9_-]/g, '_');
     const perfilLower = String(authUser.perfil || '').toLowerCase();
     const isManagerial =
       perfilLower === 'gestor' ||
@@ -236,37 +247,56 @@ storageRoutes.post('/signed-url', requireAuth, signedUrlLimiter, async (req: Req
       }
     } else {
       const fileNamePart = segments[segments.length - 1];
+      const escapedFileName = escapeLikePattern(fileNamePart);
       const { data: justRows } = await supabaseAdmin
         .from('TAB_Justificativa_Ausencia')
         .select('Idf_Colaborador, Des_Url_Documento')
-        .ilike('Des_Url_Documento', `%${fileNamePart}%`)
-        .limit(5);
+        .ilike('Des_Url_Documento', `%${escapedFileName}%`)
+        .limit(10);
 
-      if (justRows && justRows.length > 0) {
-        const ownerIds = [...new Set(justRows.map((r: any) => r.Idf_Colaborador).filter(Boolean))];
-        if (!isManagerial && !ownerIds.includes(authUser.sub)) {
-          res.status(403).json({ error: 'Sem permissão para visualizar este comprovante.' });
-          return;
-        }
+      const exactMatches = (justRows || []).filter((r: any) => {
+        const stored = String(r.Des_Url_Documento || '').trim();
+        return (
+          stored === normalizedPath ||
+          stored === `${bucket}/${normalizedPath}` ||
+          stored.endsWith(`/${normalizedPath}`)
+        );
+      });
+      const filenameMatches = (justRows || []).filter((r: any) => {
+        const stored = String(r.Des_Url_Documento || '').trim().split('?')[0];
+        const base = stored.split('/').pop() || '';
+        return base === fileNamePart;
+      });
+      const matchedRows = exactMatches.length > 0 ? exactMatches : filenameMatches;
 
-        if (authUser.companyId && ownerIds.length > 0) {
-          const { data: owners } = await supabaseAdmin
-            .from('TAB_Colaborador')
-            .select('Idf_Colaborador, Idf_Empresa')
-            .in('Idf_Colaborador', ownerIds);
+      if (matchedRows.length === 0) {
+        res.status(403).json({ error: 'Documento legado não vinculado ao seu escopo organizacional.' });
+        return;
+      }
 
-          if (owners && owners.length > 0) {
-            const sameTenant = owners.some(
-              (o: any) => !o.Idf_Empresa || o.Idf_Empresa === authUser.companyId
-            );
-            if (!sameTenant) {
-              res.status(403).json({ error: 'Acesso negado a documento de outra empresa.' });
-              return;
-            }
-          }
-        }
-      } else if (!isManagerial) {
-        res.status(403).json({ error: 'Documento legado fora do seu escopo de acesso.' });
+      const ownerIds = [...new Set(matchedRows.map((r: any) => r.Idf_Colaborador).filter(Boolean))];
+      if (ownerIds.length === 0) {
+        res.status(403).json({ error: 'Documento legado sem titular identificável.' });
+        return;
+      }
+
+      if (!isManagerial && !ownerIds.includes(authUser.sub)) {
+        res.status(403).json({ error: 'Sem permissão para visualizar este comprovante.' });
+        return;
+      }
+
+      const { data: owners } = await supabaseAdmin
+        .from('TAB_Colaborador')
+        .select('Idf_Colaborador, Idf_Empresa')
+        .in('Idf_Colaborador', ownerIds);
+
+      const validOwners = owners || [];
+      const allSameTenant =
+        validOwners.length === ownerIds.length &&
+        validOwners.every((o: any) => o.Idf_Empresa && o.Idf_Empresa === authUser.companyId);
+
+      if (!allSameTenant) {
+        res.status(403).json({ error: 'Acesso negado a documento de outra empresa.' });
         return;
       }
     }

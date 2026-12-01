@@ -1,4 +1,4 @@
-import { formatDateBR, formatDateTimeBR } from '@/shared/utils/dateUtils';
+import { formatDateBR, formatDateTimeBR, getTodayDateString } from '@/shared/utils/dateUtils';
 import React, { useState, useMemo, useEffect } from 'react';
 import { sanitizeSafeUrl } from '@/shared/utils/security';
 import { 
@@ -124,8 +124,11 @@ export const ManagerPjDeliverablesView: React.FC<ManagerPjDeliverablesViewProps>
   }, [pjReports]);
 
   useEffect(() => {
+    const scopeIds = employees.map(e => e.id).filter(Boolean);
+    if (scopeIds.length === 0) return;
+
     let active = true;
-    getPjReportsSupabase().then(fresh => {
+    getPjReportsSupabase(scopeIds).then(fresh => {
       if (active && fresh && fresh.length > 0) {
         // Mescla garantindo que entradas recém criadas em memória também apareçam
         setLocalReports(prev => {
@@ -145,7 +148,7 @@ export const ManagerPjDeliverablesView: React.FC<ManagerPjDeliverablesViewProps>
       if (active) setDraftRefreshTick(t => t + 1);
     });
     return () => { active = false; };
-  }, []);
+  }, [employees]);
 
   // Lista de todos os prestadores PJ (ou colaboradores que possuem relatórios PJ enviados)
   const pjEmployees = useMemo(() => {
@@ -203,7 +206,7 @@ export const ManagerPjDeliverablesView: React.FC<ManagerPjDeliverablesViewProps>
             id: `rep-row-${rep.id}`,
             taskCode: `FECH-${rep.id.slice(-3).toUpperCase()}`,
             costCenter: defaultCC,
-            date: rep.submittedAt ? rep.submittedAt.slice(0, 10) : new Date().toISOString().slice(0, 10),
+            date: rep.submittedAt ? rep.submittedAt.slice(0, 10) : getTodayDateString(),
             project: rep.period || 'Fechamento Periódico',
             taskDescription: rep.activitiesDescription,
             startTime: '09:00',
@@ -789,8 +792,8 @@ export const ManagerPjDeliverablesView: React.FC<ManagerPjDeliverablesViewProps>
                           <th className="py-2.5 px-3 font-bold uppercase tracking-wider text-[10px] text-center">Horário</th>
                           <th className="py-2.5 px-3 font-bold uppercase tracking-wider text-[10px] text-center">Duração</th>
                           <th className="py-2.5 px-3 font-bold uppercase tracking-wider text-[10px]">Evidências</th>
-                          <th className={`py-2.5 px-3 font-bold uppercase tracking-wider text-[10px] ${statusFilter === 'all' ? 'text-center' : 'text-right'}`}>
-                            {statusFilter === 'all' ? 'Status' : 'Homologação'}
+                          <th className={`py-2.5 px-3 font-bold uppercase tracking-wider text-[10px] ${isRh ? 'text-center' : 'text-right'}`}>
+                            {isRh ? 'Status' : 'Homologação'}
                           </th>
                         </tr>
                       </thead>
@@ -887,28 +890,42 @@ export const ManagerPjDeliverablesView: React.FC<ManagerPjDeliverablesViewProps>
                                 )}
                               </div>
                             </td>
-                            <td className={`py-2.5 px-3 whitespace-nowrap ${statusFilter === 'all' ? 'text-center' : 'text-right'}`}>
-                              {statusFilter === 'all' ? (
+                            <td className={`py-2.5 px-3 whitespace-nowrap ${isRh ? 'text-center' : 'text-right'}`}>
+                              {isRh ? (
                                 entry.reportStatus === 'approved' ? (
                                   <span
                                     className="inline-block w-2.5 h-2.5 rounded-full bg-emerald-500"
-                                    title="Homologado"
+                                    title="Homologado (Modo Consulta RH)"
                                   />
                                 ) : entry.reportStatus === 'rejected' ? (
                                   <span
                                     className="inline-block w-2.5 h-2.5 rounded-full bg-rose-500"
-                                    title="Com Ajuste"
+                                    title="Com Ajuste (Modo Consulta RH)"
                                   />
                                 ) : (
                                   <span
                                     className="inline-block w-2.5 h-2.5 rounded-full bg-amber-400"
-                                    title="Pendente de Homologação"
+                                    title="Pendente de Homologação (Modo Consulta RH)"
                                   />
                                 )
-                              ) : isRh ? (
-                                <span className="inline-block w-2.5 h-2.5 rounded-full bg-amber-400" title="Modo Consulta RH" />
                               ) : (
-                                <div className="inline-flex items-center justify-end gap-1.5">
+                                <div className="inline-flex items-center justify-end gap-2">
+                                  <span
+                                    className={`inline-block w-2 h-2 rounded-full shrink-0 ${
+                                      entry.reportStatus === 'approved'
+                                        ? 'bg-emerald-500'
+                                        : entry.reportStatus === 'rejected'
+                                          ? 'bg-rose-500'
+                                          : 'bg-amber-400'
+                                    }`}
+                                    title={
+                                      entry.reportStatus === 'approved'
+                                        ? 'Homologado'
+                                        : entry.reportStatus === 'rejected'
+                                          ? 'Com Ajuste'
+                                          : 'Pendente de Homologação'
+                                    }
+                                  />
                                   {entry.reportStatus !== 'rejected' && (
                                     <div className="relative group inline-flex">
                                       <button
@@ -971,7 +988,7 @@ export const ManagerPjDeliverablesView: React.FC<ManagerPjDeliverablesViewProps>
               </div>
 
               {/* BARRA DE FECHAMENTOS SUBMETIDOS (Para Aprovar ou Solicitar Ajustes) */}
-              {statusFilter !== 'all' && group.reports.length > 0 && (
+              {group.reports.length > 0 && (
                 <div className="space-y-2.5">
                   {group.reports.map(rep => {
                     const isDetailsOpen = Boolean(expandedReportDetails[rep.id]);

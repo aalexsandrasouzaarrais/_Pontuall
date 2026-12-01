@@ -2,9 +2,11 @@ import bcrypt from 'bcryptjs';
 import {
   applyCorsHeaders,
   checkRateLimit,
+  escapeLikePattern,
   getSupabaseAdmin,
   isValidEmail,
   quotePostgrestValue,
+  safeParseJsonBody,
   safeTimingEqual,
   setSessionCookie,
   signHs256Jwt,
@@ -31,11 +33,14 @@ export default async function handler(req, res) {
   }
 
   try {
-    const body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
-    const { identificador, email, senha, perfil } = body;
+    const parsedBody = safeParseJsonBody(req);
+    if (!parsedBody.ok) {
+      return res.status(400).json({ error: parsedBody.error });
+    }
+    const { identificador, email, senha, perfil } = parsedBody.data;
     const rawIdent = String(identificador ?? email ?? '').trim();
 
-    if (!rawIdent || !senha || typeof senha !== 'string') {
+    if (!rawIdent || !senha || typeof senha !== 'string' || !senha.trim()) {
       return res.status(400).json({ error: 'E-mail/matrícula e senha são obrigatórios.' });
     }
 
@@ -47,32 +52,43 @@ export default async function handler(req, res) {
       }
 
       const cleanEmail = rawIdent.toLowerCase();
-      const quotedEmail = quotePostgrestValue(cleanEmail);
+      const quotedEmail = quotePostgrestValue(escapeLikePattern(cleanEmail));
 
-      const { data, error } = await supabaseAdmin
+      const { data: emailRows, error } = await supabaseAdmin
         .from('TAB_Colaborador')
-        .select('Idf_Colaborador, Cod_Matricula, Nme_Colaborador, Eml_Corporativo, Tpo_Perfil, Tpo_Cargo, Des_Departamento, Des_Avatar_Url, Num_Horas_Semanais, Idf_Empresa, Flg_Gestor_Master, Des_Senha_Hash, Flg_Ativo')
+        .select('Idf_Colaborador, Cod_Matricula, Nme_Colaborador, Eml_Corporativo, Eml_Secundario, Tpo_Perfil, Tpo_Cargo, Des_Departamento, Des_Avatar_Url, Num_Horas_Semanais, Idf_Empresa, Flg_Gestor_Master, Des_Senha_Hash, Flg_Ativo')
         .or(`Eml_Corporativo.ilike.${quotedEmail},Eml_Secundario.ilike.${quotedEmail}`)
         .eq('Flg_Ativo', true)
-        .limit(1)
-        .maybeSingle();
+        .limit(5);
 
       if (error) {
         return res.status(500).json({ error: 'Erro interno ao processar autenticação.' });
       }
-      usuario = data;
+      usuario =
+        (emailRows || []).find(
+          (r) =>
+            String(r.Eml_Corporativo || '').trim().toLowerCase() === cleanEmail ||
+            String(r.Eml_Secundario || '').trim().toLowerCase() === cleanEmail
+        ) || null;
     } else {
       if (rawIdent.length > 60) {
         return res.status(400).json({ error: 'Matrícula inválida.' });
       }
 
-      const quotedExact = quotePostgrestValue(rawIdent);
-      const quotedLike = quotePostgrestValue(`%${rawIdent}%`);
+      const candidates = [rawIdent];
+      if (!rawIdent.includes('-') && /^[a-z0-9]{3,}$/i.test(rawIdent)) {
+        for (const prefix of ['PNT-', 'GST-', 'COL-', 'PJ-', 'MAT-']) {
+          candidates.push(`${prefix}${rawIdent}`);
+        }
+      }
+      const orFilter = candidates
+        .map((c) => `Cod_Matricula.ilike.${quotePostgrestValue(escapeLikePattern(c))}`)
+        .join(',');
 
       const { data: rows, error } = await supabaseAdmin
         .from('TAB_Colaborador')
-        .select('Idf_Colaborador, Cod_Matricula, Nme_Colaborador, Eml_Corporativo, Tpo_Perfil, Tpo_Cargo, Des_Departamento, Des_Avatar_Url, Num_Horas_Semanais, Idf_Empresa, Flg_Gestor_Master, Des_Senha_Hash, Flg_Ativo')
-        .or(`Cod_Matricula.ilike.${quotedLike},Cod_Matricula.ilike.${quotedExact}`)
+        .select('Idf_Colaborador, Cod_Matricula, Nme_Colaborador, Eml_Corporativo, Eml_Secundario, Tpo_Perfil, Tpo_Cargo, Des_Departamento, Des_Avatar_Url, Num_Horas_Semanais, Idf_Empresa, Flg_Gestor_Master, Des_Senha_Hash, Flg_Ativo')
+        .or(orFilter)
         .eq('Flg_Ativo', true)
         .limit(10);
 
@@ -81,20 +97,15 @@ export default async function handler(req, res) {
       }
 
       if (rows && rows.length > 0) {
+        const candidateSet = new Set(candidates.map((c) => c.toLowerCase()));
         const normIdent = rawIdent.toLowerCase();
-        const exactMatches = rows.filter(
-          (r) => String(r.Cod_Matricula || '').trim().toLowerCase() === normIdent
+        const exactPool = rows.filter((r) =>
+          candidateSet.has(String(r.Cod_Matricula || '').trim().toLowerCase())
         );
-        const pool = exactMatches.length > 0 ? exactMatches : rows;
-        const withCustomPass = pool.find((r) => {
-          if (!r.Des_Senha_Hash || !r.Cod_Matricula) return false;
-          try {
-            return !bcrypt.compareSync(String(r.Cod_Matricula).trim(), r.Des_Senha_Hash);
-          } catch {
-            return false;
-          }
-        });
-        usuario = withCustomPass || pool[0];
+        usuario =
+          exactPool.find((r) => String(r.Cod_Matricula || '').trim().toLowerCase() === normIdent) ||
+          exactPool[0] ||
+          null;
       }
     }
 
@@ -114,14 +125,17 @@ export default async function handler(req, res) {
             (await bcrypt.compare(matTrim.toUpperCase(), usuario.Des_Senha_Hash));
         }
       }
-    } else if (typeof usuario.Des_Senha_Hash === 'string' && usuario.Des_Senha_Hash.length > 0) {
-      senhaValida = safeTimingEqual(usuario.Des_Senha_Hash, senha);
-      if (senhaValida) {
-        const novoHash = await bcrypt.hash(senha, 12);
-        await supabaseAdmin
-          .from('TAB_Colaborador')
-          .update({ Des_Senha_Hash: novoHash })
-          .eq('Idf_Colaborador', usuario.Idf_Colaborador);
+    } else {
+      const storedPlain = typeof usuario.Des_Senha_Hash === 'string' ? usuario.Des_Senha_Hash.trim() : '';
+      if (storedPlain.length > 0 && storedPlain !== 'google_oauth_authenticated') {
+        senhaValida = safeTimingEqual(storedPlain, senha);
+        if (senhaValida) {
+          const novoHash = await bcrypt.hash(senha, 12);
+          await supabaseAdmin
+            .from('TAB_Colaborador')
+            .update({ Des_Senha_Hash: novoHash })
+            .eq('Idf_Colaborador', usuario.Idf_Colaborador);
+        }
       }
     }
 
