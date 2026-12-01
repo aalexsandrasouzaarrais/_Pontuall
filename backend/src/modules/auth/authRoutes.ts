@@ -6,15 +6,18 @@ import rateLimit from 'express-rate-limit';
 import {
   AuthenticatedRequest,
   signAuthToken,
+  getJwtSecret,
   requireAuth,
   requireRole,
   setSessionCookie,
   clearSessionCookie,
   escapeHtml,
+  escapeLikePattern,
   isValidEmail,
   maskEmail,
   getTrustedAppUrl,
   createPasswordResetToken,
+  peekPasswordResetToken,
   consumePasswordResetToken,
   isUuid,
   quotePostgrestValue,
@@ -100,7 +103,7 @@ authRoutes.post('/login', loginLimiter, async (req: Request, res: Response): Pro
     const { identificador, email, senha, perfil } = req.body || {};
     const rawIdent = String(identificador ?? email ?? '').trim();
 
-    if (!rawIdent || !senha || typeof senha !== 'string') {
+    if (!rawIdent || !senha || typeof senha !== 'string' || !senha.trim()) {
       res.status(400).json({ error: 'E-mail/matrícula e senha são obrigatórios.' });
       return;
     }
@@ -114,34 +117,45 @@ authRoutes.post('/login', loginLimiter, async (req: Request, res: Response): Pro
       }
 
       const cleanEmail = rawIdent.toLowerCase();
-      const quotedEmail = quotePostgrestValue(cleanEmail);
+      const quotedEmail = quotePostgrestValue(escapeLikePattern(cleanEmail));
 
-      const { data, error } = await supabaseAdmin
+      const { data: emailRows, error } = await supabaseAdmin
         .from('TAB_Colaborador')
         .select('Idf_Colaborador, Cod_Matricula, Nme_Colaborador, Eml_Corporativo, Eml_Secundario, Tpo_Perfil, Tpo_Cargo, Des_Departamento, Des_Avatar_Url, Num_Horas_Semanais, Idf_Empresa, Flg_Gestor_Master, Des_Senha_Hash, Flg_Ativo, Dta_Cadastro, Dta_Atualizacao')
         .or(`Eml_Corporativo.ilike.${quotedEmail},Eml_Secundario.ilike.${quotedEmail}`)
         .eq('Flg_Ativo', true)
-        .limit(1)
-        .maybeSingle();
+        .limit(5);
 
       if (error) {
         res.status(500).json({ error: 'Erro interno ao processar autenticação.' });
         return;
       }
-      usuario = data;
+      usuario =
+        (emailRows || []).find(
+          (r: any) =>
+            String(r.Eml_Corporativo || '').trim().toLowerCase() === cleanEmail ||
+            String(r.Eml_Secundario || '').trim().toLowerCase() === cleanEmail
+        ) || null;
     } else {
       if (rawIdent.length > 60) {
         res.status(400).json({ error: 'Matrícula inválida.' });
         return;
       }
 
-      const quotedExact = quotePostgrestValue(rawIdent);
-      const quotedLike = quotePostgrestValue(`%${rawIdent}%`);
+      const candidates = [rawIdent];
+      if (!rawIdent.includes('-') && /^[a-z0-9]{3,}$/i.test(rawIdent)) {
+        for (const prefix of ['PNT-', 'GST-', 'COL-', 'PJ-', 'MAT-']) {
+          candidates.push(`${prefix}${rawIdent}`);
+        }
+      }
+      const orFilter = candidates
+        .map((c) => `Cod_Matricula.ilike.${quotePostgrestValue(escapeLikePattern(c))}`)
+        .join(',');
 
       const { data: rows, error } = await supabaseAdmin
         .from('TAB_Colaborador')
         .select('Idf_Colaborador, Cod_Matricula, Nme_Colaborador, Eml_Corporativo, Eml_Secundario, Tpo_Perfil, Tpo_Cargo, Des_Departamento, Des_Avatar_Url, Num_Horas_Semanais, Idf_Empresa, Flg_Gestor_Master, Des_Senha_Hash, Flg_Ativo, Dta_Cadastro, Dta_Atualizacao')
-        .or(`Cod_Matricula.ilike.${quotedLike},Cod_Matricula.ilike.${quotedExact}`)
+        .or(orFilter)
         .eq('Flg_Ativo', true)
         .limit(10);
 
@@ -151,20 +165,15 @@ authRoutes.post('/login', loginLimiter, async (req: Request, res: Response): Pro
       }
 
       if (rows && rows.length > 0) {
+        const candidateSet = new Set(candidates.map((c) => c.toLowerCase()));
         const normIdent = rawIdent.toLowerCase();
-        const exactMatches = rows.filter(
-          (r: any) => String(r.Cod_Matricula || '').trim().toLowerCase() === normIdent
+        const exactPool = rows.filter((r: any) =>
+          candidateSet.has(String(r.Cod_Matricula || '').trim().toLowerCase())
         );
-        const pool = exactMatches.length > 0 ? exactMatches : rows;
-        const withCustomPass = pool.find((r: any) => {
-          if (!r.Des_Senha_Hash || !r.Cod_Matricula) return false;
-          try {
-            return !bcrypt.compareSync(String(r.Cod_Matricula).trim(), r.Des_Senha_Hash);
-          } catch {
-            return false;
-          }
-        });
-        usuario = withCustomPass || pool[0];
+        usuario =
+          exactPool.find((r: any) => String(r.Cod_Matricula || '').trim().toLowerCase() === normIdent) ||
+          exactPool[0] ||
+          null;
       }
     }
 
@@ -336,7 +345,7 @@ authRoutes.get('/colaboradores', requireAuth, async (req: Request, res: Response
     const { empresaId, gestorId } = req.query;
     const isManager = ['gestor', 'rh', 'admin'].includes(String(authUser.perfil || '').toLowerCase()) || Boolean(authUser.isMasterManager);
 
-    if (empresaId && (!isUuid(empresaId) || (authUser.companyId && String(empresaId) !== authUser.companyId))) {
+    if (empresaId && (!isUuid(empresaId) || !authUser.companyId || String(empresaId) !== authUser.companyId)) {
       res.status(403).json({ error: 'Acesso negado a dados de outra empresa.' });
       return;
     }
@@ -413,12 +422,20 @@ authRoutes.post('/registro-gestor', registerLimiter, async (req: Request, res: R
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const quotedEmail = quotePostgrestValue(cleanEmail);
+    const quotedEmail = quotePostgrestValue(escapeLikePattern(cleanEmail));
     const cleanCnpj = cnpj ? String(cnpj).replace(/\D/g, '') : '';
     const cleanCompanyName = companyName ? String(companyName).trim().slice(0, 140) : '';
 
     if (cleanCnpj.length !== 14) {
       res.status(400).json({ error: 'Informe um CNPJ válido com 14 dígitos.' });
+      return;
+    }
+
+    // Garante que JWT_SECRET está configurado antes de persistir empresa/gestor
+    try {
+      getJwtSecret();
+    } catch {
+      res.status(503).json({ error: 'Serviço de autenticação temporariamente indisponível.' });
       return;
     }
 
@@ -529,6 +546,8 @@ authRoutes.post('/registro-gestor', registerLimiter, async (req: Request, res: R
         perfil: novoGestor.Tpo_Perfil,
         cargo: novoGestor.Tpo_Cargo,
         departamento: novoGestor.Des_Departamento,
+        avatar: novoGestor.Des_Avatar_Url,
+        horasSemanais: novoGestor.Num_Horas_Semanais,
         companyId: idfEmpresa,
         companyCnpj: cnpjFormatado,
         isMasterManager
@@ -555,6 +574,11 @@ authRoutes.post('/vincular-colaborador', requireRole('gestor', 'rh', 'admin'), a
       return;
     }
 
+    if (String(gestorId).trim().toLowerCase() === String(colaboradorId).trim().toLowerCase()) {
+      res.status(400).json({ error: 'Um usuário não pode ser vinculado como gestor de si mesmo.' });
+      return;
+    }
+
     const { data: membros } = await supabaseAdmin
       .from('TAB_Colaborador')
       .select('Idf_Colaborador, Idf_Empresa, Tpo_Perfil, Flg_Gestor_Master')
@@ -566,6 +590,15 @@ authRoutes.post('/vincular-colaborador', requireRole('gestor', 'rh', 'admin'), a
 
     if (!gestorReg || !colabReg) {
       res.status(404).json({ error: 'Gestor ou colaborador não encontrado.' });
+      return;
+    }
+
+    const gestorIsManager =
+      ['gestor', 'rh', 'admin'].includes(String(gestorReg.Tpo_Perfil || '').toLowerCase()) ||
+      Boolean(gestorReg.Flg_Gestor_Master);
+
+    if (!gestorIsManager) {
+      res.status(400).json({ error: 'O usuário selecionado como gestor não possui perfil gerencial.' });
       return;
     }
 
@@ -599,7 +632,7 @@ authRoutes.post('/vincular-colaborador', requireRole('gestor', 'rh', 'admin'), a
 // Envio de E-mail de Boas-Vindas com link seguro de ativação (restrito a Gestores e RH)
 authRoutes.post('/send-welcome-email', requireRole('gestor', 'rh', 'admin'), welcomeEmailLimiter, async (req: Request, res: Response): Promise<void> => {
   try {
-    const { email, nome, matricula } = req.body || {};
+    const { email } = req.body || {};
 
     if (!isValidEmail(email)) {
       res.status(400).json({ success: false, message: 'E-mail do destinatário inválido ou não informado.' });
@@ -619,40 +652,46 @@ authRoutes.post('/send-welcome-email', requireRole('gestor', 'rh', 'admin'), wel
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const cleanNome = String(nome || 'Colaborador').trim().slice(0, 100);
-    const cleanMatricula = String(matricula || 'PNT-1000').trim().slice(0, 40);
-
     const authUser = (req as AuthenticatedRequest).authUser;
 
-    // Localiza colaborador pelo e-mail corporativo para vincular token de uso único (ignora link/origin do cliente)
-    let colab: { Idf_Colaborador: string; Cod_Matricula: string | null; Idf_Empresa: string | null } | null = null;
+    if (!authUser?.companyId) {
+      res.status(403).json({ success: false, message: 'Gestor sem organização vinculada.' });
+      return;
+    }
+
+    // Localiza colaborador ativo pelo e-mail corporativo para vincular token de uso único (ignora dados arbitrários do cliente)
     const { data: exactColab } = await supabaseAdmin
       .from('TAB_Colaborador')
-      .select('Idf_Colaborador, Cod_Matricula, Idf_Empresa')
+      .select('Idf_Colaborador, Nme_Colaborador, Cod_Matricula, Eml_Corporativo, Idf_Empresa')
       .eq('Eml_Corporativo', cleanEmail)
       .eq('Flg_Ativo', true)
       .maybeSingle();
 
-    if (exactColab) {
-      colab = exactColab;
-    } else {
-      const { data: ilikeColab } = await supabaseAdmin
+    let colab = exactColab;
+    if (!colab) {
+      const escapedEmail = escapeLikePattern(cleanEmail);
+      const { data: ilikeRows } = await supabaseAdmin
         .from('TAB_Colaborador')
-        .select('Idf_Colaborador, Cod_Matricula, Idf_Empresa')
-        .ilike('Eml_Corporativo', cleanEmail)
+        .select('Idf_Colaborador, Nme_Colaborador, Cod_Matricula, Eml_Corporativo, Idf_Empresa')
+        .ilike('Eml_Corporativo', escapedEmail)
         .eq('Flg_Ativo', true)
-        .maybeSingle();
-      colab = ilikeColab || null;
+        .limit(5);
+      colab = (ilikeRows || []).find((c: any) => String(c.Eml_Corporativo || '').trim().toLowerCase() === cleanEmail) || null;
     }
 
-    if (colab && authUser?.companyId && colab.Idf_Empresa && colab.Idf_Empresa !== authUser.companyId) {
+    if (!colab) {
+      res.status(404).json({ success: false, message: 'Colaborador ativo não encontrado nesta organização.' });
+      return;
+    }
+
+    if (!colab.Idf_Empresa || colab.Idf_Empresa !== authUser.companyId) {
       res.status(403).json({ success: false, message: 'Não é permitido enviar ativação para colaborador de outra organização.' });
       return;
     }
 
-    const resetLink = colab
-      ? `${appUrl}/redefinir-senha?token=${encodeURIComponent(await createPasswordResetToken(colab.Idf_Colaborador, colab.Cod_Matricula || cleanMatricula))}`
-      : `${appUrl}/login`;
+    const cleanNome = String(colab.Nme_Colaborador || 'Colaborador').trim().slice(0, 100);
+    const cleanMatricula = String(colab.Cod_Matricula || 'PNT-1000').trim().slice(0, 40);
+    const resetLink = `${appUrl}/redefinir-senha?token=${encodeURIComponent(await createPasswordResetToken(colab.Idf_Colaborador, cleanMatricula))}`;
 
     const safeNome = escapeHtml(cleanNome);
     const safeMatricula = escapeHtml(cleanMatricula);
@@ -802,16 +841,21 @@ authRoutes.post('/request-password-reset', resetRequestLimiter, async (req: Requ
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const quotedEmail = quotePostgrestValue(cleanEmail);
+    const quotedEmail = quotePostgrestValue(escapeLikePattern(cleanEmail));
     const genericMessage = 'Se o e-mail estiver cadastrado, enviaremos um link seguro de redefinição de senha válido por 30 minutos.';
 
-    const { data: user } = await supabaseAdmin
+    const { data: candidateUsers } = await supabaseAdmin
       .from('TAB_Colaborador')
-      .select('Idf_Colaborador, Nme_Colaborador, Cod_Matricula, Eml_Corporativo')
+      .select('Idf_Colaborador, Nme_Colaborador, Cod_Matricula, Eml_Corporativo, Eml_Secundario')
       .or(`Eml_Corporativo.ilike.${quotedEmail},Eml_Secundario.ilike.${quotedEmail}`)
       .eq('Flg_Ativo', true)
-      .limit(1)
-      .maybeSingle();
+      .limit(5);
+
+    const user = (candidateUsers || []).find(
+      (u: any) =>
+        String(u.Eml_Corporativo || '').trim().toLowerCase() === cleanEmail ||
+        String(u.Eml_Secundario || '').trim().toLowerCase() === cleanEmail
+    );
 
     const transporter = getMailTransporter();
     const appUrl = getTrustedAppUrl();
@@ -911,8 +955,8 @@ authRoutes.post('/reset-password', resetConfirmLimiter, async (req: Request, res
       return;
     }
 
-    const tokenData = await consumePasswordResetToken(token);
-    if (!tokenData) {
+    const previewToken = await peekPasswordResetToken(token);
+    if (!previewToken) {
       res.status(400).json({ success: false, message: 'Link de redefinição inválido ou expirado. Solicite um novo link.' });
       return;
     }
@@ -920,7 +964,7 @@ authRoutes.post('/reset-password', resetConfirmLimiter, async (req: Request, res
     const { data: user, error: userErr } = await supabaseAdmin
       .from('TAB_Colaborador')
       .select('Idf_Colaborador, Cod_Matricula')
-      .eq('Idf_Colaborador', tokenData.colaboradorId)
+      .eq('Idf_Colaborador', previewToken.colaboradorId)
       .eq('Flg_Ativo', true)
       .maybeSingle();
 
@@ -929,7 +973,7 @@ authRoutes.post('/reset-password', resetConfirmLimiter, async (req: Request, res
       return;
     }
 
-    const mat = String(user.Cod_Matricula || tokenData.matricula || '').trim().toLowerCase();
+    const mat = String(user.Cod_Matricula || previewToken.matricula || '').trim().toLowerCase();
     const matDigits = mat.replace(/^pnt-|^gst-|^col-|^mat-/i, '');
     if (
       (mat && cleanPass.toLowerCase() === mat) ||
@@ -943,6 +987,12 @@ authRoutes.post('/reset-password', resetConfirmLimiter, async (req: Request, res
     }
 
     const senhaHash = await bcrypt.hash(cleanPass, 12);
+    const tokenData = await consumePasswordResetToken(token);
+    if (!tokenData) {
+      res.status(400).json({ success: false, message: 'Link de redefinição inválido ou já utilizado. Solicite um novo link.' });
+      return;
+    }
+
     const nowIso = new Date().toISOString();
 
     let updateResult = await supabaseAdmin

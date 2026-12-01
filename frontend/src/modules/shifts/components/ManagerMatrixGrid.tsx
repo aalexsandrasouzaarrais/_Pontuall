@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { sanitizeSafeUrl, sanitizeCsvCell, quotePostgrestValue } from '@/shared/utils/security';
 import { isUuid } from '@/modules/auth/services/colaboradorService';
 import { 
@@ -73,6 +73,7 @@ import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
 import { DeleteShiftsModal } from './DeleteShiftsModal';
 import { addDaysLocal, startOfWeekMonday, toLocalDateString, getTodayDateString, formatDateBR, normalizeDateToISO, isShiftPast24hWithoutPunch, evaluatePunchTolerance, parseDateSortTimestamp, matchesDateSearchQuery } from '@/shared/utils/dateUtils';
 import { resolveAttendanceReportStatusAndObs } from '@/shared/utils/attendanceUtils';
+import { calculateSafeDurationMinutes, classifyShiftAttendance } from '@/shared/utils/attendanceAnalytics';
 import { showPolishedToast } from '@/components/ui/halo-toast';
 import {
   ReminderItem,
@@ -864,32 +865,43 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       const hasAdjustment = s.notes && (s.notes.includes('Esquecimento') || s.notes.includes('AJUSTE') || s.notes.includes('HOMOLOGADO'));
       return hasHe || hasLate || hasAdjustment;
     }).map(s => {
-      const emp = employees.find(e => e.id === s.employeeId) || emp1;
-      const isHe = s.notes?.includes('[HE');
-      const isForget = s.notes?.includes('Esquecimento');
-      const isLate = (s.notes?.includes('[Atraso') || s.attendanceStatus === 'late') && !isHe;
+      const matchedEmp = employees.find(e => e.id === s.employeeId);
+      const emp = matchedEmp || emp1;
+      const classified = classifyShiftAttendance({ shift: s, employee: matchedEmp, justifications });
+      const isHe = Boolean(s.notes?.includes('[HE')) || classified.overtimeMinutes > 0;
+      const isForget = classified.isForgetfulness;
+      const isForgetEntry = isForget && Boolean(s.notes?.toLowerCase().includes('esquecimento de entrada'));
+      const isLate = (Boolean(s.notes?.includes('[Atraso')) || s.attendanceStatus === 'late' || classified.lateMinutes > 0) && !isHe;
 
       let type: 'hora_extra' | 'atraso' | 'esquecimento' = 'hora_extra';
       let typeLabel = 'Hora Extra';
-      let diffMinutes = 39;
-      let diffBadge = '+39 min';
+      let diffMinutes = 0;
+      let diffBadge = '0 min';
 
       if (isForget) {
         type = 'esquecimento';
-        typeLabel = 'Esquecimento de Saída';
+        typeLabel = isForgetEntry ? 'Esquecimento de Entrada' : 'Esquecimento de Saída';
         diffMinutes = 0;
         diffBadge = '0 min (Esquecimento)';
       } else if (isLate) {
         type = 'atraso';
         typeLabel = 'Atraso de Entrada';
         const lateMatch = s.notes?.match(/\[Atraso (\d+)m/);
-        diffMinutes = lateMatch ? -Number(lateMatch[1]) : -35;
-        diffBadge = `${diffMinutes} min`;
+        const realLate = lateMatch
+          ? Number(lateMatch[1])
+          : (classified.lateMinutes > 0
+              ? classified.lateMinutes
+              : (s.startTime && s.checkInTime
+                  ? Math.max(0, evaluatePunchTolerance(s.startTime, s.checkInTime, 'entrada', 10).diffMinutes)
+                  : 0));
+        diffMinutes = realLate > 0 ? -realLate : 0;
+        diffBadge = diffMinutes !== 0 ? `${diffMinutes} min` : '0 min';
       } else if (isHe) {
         type = 'hora_extra';
         typeLabel = 'Hora Extra';
         const heMatch = s.notes?.match(/\[HE \+(\d+)m/);
-        diffMinutes = heMatch ? Number(heMatch[1]) : 39;
+        const realHe = heMatch ? Number(heMatch[1]) : classified.overtimeMinutes;
+        diffMinutes = Math.max(0, realHe);
         diffBadge = `+${diffMinutes} min`;
       }
 
@@ -1662,18 +1674,33 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     setBancoHorasData(prev => [newOcc, ...prev]);
   };
 
-  const handleUpdateFeedback = async (id: string, feedback: string) => {
+  const feedbackDebounceTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+
+  useEffect(() => {
+    return () => {
+      Object.values(feedbackDebounceTimersRef.current).forEach(clearTimeout);
+    };
+  }, []);
+
+  const handleUpdateFeedback = (id: string, feedback: string) => {
     setApprovalsData(prev => prev.map(item => item.id === id ? { ...item, feedback } : item));
     const target = approvalsData.find(i => i.id === id);
-    if (target) {
-      const isRequest = requests.some(r => r.id === id);
-      const dbStatus = target.status === 'Aprovado' ? 'approved' : target.status === 'Pendente' ? 'pending' : 'rejected';
-      if (isRequest) {
-        await updateSolicitacaoStatusSupabase(id, dbStatus as any, feedback);
-      } else {
-        await updateJustificativaStatusSupabase(id, dbStatus as any, feedback);
-      }
+    if (!target || !isUuid(id)) return;
+
+    if (feedbackDebounceTimersRef.current[id]) {
+      clearTimeout(feedbackDebounceTimersRef.current[id]);
     }
+    const isRequest = requests.some(r => r.id === id);
+    const dbStatus = target.status === 'Aprovado' ? 'approved' : target.status === 'Pendente' ? 'pending' : 'rejected';
+
+    feedbackDebounceTimersRef.current[id] = setTimeout(() => {
+      if (isRequest) {
+        updateSolicitacaoStatusSupabase(id, dbStatus as any, feedback);
+      } else {
+        updateJustificativaStatusSupabase(id, dbStatus as any, feedback);
+      }
+      delete feedbackDebounceTimersRef.current[id];
+    }, 600);
   };
 
   const handleSaveNewOccurrence = (e: React.FormEvent) => {
@@ -1753,8 +1780,13 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
   const [livePunches, setLivePunches] = useState<any[]>([]);
 
   useEffect(() => {
+    if (activeTab !== 'relatorios' && activeTab !== 'aprovacoes') {
+      return;
+    }
+
     let mounted = true;
     const employeeIds = Array.from(new Set(employees.map(e => e.id).filter(isUuid)));
+    const cutoff60Iso = `${toLocalDateString(addDaysLocal(new Date(), -60))}T00:00:00.000Z`;
 
     const fetchLivePunches = async () => {
       if (employeeIds.length === 0) {
@@ -1767,6 +1799,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
           .from('TAB_Registro_Ponto')
           .select('*')
           .in('Idf_Colaborador', employeeIds)
+          .gte('Dta_Hora_Registro', cutoff60Iso)
           .order('Dta_Hora_Registro', { ascending: true });
         if (mounted && data) {
           setLivePunches(data);
@@ -1775,7 +1808,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     };
 
     fetchLivePunches();
-    const timer = setInterval(fetchLivePunches, 5000);
+    const timer = setInterval(fetchLivePunches, 15000);
     return () => {
       mounted = false;
       clearInterval(timer);
@@ -1838,11 +1871,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         let scheduledMin = 0;
         let scheduledHoursFormatted = '—';
         if (s.startTime && s.endTime) {
-          const [sInH, sInM] = s.startTime.split(':').map(Number);
-          const [sOutH, sOutM] = s.endTime.split(':').map(Number);
-          let diff = (sOutH * 60 + sOutM) - (sInH * 60 + sInM);
-          if (diff < 0) diff += 24 * 60;
-          if (s.breakMinutes) diff = Math.max(0, diff - s.breakMinutes);
+          const diff = calculateSafeDurationMinutes(s.startTime, s.endTime, s.breakMinutes ?? 0);
           scheduledMin = diff;
           const sH = Math.floor(diff / 60);
           const sM = diff % 60;
@@ -1852,13 +1881,9 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         let workedMin = 0;
         let calculatedHours = '—';
         if (s.checkInTime && hasRealExit) {
-          const [inH, inM] = s.checkInTime.split(':').map(Number);
-          const [outH, outM] = s.checkOutTime!.split(':').map(Number);
-          let diffMin = (outH * 60 + outM) - (inH * 60 + inM);
-          if (diffMin < 0) diffMin += 24 * 60;
-          if (s.breakMinutes && diffMin > s.breakMinutes + 60) {
-            diffMin = Math.max(0, diffMin - s.breakMinutes);
-          }
+          const diffMin = calculateSafeDurationMinutes(s.checkInTime, s.checkOutTime!, s.breakMinutes ?? 0, {
+            onlySubtractBreakIfExceeds: true,
+          });
           workedMin = diffMin;
           const h = Math.floor(diffMin / 60);
           const m = diffMin % 60;
@@ -1869,12 +1894,36 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
           calculatedHours = '0h';
         }
 
+        const isPast24h = isShiftPast24hWithoutPunch(s);
+        const shiftJusts = (justifications || []).filter(j =>
+          (j.shiftId && j.shiftId === s.id) || (j.employeeId === s.employeeId && j.date === s.date)
+        );
+        const {
+          status: finalReportStatus,
+          isDecisionPending,
+          cleanObs,
+        } = resolveAttendanceReportStatusAndObs({
+          hasWorkedPunch: Boolean(s.checkInTime) || Boolean(s.checkOutTime),
+          attendanceStatus: s.attendanceStatus,
+          notes: s.notes,
+          isPast24h,
+          justifications: shiftJusts,
+        });
+
         let apuracaoSaldo = 'Regular';
         let apuracaoKind: 'overtime' | 'deficit' | 'regular' | 'falta' | 'pending' = 'regular';
 
         if (!s.checkInTime) {
-          apuracaoSaldo = 'Falta (0h)';
-          apuracaoKind = 'falta';
+          if (finalReportStatus === 'Justificado') {
+            apuracaoSaldo = 'Abonado / Atestado';
+            apuracaoKind = 'regular';
+          } else if (finalReportStatus === 'Pendente') {
+            apuracaoSaldo = 'Aguardando turno';
+            apuracaoKind = 'pending';
+          } else {
+            apuracaoSaldo = 'Falta (0h)';
+            apuracaoKind = 'falta';
+          }
         } else if (!hasRealExit) {
           apuracaoSaldo = 'Em andamento';
           apuracaoKind = 'pending';
@@ -1908,22 +1957,6 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         const punchReal = s.checkInTime
           ? `${s.checkInTime}${hasRealExit ? ` → ${s.checkOutTime}` : ' (Em andamento)'}`
           : 'Sem registro';
-
-        const isPast24h = isShiftPast24hWithoutPunch(s);
-        const shiftJusts = (justifications || []).filter(j =>
-          (j.shiftId && j.shiftId === s.id) || (j.employeeId === s.employeeId && j.date === s.date)
-        );
-        const {
-          status: finalReportStatus,
-          isDecisionPending,
-          cleanObs,
-        } = resolveAttendanceReportStatusAndObs({
-          hasWorkedPunch: Boolean(s.checkInTime) || Boolean(s.checkOutTime),
-          attendanceStatus: s.attendanceStatus,
-          notes: s.notes,
-          isPast24h,
-          justifications: shiftJusts,
-        });
 
         const obsParts: string[] = [];
         if (isGpsOutside) {
@@ -1966,7 +1999,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
   }, [shifts, employees, justifications, livePunches]);
 
   // Consolidação por Departamento: Presença, Assiduidade, Absenteísmo e Horas Trabalhadas (Fechamento Contábil & Folha)
-  const departmentConsolidatedRows = useMemo(() => {
+  const buildDepartmentConsolidatedRows = (targetMonthFilter?: string) => {
     const deptSet = new Set<string>();
     employees.forEach(e => {
       if (e.department) deptSet.add(e.department);
@@ -1979,15 +2012,53 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       ['Atendimento', 'Suporte Técnico', 'Operações', 'Comercial'].forEach(d => deptSet.add(d));
     }
 
+    const cutoff60 = toLocalDateString(addDaysLocal(new Date(), -60));
+    const scopedShifts = (shifts || []).filter(s => {
+      if (!s.date) return !targetMonthFilter || targetMonthFilter === 'all';
+      const iso = normalizeDateToISO(s.date);
+      if (targetMonthFilter && targetMonthFilter !== 'all') {
+        return iso.startsWith(targetMonthFilter);
+      }
+      return iso >= cutoff60;
+    });
+
+    const empMap = new Map(employees.map(e => [e.id, e]));
+
     return Array.from(deptSet).map(deptName => {
       const deptEmployees = employees.filter(e => (e.department || 'Geral') === deptName);
-      const deptShifts = reportRows.filter(r => r.dept === deptName);
+      const deptShifts = scopedShifts.filter(s => {
+        const emp = empMap.get(s.employeeId);
+        return (emp?.department || 'Geral') === deptName;
+      });
 
-      const totalShifts = deptShifts.length;
-      const presentCount = deptShifts.filter(r => r.status === 'Presente').length;
-      const lateCount = deptShifts.filter(r => r.status === 'Atrasado').length;
-      const justifiedCount = deptShifts.filter(r => r.status === 'Justificado').length;
-      const absentCount = deptShifts.filter(r => r.status === 'Ausente').length;
+      let presentCount = 0;
+      let lateCount = 0;
+      let justifiedCount = 0;
+      let absentCount = 0;
+      let scheduledMinutes = 0;
+      let workedMinutes = 0;
+
+      deptShifts.forEach(s => {
+        const classified = classifyShiftAttendance({
+          shift: s,
+          employee: empMap.get(s.employeeId),
+          justifications,
+        });
+
+        if (classified.category === 'present') presentCount++;
+        else if (classified.category === 'late') lateCount++;
+        else if (classified.category === 'justified') justifiedCount++;
+        else if (classified.category === 'absent') absentCount++;
+
+        if (classified.category !== 'pending') {
+          scheduledMinutes += classified.scheduledMinutes;
+          if (classified.workedMinutes > 0) {
+            workedMinutes += classified.workedMinutes;
+          } else if (classified.category === 'justified') {
+            workedMinutes += classified.scheduledMinutes;
+          }
+        }
+      });
 
       const effectivePresent = presentCount + lateCount + justifiedCount;
       const evaluatedTotal = effectivePresent + absentCount;
@@ -1998,40 +2069,6 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       const absenteismoPct = evaluatedTotal > 0
         ? Math.round((absentCount / evaluatedTotal) * 1000) / 10
         : 0;
-
-      // Soma de horas trabalhadas e previstas no departamento
-      let workedMinutes = 0;
-      let scheduledMinutes = 0;
-      shifts.forEach(s => {
-        const emp = employees.find(e => e.id === s.employeeId);
-        const empDept = emp?.department || 'Geral';
-        if (empDept !== deptName) return;
-
-        if (s.startTime && s.endTime) {
-          const [sH, sM] = s.startTime.split(':').map(Number);
-          const [eH, eM] = s.endTime.split(':').map(Number);
-          let dur = (eH * 60 + eM) - (sH * 60 + sM) - (s.breakMinutes ?? 60);
-          if (dur < 0) dur += 24 * 60;
-          if (!isNaN(dur) && dur > 0) scheduledMinutes += dur;
-        }
-
-        const hasRealExit = Boolean(s.checkOutTime);
-        if (s.checkInTime && hasRealExit) {
-          const [inH, inM] = s.checkInTime.split(':').map(Number);
-          const [outH, outM] = s.checkOutTime!.split(':').map(Number);
-          let diff = (outH * 60 + outM) - (inH * 60 + inM) - (s.breakMinutes ?? 60);
-          if (diff < 0) diff += 24 * 60;
-          if (!isNaN(diff) && diff > 0) workedMinutes += diff;
-        } else if (s.attendanceStatus === 'present' || s.attendanceStatus === 'late' || s.attendanceStatus === 'justified') {
-          if (s.startTime && s.endTime) {
-            const [sH, sM] = s.startTime.split(':').map(Number);
-            const [eH, eM] = s.endTime.split(':').map(Number);
-            let dur = (eH * 60 + eM) - (sH * 60 + sM) - (s.breakMinutes ?? 60);
-            if (dur < 0) dur += 24 * 60;
-            if (!isNaN(dur) && dur > 0) workedMinutes += dur;
-          }
-        }
-      });
 
       const formatMinToHHMM = (min: number) => {
         const h = Math.floor(min / 60);
@@ -2047,7 +2084,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       return {
         dept: deptName,
         employeesCount: deptEmployees.length,
-        totalShifts,
+        totalShifts: deptShifts.length,
         presentCount,
         lateCount,
         justifiedCount,
@@ -2063,7 +2100,12 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         scheduledMinutes,
       };
     });
-  }, [employees, reportRows, shifts]);
+  };
+
+  const departmentConsolidatedRows = useMemo(
+    () => buildDepartmentConsolidatedRows(),
+    [employees, shifts, justifications]
+  );
 
   const handleExportConsolidatedDepartmentCsv = (
     targetMonth?: string,
@@ -2101,9 +2143,12 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         'Situação Contábil / Fechamento'
       ];
 
-      const filteredDepts = targetDept && targetDept !== 'all'
-        ? departmentConsolidatedRows.filter(d => d.dept === targetDept)
+      const monthRows = targetMonth && targetMonth !== 'all'
+        ? buildDepartmentConsolidatedRows(targetMonth)
         : departmentConsolidatedRows;
+      const filteredDepts = targetDept && targetDept !== 'all'
+        ? monthRows.filter(d => d.dept === targetDept)
+        : monthRows;
 
       const rows = filteredDepts.map(d => [
         escapeCsv(d.dept),
@@ -2185,43 +2230,23 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       let workedMinutes = 0;
 
       empShifts.forEach(s => {
-        const just = (justifications || []).find(
-          j => (j.shiftId && j.shiftId === s.id) || (j.employeeId === s.employeeId && j.date === s.date)
-        );
-        const isPast24h = isShiftPast24hWithoutPunch(s);
+        const classified = classifyShiftAttendance({
+          shift: s,
+          employee: emp,
+          justifications,
+        });
 
-        if (just?.status === 'approved' || s.attendanceStatus === 'justified') {
-          justifiedCount++;
-        } else if (s.attendanceStatus === 'late') {
-          lateCount++;
-        } else if (s.attendanceStatus === 'present' || Boolean(s.checkInTime)) {
-          presentCount++;
-        } else if (s.attendanceStatus === 'absent' || just?.status === 'rejected' || isPast24h) {
-          absentCount++;
-        }
+        if (classified.category === 'present') presentCount++;
+        else if (classified.category === 'late') lateCount++;
+        else if (classified.category === 'justified') justifiedCount++;
+        else if (classified.category === 'absent') absentCount++;
 
-        if (s.startTime && s.endTime) {
-          const [sH, sM] = s.startTime.split(':').map(Number);
-          const [eH, eM] = s.endTime.split(':').map(Number);
-          let dur = (eH * 60 + eM) - (sH * 60 + sM) - (s.breakMinutes ?? 60);
-          if (dur < 0) dur += 24 * 60;
-          if (!isNaN(dur) && dur > 0) scheduledMinutes += dur;
-        }
-
-        const hasRealExit = Boolean(s.checkOutTime);
-        if (s.checkInTime && hasRealExit) {
-          const [inH, inM] = s.checkInTime.split(':').map(Number);
-          const [outH, outM] = s.checkOutTime!.split(':').map(Number);
-          let diff = (outH * 60 + outM) - (inH * 60 + inM) - (s.breakMinutes ?? 60);
-          if (diff < 0) diff += 24 * 60;
-          if (!isNaN(diff) && diff > 0) workedMinutes += diff;
-        } else if (s.attendanceStatus === 'present' || s.attendanceStatus === 'late' || s.attendanceStatus === 'justified') {
-          if (s.startTime && s.endTime) {
-            const [sH, sM] = s.startTime.split(':').map(Number);
-            const [eH, eM] = s.endTime.split(':').map(Number);
-            let dur = (eH * 60 + eM) - (sH * 60 + sM) - (s.breakMinutes ?? 60);
-            if (dur < 0) dur += 24 * 60;
-            if (!isNaN(dur) && dur > 0) workedMinutes += dur;
+        if (classified.category !== 'pending') {
+          scheduledMinutes += classified.scheduledMinutes;
+          if (classified.workedMinutes > 0) {
+            workedMinutes += classified.workedMinutes;
+          } else if (classified.category === 'justified') {
+            workedMinutes += classified.scheduledMinutes;
           }
         }
       });
@@ -2573,7 +2598,10 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     if (activeTab !== 'chat') return;
     const fetchChannels = async () => {
       const deletedIds = new Set<string>();
-      const deletedNames = new Set<string>(['girllssss']);
+      const deletedNames = new Set<string>();
+      const companyPrefix = `cmp_${companyKey}__`;
+      const companyChannelsLike = `${companyPrefix}%`;
+      const systemMetaScoped = getScopedChatChannel(activeEmployee?.companyId, 'system_meta');
       try {
         const savedDel = localStorage.getItem(`pontuall_deleted_channels_${companyKey}`);
         if (savedDel) {
@@ -2581,11 +2609,12 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         }
       } catch {}
 
-      // 0. Busca avisos de exclusão de grupos no Supabase para sincronizar entre contas
+      // 0. Busca avisos de exclusão de grupos desta empresa no Supabase para sincronizar entre contas
       try {
         const { data: delMsgs } = await supabase
           .from('messages')
-          .select('recipient_id, text')
+          .select('channel, recipient_id, text')
+          .like('channel', companyChannelsLike)
           .or('recipient_id.like.group_deleted:%,text.like.🗑️ O grupo #%');
 
         if (delMsgs && delMsgs.length > 0) {
@@ -2610,10 +2639,14 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       let dbChannelIds: Set<string> | null = null;
       const loadedFromDb = new Map<string, ChatChannelItem>();
       try {
-        const { data, error } = await supabase.from('chat_channels').select('*');
+        const { data, error } = await supabase
+          .from('chat_channels')
+          .select('*')
+          .like('id', companyChannelsLike);
         if (!error && data) {
           dbChannelIds = new Set(data.map((d: any) => getDisplayChatChannel(d.id)));
           data.forEach((d: any) => {
+            if (typeof d.id === 'string' && d.id.startsWith('cmp_') && !d.id.startsWith(companyPrefix)) return;
             const cleanId = getDisplayChatChannel(d.id);
             const cleanName = (d.name || '').trim().toLowerCase();
             if (cleanId === 'geral' || cleanId === 'escalas' || cleanId === 'gestao') return;
@@ -2631,14 +2664,14 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         }
       } catch {}
 
-      // Descobre metadados e imagens de grupos gravados na tabela messages (group_meta_id: e group_meta:)
+      // Descobre metadados e imagens de grupos desta empresa gravados na tabela messages
       const foundMetaMap = new Map<string, ChatChannelItem>();
       try {
-        const groupPrefix = `cmp_${companyKey}__grupo_%`;
+        const groupPrefix = `${companyPrefix}grupo_%`;
         const { data: groupMsgs } = await supabase
           .from('messages')
           .select('channel, recipient_id, attachment, text')
-          .or(`channel.like.${quotePostgrestValue(groupPrefix)},recipient_id.like.group_meta%`)
+          .or(`channel.eq.${quotePostgrestValue(systemMetaScoped)},and(channel.like.${quotePostgrestValue(groupPrefix)},recipient_id.like.group_meta%)`)
           .order('created_at', { ascending: true });
 
         if (groupMsgs && groupMsgs.length > 0) {
@@ -2727,11 +2760,13 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       let query = supabase.from('messages').select('*');
       if (activeChatMode === 'direct' && activeEmployee?.id && selectedDirectEmployee?.id) {
         const pair = [activeEmployee.id, selectedDirectEmployee.id].sort().join('_');
-        const qDirect = quotePostgrestValue(`direct_${pair}`);
-        const qDirectLike = quotePostgrestValue(`%direct_${pair}`);
+        const scopedDirect = getScopedDirectChannel(activeEmployee?.companyId, activeEmployee.id, selectedDirectEmployee.id);
+        const legacyDirect = `direct_${pair}`;
+        const qScopedDirect = quotePostgrestValue(scopedDirect);
+        const qLegacyDirect = quotePostgrestValue(legacyDirect);
         const qSelf = quotePostgrestValue(activeEmployee.id);
         const qOther = quotePostgrestValue(selectedDirectEmployee.id);
-        query = query.or(`channel.eq.${qDirect},channel.like.${qDirectLike},and(sender_id.eq.${qSelf},recipient_id.eq.${qOther}),and(sender_id.eq.${qOther},recipient_id.eq.${qSelf})`);
+        query = query.or(`channel.eq.${qScopedDirect},channel.eq.${qLegacyDirect},and(sender_id.eq.${qSelf},recipient_id.eq.${qOther}),and(sender_id.eq.${qOther},recipient_id.eq.${qSelf})`);
       } else {
         query = query.eq('channel', currentChatChannel);
       }
@@ -2786,9 +2821,14 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
           }
 
           const newMsg = payload.new as ChatMessage;
+          const expectedPrefix = `cmp_${companyKey}__`;
+          if (newMsg.channel && newMsg.channel.startsWith('cmp_') && !newMsg.channel.startsWith(expectedPrefix)) {
+            return;
+          }
 
-          // Se for aviso de exclusão de grupo em tempo real
+          // Se for aviso de exclusão de grupo desta empresa em tempo real
           if (newMsg.recipient_id && newMsg.recipient_id.startsWith('group_deleted:')) {
+            if (!newMsg.channel || !newMsg.channel.startsWith(expectedPrefix)) return;
             const deletedId = getDisplayChatChannel(newMsg.recipient_id.replace('group_deleted:', ''));
             setTeamChannels(prev => {
               const filtered = prev.filter(c => c.id !== deletedId);
@@ -2808,6 +2848,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
           // Se for metadado de criação ou atualização de foto de grupo em tempo real
           const extractedMeta = extractGroupMetaFromMessage(newMsg);
           if (extractedMeta && extractedMeta.id) {
+            if (!newMsg.channel || !newMsg.channel.startsWith(expectedPrefix)) return;
             const rawChannelId = extractedMeta.id;
             const members = extractedMeta.members;
             if (rawChannelId.startsWith('grupo_') && members && members.length > 0 && activeEmployee?.id && !members.includes(activeEmployee.id)) {
@@ -3105,13 +3146,19 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     const groupId = groupToDelete.id;
     const groupName = groupToDelete.name;
     const scopedGroupId = getScopedChatChannel(activeEmployee?.companyId, groupId);
+    const systemMetaScoped = getScopedChatChannel(activeEmployee?.companyId, 'system_meta');
 
     try {
-      await supabase.from('messages').delete().or(`channel.eq.${quotePostgrestValue(scopedGroupId)},channel.eq.${quotePostgrestValue(groupId)},recipient_id.eq.${quotePostgrestValue(`group_meta_id:${groupId}`)},recipient_id.like.${quotePostgrestValue(`%${groupId}%`)}`);
+      await supabase.from('messages').delete().eq('channel', scopedGroupId);
+      await supabase
+        .from('messages')
+        .delete()
+        .eq('channel', systemMetaScoped)
+        .eq('recipient_id', `group_meta_id:${groupId}`);
     } catch {}
 
     try {
-      await supabase.from('chat_channels').delete().or(`id.eq.${quotePostgrestValue(scopedGroupId)},id.eq.${quotePostgrestValue(groupId)},name.eq.${quotePostgrestValue(groupName)}`);
+      await supabase.from('chat_channels').delete().eq('id', scopedGroupId);
     } catch {}
 
     try {
@@ -3563,7 +3610,12 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         ).length;
         const currentMonthPrefix = getTodayDateString().slice(0, 7);
         const faltasMesRows = approvalsData.filter(i =>
-          (i.type === 'Falta Não Justificada' || i.type === 'Falta Justificada' || i.status === 'Falta Lançada' || i.status === 'Recusado / Falta') &&
+          (
+            i.type === 'Falta Não Justificada' ||
+            i.type === 'Falta Justificada' ||
+            i.status === 'Falta Lançada' ||
+            (i.status === 'Recusado / Falta' && (i.type === 'Justificativa de Ausência' || i.type === 'Atestado Médico'))
+          ) &&
           normalizeDateToISO(i.date || '').startsWith(currentMonthPrefix)
         );
         const faltasJustificadasMes = faltasMesRows.filter(i => i.type === 'Falta Justificada' || i.status === 'Aprovado').length;
@@ -3852,7 +3904,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                     return t.includes('atraso') || t.includes('antecipada');
                   }
                   if (cat.id === 'overtime') return row.type.toLowerCase().includes('hora extra') || row.type.toLowerCase().includes('extra');
-                  if (cat.id === 'medical') return row.type.toLowerCase().includes('atestado') || row.type.toLowerCase().includes('médico');
+                  if (cat.id === 'medical') return row.type.toLowerCase().includes('atestado') || row.type.toLowerCase().includes('médico') || row.type.toLowerCase().includes('ausência');
                   if (cat.id === 'absent') {
                     const t = row.type.toLowerCase();
                     const isExplicitNao = t.includes('não justificada') || t.includes('nao justificada');

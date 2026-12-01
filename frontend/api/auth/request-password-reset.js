@@ -1,6 +1,7 @@
 import {
   applyCorsHeaders,
   checkRateLimit,
+  escapeLikePattern,
   getSupabaseAdmin,
   getMailTransporter,
   getSmtpUser,
@@ -10,6 +11,7 @@ import {
   maskEmail,
   quotePostgrestValue,
   createPasswordResetToken,
+  safeParseJsonBody,
 } from './_security.js';
 
 export default async function handler(req, res) {
@@ -28,8 +30,11 @@ export default async function handler(req, res) {
   }
 
   try {
-    const body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
-    const { email } = body;
+    const parsedBody = safeParseJsonBody(req);
+    if (!parsedBody.ok) {
+      return res.status(400).json({ success: false, message: parsedBody.error });
+    }
+    const { email } = parsedBody.data;
 
     if (!isValidEmail(email)) {
       return res.status(400).json({ success: false, message: 'Informe um e-mail corporativo válido.' });
@@ -45,15 +50,20 @@ export default async function handler(req, res) {
 
     if (supabaseAdmin && transporter && senderEmail && appUrl) {
       const cleanEmail = email.trim().toLowerCase();
-      const quotedEmail = quotePostgrestValue(cleanEmail);
+      const quotedEmail = quotePostgrestValue(escapeLikePattern(cleanEmail));
 
-      const { data: user } = await supabaseAdmin
+      const { data: candidateUsers } = await supabaseAdmin
         .from('TAB_Colaborador')
-        .select('Idf_Colaborador, Nme_Colaborador, Cod_Matricula, Eml_Corporativo')
+        .select('Idf_Colaborador, Nme_Colaborador, Cod_Matricula, Eml_Corporativo, Eml_Secundario')
         .or(`Eml_Corporativo.ilike.${quotedEmail},Eml_Secundario.ilike.${quotedEmail}`)
         .eq('Flg_Ativo', true)
-        .limit(1)
-        .maybeSingle();
+        .limit(5);
+
+      const user = (candidateUsers || []).find(
+        (u) =>
+          String(u.Eml_Corporativo || '').trim().toLowerCase() === cleanEmail ||
+          String(u.Eml_Secundario || '').trim().toLowerCase() === cleanEmail
+      );
 
       if (user) {
         const rawToken = await createPasswordResetToken(user.Idf_Colaborador, user.Cod_Matricula || '');

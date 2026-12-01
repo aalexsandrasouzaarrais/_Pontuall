@@ -18,6 +18,11 @@ export const DraggableMapPicker: React.FC<DraggableMapPickerProps> = ({
 }) => {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [currentCoords, setCurrentCoords] = useState({ lat: latitude, lng: longitude });
+  const initialMapParamsRef = useRef({
+    lat: Number(latitude) || 0,
+    lng: Number(longitude) || 0,
+    radius: Number(radiusMeters) || 200,
+  });
 
   const channelToken = useMemo(() => {
     try {
@@ -85,8 +90,12 @@ export const DraggableMapPicker: React.FC<DraggableMapPickerProps> = ({
     }
   }, [latitude, longitude, radiusMeters, channelToken, expectedOrigin]);
 
-  // HTML autocontido para carregar Leaflet com tiles OpenStreetMap
-  const mapHtml = `
+  // HTML autocontido memoizado para evitar reload completo do iframe ao arrastar o pino
+  const mapHtml = useMemo(() => {
+    const initLat = initialMapParamsRef.current.lat;
+    const initLng = initialMapParamsRef.current.lng;
+    const initRadius = initialMapParamsRef.current.radius;
+    return `
 <!DOCTYPE html>
 <html>
 <head>
@@ -158,7 +167,7 @@ export const DraggableMapPicker: React.FC<DraggableMapPickerProps> = ({
       }
 
       // Evento de arrastar o pino
-      marker.on('dragend', function(e) {
+      marker.on('dragend', function() {
         let pos = marker.getLatLng();
         notifyParent(pos.lat, pos.lng);
       });
@@ -182,21 +191,26 @@ export const DraggableMapPicker: React.FC<DraggableMapPickerProps> = ({
           return;
         }
         if (map && marker && circle) {
+          const cur = marker.getLatLng();
+          const movedExternally = Math.abs(cur.lat - lat) > 1e-6 || Math.abs(cur.lng - lng) > 1e-6;
           marker.setLatLng([lat, lng]);
           circle.setLatLng([lat, lng]);
           if (typeof radius === 'number' && Number.isFinite(radius) && radius > 0) {
             circle.setRadius(radius);
           }
-          map.panTo([lat, lng]);
+          if (movedExternally) {
+            map.panTo([lat, lng]);
+          }
         }
       }
     });
 
-    initMap(${Number(latitude) || 0}, ${Number(longitude) || 0}, ${Number(radiusMeters) || 200});
+    initMap(${initLat}, ${initLng}, ${initRadius});
   </script>
 </body>
 </html>
   `;
+  }, [channelToken, expectedOrigin, isLight]);
 
   return (
     <div

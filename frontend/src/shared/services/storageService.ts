@@ -95,7 +95,8 @@ export async function uploadDocumentSupabase(
     throw new Error(magicCheck.error || 'Conteúdo de arquivo inválido ou formato adulterado.');
   }
 
-  const contentType = (file.type || '').trim().toLowerCase() || magicCheck.detectedMime || 'application/pdf';
+  const rawMime = (file.type || '').trim().toLowerCase() || magicCheck.detectedMime || 'application/pdf';
+  const contentType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
 
   // 1. Fluxo Server-First: URL assinada para upload privado escopado por empresa/usuário
   if (typeof fetch !== 'undefined') {

@@ -151,9 +151,9 @@ export function checkTimeOffConflict(
   // 2. Verifica justificativas / atestados médicos aprovados
   if (justifications && justifications.length > 0) {
     const approvedJustification = justifications.find(
-      j => j.employeeId === employeeId && j.date === dateStr && (j.status === 'approved' || j.status === 'pendente' as any)
+      j => j.employeeId === employeeId && j.date === dateStr && j.status === 'approved'
     );
-    if (approvedJustification && approvedJustification.status === 'approved') {
+    if (approvedJustification) {
       return {
         hasConflict: true,
         type: 'justification',

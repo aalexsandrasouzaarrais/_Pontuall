@@ -1758,7 +1758,14 @@ export const EmployeeMainView: React.FC<EmployeeMainViewProps> = ({
                   >
                     {(() => {
                       const isPast24h = isShiftPast24hWithoutPunch(dayShift);
-                      const isJustified = dayShift.attendanceStatus === 'justified' || (justifications || []).some(j => (j.shiftId === dayShift.id || j.date === dayShift.date) && j.status === 'approved');
+                      const isJustified =
+                        dayShift.attendanceStatus === 'justified' ||
+                        (justifications || []).some(
+                          j =>
+                            j.employeeId === employee.id &&
+                            (j.shiftId === dayShift.id || j.date === dayShift.date) &&
+                            j.status === 'approved'
+                        );
 
                       if (dayShift.attendanceStatus === 'present' || dayShift.attendanceStatus === 'late') {
                         return (
