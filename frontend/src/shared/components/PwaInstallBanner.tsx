@@ -33,7 +33,7 @@ export const PwaInstallBanner: React.FC = () => {
   return (
     <aside
       aria-label="Instalar aplicativo Pontual"
-      className="fixed bottom-3 left-3 right-3 sm:left-auto sm:right-5 sm:bottom-5 sm:w-[370px] z-[90]"
+      className="fixed bottom-3 left-3 right-3 sm:left-auto sm:right-5 sm:bottom-5 sm:w-[370px] min-[769px]:hidden z-[90]"
       style={{ marginBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
       <div

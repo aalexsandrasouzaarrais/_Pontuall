@@ -17,8 +17,10 @@ export interface PwaInstallSnapshot {
   isInstalling: boolean;
   isDismissed: boolean;
   forceShowGuide: boolean;
+  isMobile: boolean;
 }
 
+export const MOBILE_VIEWPORT_MEDIA_QUERY = '(max-width: 768px)';
 const PWA_DISMISS_STORAGE_KEY = 'pontual_pwa_dismissed_until';
 const DEFAULT_DISMISS_DAYS = 7;
 
@@ -106,6 +108,32 @@ export function isInstallBannerDismissed(): boolean {
   }
 }
 
+/** Returns whether the current viewport matches the mobile LP/PWA breakpoint (<= 768px). */
+export function isMobileViewport(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia(MOBILE_VIEWPORT_MEDIA_QUERY).matches;
+}
+
+/** Determines if the floating PWA install banner should render for the current state. */
+export function shouldShowInstallBanner(params: {
+  isMobile: boolean;
+  isInstalled: boolean;
+  isDismissed: boolean;
+  canPromptInstall: boolean;
+  isIos: boolean;
+  forceShowGuide: boolean;
+}): boolean {
+  if (!params.isMobile || params.isInstalled) {
+    return false;
+  }
+  return (
+    params.forceShowGuide ||
+    (!params.isDismissed && (params.canPromptInstall || params.isIos))
+  );
+}
+
 let initialized = false;
 let deferredPrompt: BeforeInstallPromptEvent | null = null;
 let isInstallingState = false;
@@ -121,6 +149,7 @@ const INITIAL_SNAPSHOT: PwaInstallSnapshot = {
   isInstalling: false,
   isDismissed: false,
   forceShowGuide: false,
+  isMobile: false,
 };
 
 let cachedSnapshot: PwaInstallSnapshot = INITIAL_SNAPSHOT;
@@ -135,6 +164,7 @@ function computeSnapshot(): PwaInstallSnapshot {
     isInstalling: isInstallingState,
     isDismissed: isInstallBannerDismissed(),
     forceShowGuide: forceShowGuideState,
+    isMobile: isMobileViewport(),
   };
 }
 
@@ -146,7 +176,8 @@ function snapshotsEqual(a: PwaInstallSnapshot, b: PwaInstallSnapshot): boolean {
     a.isInstalled === b.isInstalled &&
     a.isInstalling === b.isInstalling &&
     a.isDismissed === b.isDismissed &&
-    a.forceShowGuide === b.forceShowGuide
+    a.forceShowGuide === b.forceShowGuide &&
+    a.isMobile === b.isMobile
   );
 }
 
@@ -297,12 +328,14 @@ export function initPwa(): void {
   });
 
   if (typeof window.matchMedia === 'function') {
-    const mediaQuery = window.matchMedia('(display-mode: standalone)');
-    const handleDisplayChange = () => updateSnapshotAndNotify();
-    if (typeof mediaQuery.addEventListener === 'function') {
-      mediaQuery.addEventListener('change', handleDisplayChange);
-    } else if (typeof mediaQuery.addListener === 'function') {
-      mediaQuery.addListener(handleDisplayChange);
+    const handleMediaChange = () => updateSnapshotAndNotify();
+    for (const query of ['(display-mode: standalone)', MOBILE_VIEWPORT_MEDIA_QUERY]) {
+      const mediaQuery = window.matchMedia(query);
+      if (typeof mediaQuery.addEventListener === 'function') {
+        mediaQuery.addEventListener('change', handleMediaChange);
+      } else if (typeof mediaQuery.addListener === 'function') {
+        mediaQuery.addListener(handleMediaChange);
+      }
     }
   }
 

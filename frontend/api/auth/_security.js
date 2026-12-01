@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import bcrypt from 'bcryptjs';
 import nodemailer from 'nodemailer';
 import { createClient } from '@supabase/supabase-js';
 
@@ -610,4 +611,124 @@ export async function consumePasswordResetToken(rawToken) {
     colaboradorId: entry.colaboradorId,
     matricula: entry.matricula,
   };
+}
+
+export const LEGACY_DEFAULT_PASSWORD_CUTOFF = '2026-11-18';
+
+function isBcryptHash(hash) {
+  return (
+    hash.startsWith('$2a$') ||
+    hash.startsWith('$2b$') ||
+    hash.startsWith('$2y$')
+  );
+}
+
+/**
+ * Valida credencial de login com suporte seguro a:
+ * 1) hash bcrypt padrão (ou senha provisória de matrícula em caixa distinta);
+ * 2) senha ainda em texto plano (com sinalização para migração imediata para bcrypt);
+ * 3) contas antigas (criadas antes de 2026-11-18) sem senha personalizada usando '123456',
+ *    migrando automaticamente para bcrypt('123456', 12) após o login.
+ */
+export async function verifyLoginPassword({ storedHash, matricula, createdAt, inputPassword }) {
+  const emptyResult = {
+    valid: false,
+    shouldRehashToBcrypt: false,
+    passwordToHash: '',
+    migratedLegacyDefault: false,
+  };
+
+  const rawPass = typeof inputPassword === 'string' ? inputPassword : String(inputPassword ?? '');
+  const pass = rawPass.trim();
+  if (!pass || pass === 'google_oauth_authenticated') return emptyResult;
+
+  const hash = typeof storedHash === 'string' ? storedHash.trim() : '';
+  const matTrim = typeof matricula === 'string' ? matricula.trim() : '';
+  const isBcrypt = isBcryptHash(hash);
+
+  const matchesMatriculaHash = async () => {
+    if (!matTrim || !hash) return false;
+    if (!isBcrypt) {
+      return hash.toLowerCase() === matTrim.toLowerCase();
+    }
+    try {
+      return (
+        (await bcrypt.compare(matTrim, hash)) ||
+        (await bcrypt.compare(matTrim.toUpperCase(), hash)) ||
+        (await bcrypt.compare(matTrim.toLowerCase(), hash))
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  const isGooglePlaceholderHash = async () => {
+    if (!hash) return false;
+    if (!isBcrypt) return hash === 'google_oauth_authenticated';
+    try {
+      return await bcrypt.compare('google_oauth_authenticated', hash);
+    } catch {
+      return false;
+    }
+  };
+
+  // 1. Validação bcrypt padrão
+  if (isBcrypt) {
+    try {
+      let ok = await bcrypt.compare(pass, hash);
+      if (!ok && rawPass !== pass) {
+        ok = await bcrypt.compare(rawPass, hash);
+      }
+      if (!ok && matTrim && pass.toLowerCase() === matTrim.toLowerCase()) {
+        ok = await matchesMatriculaHash();
+      }
+      if (ok) {
+        return {
+          valid: true,
+          shouldRehashToBcrypt: false,
+          passwordToHash: '',
+          migratedLegacyDefault: false,
+        };
+      }
+    } catch {
+      // prossegue para checagem de legado se aplicável
+    }
+  } else if (hash.length > 0 && hash !== 'google_oauth_authenticated') {
+    // 2. Senha legada em texto plano no banco (migra para bcrypt)
+    const ok =
+      safeTimingEqual(hash, pass) ||
+      (rawPass !== pass && safeTimingEqual(hash, rawPass)) ||
+      (Boolean(matTrim) &&
+        hash.toLowerCase() === matTrim.toLowerCase() &&
+        pass.toLowerCase() === matTrim.toLowerCase());
+    if (ok) {
+      return {
+        valid: true,
+        shouldRehashToBcrypt: true,
+        passwordToHash: pass,
+        migratedLegacyDefault: false,
+      };
+    }
+  }
+
+  // 3. Fallback estrito para contas antigas (< 2026-11-18) sem senha personalizada usando '123456'
+  if (pass === '123456') {
+    const isPreLegacyCutoff = !createdAt || String(createdAt).trim() < LEGACY_DEFAULT_PASSWORD_CUTOFF;
+    if (isPreLegacyCutoff) {
+      const hasNoCustomPassword =
+        !hash ||
+        (await isGooglePlaceholderHash()) ||
+        (await matchesMatriculaHash());
+      if (hasNoCustomPassword) {
+        return {
+          valid: true,
+          shouldRehashToBcrypt: true,
+          passwordToHash: '123456',
+          migratedLegacyDefault: true,
+        };
+      }
+    }
+  }
+
+  return emptyResult;
 }

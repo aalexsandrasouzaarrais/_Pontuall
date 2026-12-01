@@ -3,6 +3,7 @@ import {
   dismissInstallBanner,
   getPwaInstallSnapshot,
   isInstallBannerDismissed,
+  shouldShowInstallBanner,
   subscribePwaInstallState,
   triggerPwaInstallPrompt,
   type PwaInstallSnapshot,
@@ -16,6 +17,7 @@ const SERVER_SNAPSHOT: PwaInstallSnapshot = {
   isInstalling: false,
   isDismissed: false,
   forceShowGuide: false,
+  isMobile: false,
 };
 
 export function usePwaInstall() {
@@ -26,9 +28,14 @@ export function usePwaInstall() {
   );
 
   const dismissed = snapshot.isDismissed || isInstallBannerDismissed();
-  const shouldShowBanner =
-    !snapshot.isInstalled &&
-    (snapshot.forceShowGuide || (!dismissed && (snapshot.canPromptInstall || snapshot.isIos)));
+  const shouldShowBanner = shouldShowInstallBanner({
+    isMobile: snapshot.isMobile,
+    isInstalled: snapshot.isInstalled,
+    isDismissed: dismissed,
+    canPromptInstall: snapshot.canPromptInstall,
+    isIos: snapshot.isIos,
+    forceShowGuide: snapshot.forceShowGuide,
+  });
 
   const install = useCallback(async () => {
     return triggerPwaInstallPrompt();
@@ -46,6 +53,7 @@ export function usePwaInstall() {
     isInstalled: snapshot.isInstalled,
     isInstalling: snapshot.isInstalling,
     forceShowGuide: snapshot.forceShowGuide,
+    isMobile: snapshot.isMobile,
     install,
     dismiss,
   };

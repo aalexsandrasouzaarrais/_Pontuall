@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import bcrypt from 'bcryptjs';
 import { Request, Response, NextFunction } from 'express';
 import { supabaseAdmin } from './supabase.js';
 
@@ -558,4 +559,137 @@ export async function consumePasswordResetToken(
     colaboradorId: entry.colaboradorId,
     matricula: entry.matricula,
   };
+}
+
+export const LEGACY_DEFAULT_PASSWORD_CUTOFF = '2026-11-18';
+
+export interface PasswordVerificationInput {
+  storedHash?: string | null;
+  matricula?: string | null;
+  createdAt?: string | null;
+  inputPassword: string;
+}
+
+export interface PasswordVerificationResult {
+  valid: boolean;
+  shouldRehashToBcrypt: boolean;
+  passwordToHash: string;
+  migratedLegacyDefault: boolean;
+}
+
+function isBcryptHash(hash: string): boolean {
+  return (
+    hash.startsWith('$2a$') ||
+    hash.startsWith('$2b$') ||
+    hash.startsWith('$2y$')
+  );
+}
+
+/**
+ * Valida credencial de login com suporte seguro a contas antigas (< 2026-11-18)
+ * que ainda não definiram senha própria e usam '123456', migrando-as para bcrypt(12).
+ */
+export async function verifyLoginPassword(
+  input: PasswordVerificationInput
+): Promise<PasswordVerificationResult> {
+  const emptyResult: PasswordVerificationResult = {
+    valid: false,
+    shouldRehashToBcrypt: false,
+    passwordToHash: '',
+    migratedLegacyDefault: false,
+  };
+
+  const rawPass = typeof input.inputPassword === 'string'
+    ? input.inputPassword
+    : String(input.inputPassword ?? '');
+  const pass = rawPass.trim();
+  if (!pass || pass === 'google_oauth_authenticated') return emptyResult;
+
+  const hash = typeof input.storedHash === 'string' ? input.storedHash.trim() : '';
+  const matTrim = typeof input.matricula === 'string' ? input.matricula.trim() : '';
+  const isBcrypt = isBcryptHash(hash);
+
+  const matchesMatriculaHash = async (): Promise<boolean> => {
+    if (!matTrim || !hash) return false;
+    if (!isBcrypt) {
+      return hash.toLowerCase() === matTrim.toLowerCase();
+    }
+    try {
+      return (
+        (await bcrypt.compare(matTrim, hash)) ||
+        (await bcrypt.compare(matTrim.toUpperCase(), hash)) ||
+        (await bcrypt.compare(matTrim.toLowerCase(), hash))
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  const isGooglePlaceholderHash = async (): Promise<boolean> => {
+    if (!hash) return false;
+    if (!isBcrypt) return hash === 'google_oauth_authenticated';
+    try {
+      return await bcrypt.compare('google_oauth_authenticated', hash);
+    } catch {
+      return false;
+    }
+  };
+
+  if (isBcrypt) {
+    try {
+      let ok = await bcrypt.compare(pass, hash);
+      if (!ok && rawPass !== pass) {
+        ok = await bcrypt.compare(rawPass, hash);
+      }
+      if (!ok && matTrim && pass.toLowerCase() === matTrim.toLowerCase()) {
+        ok = await matchesMatriculaHash();
+      }
+      if (ok) {
+        return {
+          valid: true,
+          shouldRehashToBcrypt: false,
+          passwordToHash: '',
+          migratedLegacyDefault: false,
+        };
+      }
+    } catch {
+      // prossegue para fallback de conta legada se aplicável
+    }
+  } else if (hash.length > 0 && hash !== 'google_oauth_authenticated') {
+    const ok =
+      safeTimingEqual(hash, pass) ||
+      (rawPass !== pass && safeTimingEqual(hash, rawPass)) ||
+      (Boolean(matTrim) &&
+        hash.toLowerCase() === matTrim.toLowerCase() &&
+        pass.toLowerCase() === matTrim.toLowerCase());
+    if (ok) {
+      return {
+        valid: true,
+        shouldRehashToBcrypt: true,
+        passwordToHash: pass,
+        migratedLegacyDefault: false,
+      };
+    }
+  }
+
+  if (pass === '123456') {
+    const isPreLegacyCutoff =
+      !input.createdAt || String(input.createdAt).trim() < LEGACY_DEFAULT_PASSWORD_CUTOFF;
+    if (isPreLegacyCutoff) {
+      const hasNoCustomPassword =
+        !hash ||
+        (await isGooglePlaceholderHash()) ||
+        (await matchesMatriculaHash());
+      if (hasNoCustomPassword) {
+        return {
+          valid: true,
+          shouldRehashToBcrypt: true,
+          passwordToHash: '123456',
+          migratedLegacyDefault: true,
+        };
+      }
+    }
+  }
+
+  return emptyResult;
 }
