@@ -17,8 +17,9 @@ import { OrbitCalendarView } from '@/modules/shifts/components/OrbitCalendarView
 import { OrbitTrainingPublishPayload } from '@/modules/shifts/components/OrbitShiftModal';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
 import { ManagerPjDeliverablesView } from './ManagerPjDeliverablesView';
-import { ManagerTrainingView } from '@/modules/training/components/ManagerTrainingView';
+import { ManagerTrainingCommunicationsHub } from '@/modules/training/components/ManagerTrainingCommunicationsHub';
 import { createTraining, enrollEmployeeInTraining } from '@/modules/training/services/trainingService';
+import { notifyDirectEnrollment } from '@/modules/training/services/trainingDispatchService';
 import { AddUserModal } from '@/modules/auth/components/AddUserModal';
 import { Employee, Shift, AbsenceJustification, TimeOffRequest, PjDeliverableReport } from '@/types';
 import { useTheme } from '@/shared/context/ThemeContext';
@@ -266,7 +267,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
     if (res.ok && res.training && payload.initialEnrolledEmployeeId) {
       const targetEmp = employees.find((e) => e.id === payload.initialEnrolledEmployeeId);
       if (targetEmp) {
-        await enrollEmployeeInTraining({
+        const enrollRes = await enrollEmployeeInTraining({
           training: res.training,
           employee: targetEmp,
           enrolledById: activeEmployee?.id || null,
@@ -275,6 +276,15 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
           isManagerDirect: true,
           leaderJustification: 'Inscrito via criação de escala no calendário.',
         });
+        if (enrollRes.ok) {
+          void notifyDirectEnrollment({
+            training: res.training,
+            targetEmployees: [targetEmp],
+            actor: activeEmployee || null,
+            enrollmentId: enrollRes.enrollment?.id,
+            resetAcknowledgment: true,
+          });
+        }
       }
     }
   };
@@ -325,7 +335,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
           />
         ) : activeTab === 'treinamentos' ? (
           <ErrorBoundary fallbackTitle="Treinamentos & Meet" fallbackMessage="Ocorreu uma instabilidade ao carregar o módulo de treinamentos.">
-            <ManagerTrainingView
+            <ManagerTrainingCommunicationsHub
               employees={employees}
               activeEmployee={activeEmployee}
               isDark={isDark}

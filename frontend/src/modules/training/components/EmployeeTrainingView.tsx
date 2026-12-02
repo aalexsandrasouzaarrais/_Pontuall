@@ -34,6 +34,10 @@ import {
   enrollEmployeeInTraining,
   fetchTrainingWorkspace,
 } from '../services/trainingService';
+import {
+  confirmEnrollmentAcknowledgment,
+  notifyEnrollmentRequested,
+} from '../services/trainingDispatchService';
 
 interface EmployeeTrainingViewProps {
   activeEmployee: Employee;
@@ -111,6 +115,7 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [busyTrainingId, setBusyTrainingId] = useState<string | null>(null);
+  const [acknowledgingId, setAcknowledgingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Modal de cancelamento antecipado justificado
@@ -192,6 +197,10 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
       if (!res.ok) {
         setFeedback({ type: 'error', text: res.error || 'Não foi possível concluir a solicitação.' });
       } else {
+        void notifyEnrollmentRequested({
+          training,
+          employee: activeEmployee,
+        });
         setFeedback({
           type: 'success',
           text: `Inscrição solicitada para "${training.title}". Aguardando aprovação do seu líder.`,
@@ -200,6 +209,35 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
       }
     } finally {
       setBusyTrainingId(null);
+    }
+  };
+
+  const handleConfirmAcknowledgment = async (
+    enrollment: TrainingEnrollment,
+    training: Training
+  ) => {
+    setAcknowledgingId(enrollment.id);
+    setFeedback(null);
+    try {
+      const res = await confirmEnrollmentAcknowledgment({
+        enrollmentId: enrollment.id,
+        employeeId: activeEmployee.id,
+        companyId: activeEmployee.companyId,
+      });
+      if (!res.ok) {
+        setFeedback({
+          type: 'error',
+          text: res.error || 'Não foi possível confirmar ciência agora.',
+        });
+      } else {
+        setFeedback({
+          type: 'success',
+          text: `Ciência confirmada para "${training.title}".`,
+        });
+        await loadWorkspace();
+      }
+    } finally {
+      setAcknowledgingId(null);
     }
   };
 
@@ -700,6 +738,33 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
                         <span>Abrir Google Meet</span>
                         <ExternalLink className="w-3 h-3" />
                       </a>
+                    )}
+
+                    {myEnr?.status === 'confirmado' && !myEnr.employeeAcknowledged && (
+                      <button
+                        type="button"
+                        disabled={acknowledgingId === myEnr.id}
+                        onClick={() => handleConfirmAcknowledgment(myEnr, training)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold bg-gradient-to-r from-[#96183C] to-[#F89847] text-white shadow-sm hover:opacity-95 cursor-pointer disabled:opacity-60"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>
+                          {acknowledgingId === myEnr.id ? 'Confirmando...' : 'Confirmar ciência'}
+                        </span>
+                      </button>
+                    )}
+
+                    {myEnr?.status === 'confirmado' && myEnr.employeeAcknowledged && (
+                      <span
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border ${
+                          isDark
+                            ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                            : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                        }`}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Ciência confirmada</span>
+                      </span>
                     )}
 
                     {myEnr?.status === 'confirmado' && onOpenCalendar && (

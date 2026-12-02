@@ -14,6 +14,8 @@ export type EnrollmentStatus =
 
 export type AttendanceOrigin = 'meet_api' | 'meet_csv' | 'manual';
 
+export type TrainingDispatchChannel = 'chat' | 'email' | 'push';
+
 export interface Training {
   id: string;
   companyId: string;
@@ -76,14 +78,15 @@ export interface TrainingPenalty {
 }
 
 /**
- * Contrato reservado para a Parte 2 (disparos multicanal via Chat + E-mail + Reenvio).
+ * Contrato compartilhado entre Parte 1 e Parte 2 (disparos multicanal via Chat + E-mail + Push + Reenvio).
  */
 export interface TrainingDispatch {
   id: string;
   companyId: string;
   trainingId: string;
   sentById?: string | null;
-  channels: ('chat' | 'email')[];
+  sentByName?: string;
+  channels: TrainingDispatchChannel[];
   remainingSeatsAtDispatch: number;
   recipientCount: number;
   message?: string;

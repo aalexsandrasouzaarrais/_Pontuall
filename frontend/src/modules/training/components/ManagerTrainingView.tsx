@@ -42,6 +42,10 @@ import {
   fetchTrainingWorkspace,
   updateTraining,
 } from '../services/trainingService';
+import {
+  notifyDirectEnrollment,
+  notifyEnrollmentDecision,
+} from '../services/trainingDispatchService';
 import { AttendanceReconciliationModal } from './AttendanceReconciliationModal';
 
 export interface ManagerTrainingAnalyticsContext {
@@ -243,6 +247,11 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
       if (!res.ok) {
         setFeedback({ type: 'error', text: res.error || 'Falha ao aprovar inscrição.' });
       } else {
+        void notifyEnrollmentDecision({
+          training,
+          employeeId: enrollment.employeeId,
+          decision: 'approved',
+        });
         setFeedback({
           type: 'success',
           text: `Inscrição de ${enrollment.employeeName} confirmada e lançada no Calendário de Escalas.`,
@@ -270,6 +279,12 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
       if (!res.ok) {
         setFeedback({ type: 'error', text: res.error || 'Informe uma justificativa válida.' });
       } else {
+        void notifyEnrollmentDecision({
+          training: rejectTarget.training,
+          employeeId: rejectTarget.enrollment.employeeId,
+          decision: 'rejected',
+          justification: rejectReason,
+        });
         setFeedback({
           type: 'success',
           text: `Inscrição de ${rejectTarget.enrollment.employeeName} reprovada com justificativa registrada e vaga liberada.`,
@@ -285,6 +300,17 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
 
   const handleBatchMandatoryEnroll = async (training: Training) => {
     setFeedback(null);
+    const pendingBatchCandidates = employees.filter(
+      (emp) =>
+        isRoleMandatoryForTraining(emp.role, training) &&
+        !enrollments.some(
+          (e) =>
+            e.trainingId === training.id &&
+            e.employeeId === emp.id &&
+            OCCUPIED_SEAT_STATUSES.has(e.status)
+        )
+    );
+
     const res = await enrollMandatoryRolesBatch({
       training,
       employees,
@@ -293,6 +319,15 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
       actorId: activeEmployee?.id || null,
       onShiftCreated,
     });
+
+    if (res.enrolledCount > 0 && pendingBatchCandidates.length > 0) {
+      await notifyDirectEnrollment({
+        training,
+        targetEmployees: pendingBatchCandidates.slice(0, res.enrolledCount),
+        actor: activeEmployee || null,
+        resetAcknowledgment: true,
+      });
+    }
 
     setFeedback({
       type: res.enrolledCount > 0 ? 'success' : 'error',
@@ -326,6 +361,13 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
       if (!res.ok) {
         setFeedback({ type: 'error', text: res.error || 'Erro ao inscrever colaborador.' });
       } else {
+        await notifyDirectEnrollment({
+          training: directEnrollTraining,
+          targetEmployees: [emp],
+          actor: activeEmployee || null,
+          enrollmentId: res.enrollment?.id,
+          resetAcknowledgment: true,
+        });
         setFeedback({
           type: 'success',
           text: `${emp.name} inscrito(a) e adicionado(a) à escala em "${directEnrollTraining.title}".`,
