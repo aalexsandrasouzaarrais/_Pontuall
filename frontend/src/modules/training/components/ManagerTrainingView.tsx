@@ -247,14 +247,18 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
       if (!res.ok) {
         setFeedback({ type: 'error', text: res.error || 'Falha ao aprovar inscrição.' });
       } else {
-        void notifyEnrollmentDecision({
+        const notifRes = await notifyEnrollmentDecision({
           training,
           employeeId: enrollment.employeeId,
           decision: 'approved',
         });
+        const emailNote =
+          notifRes?.emailStats && notifRes.emailStats.sent === 0 && notifRes.emailStats.reason
+            ? ` (Aviso de e-mail: ${notifRes.emailStats.reason})`
+            : '';
         setFeedback({
           type: 'success',
-          text: `Inscrição de ${enrollment.employeeName} confirmada e lançada no Calendário de Escalas.`,
+          text: `Inscrição de ${enrollment.employeeName} confirmada e lançada no Calendário de Escalas.${emailNote}`,
         });
         await loadWorkspace();
       }
@@ -279,15 +283,19 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
       if (!res.ok) {
         setFeedback({ type: 'error', text: res.error || 'Informe uma justificativa válida.' });
       } else {
-        void notifyEnrollmentDecision({
+        const notifRes = await notifyEnrollmentDecision({
           training: rejectTarget.training,
           employeeId: rejectTarget.enrollment.employeeId,
           decision: 'rejected',
           justification: rejectReason,
         });
+        const emailNote =
+          notifRes?.emailStats && notifRes.emailStats.sent === 0 && notifRes.emailStats.reason
+            ? ` (Aviso de e-mail: ${notifRes.emailStats.reason})`
+            : '';
         setFeedback({
           type: 'success',
-          text: `Inscrição de ${rejectTarget.enrollment.employeeName} reprovada com justificativa registrada e vaga liberada.`,
+          text: `Inscrição de ${rejectTarget.enrollment.employeeName} reprovada com justificativa registrada e vaga liberada.${emailNote}`,
         });
         setRejectTarget(null);
         setRejectReason('');
@@ -361,16 +369,20 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
       if (!res.ok) {
         setFeedback({ type: 'error', text: res.error || 'Erro ao inscrever colaborador.' });
       } else {
-        await notifyDirectEnrollment({
+        const notifRes = await notifyDirectEnrollment({
           training: directEnrollTraining,
           targetEmployees: [emp],
           actor: activeEmployee || null,
           enrollmentId: res.enrollment?.id,
           resetAcknowledgment: true,
         });
+        const emailNote =
+          notifRes?.emailStats && notifRes.emailStats.sent === 0 && notifRes.emailStats.reason
+            ? ` (Aviso de e-mail: ${notifRes.emailStats.reason})`
+            : '';
         setFeedback({
           type: 'success',
-          text: `${emp.name} inscrito(a) e adicionado(a) à escala em "${directEnrollTraining.title}".`,
+          text: `${emp.name} inscrito(a) e adicionado(a) à escala em "${directEnrollTraining.title}".${emailNote}`,
         });
         setDirectEnrollTraining(null);
         setDirectEmployeeId('');

@@ -5,7 +5,6 @@ import {
   getSupabaseAdmin,
   getTrustedAppUrl,
   isUuid,
-  isValidEmail,
   safeParseJsonBody,
 } from '../auth/_security.js';
 import {
@@ -14,9 +13,10 @@ import {
   insertChatMessageDual,
   insertNotificationsBatch,
   isManagerialUser,
+  resolveCollaboratorEmail,
   resolveDirectLeaderIds,
   sanitizeHttpUrl,
-  sendMailSafe,
+  sendMailBatchTracked,
 } from './_trainingMail.js';
 
 export default async function handler(req, res) {
@@ -113,37 +113,43 @@ export default async function handler(req, res) {
         actionRequired: true,
       });
 
-      await Promise.allSettled(
-        leaders
-          .filter((l) => isValidEmail(l.Eml_Corporativo))
-          .map((leader) => {
-            const mail = buildWorkflowNotificationEmailHtml({
-              recipientName: leader.Nme_Colaborador,
-              headline: 'Solicitação de inscrição aguardando sua decisão',
-              badge: 'Aprovação do Líder',
-              bodyParagraphs: [
-                `${empName} (${empRow?.Tpo_Cargo || 'Colaborador'} — ${empRow?.Des_Departamento || 'Equipe'}) solicitou participação no treinamento ao vivo "${training.Nme_Titulo}".`,
-                'Como líder direto, acesse o Pontuall para aprovar a vaga ou reprovar informando uma justificativa obrigatória.',
-              ],
-              training,
-              actionUrl: appUrl,
-              actionLabel: 'Avaliar Solicitação no Pontuall',
-            });
-            return sendMailSafe({
-              to: leader.Eml_Corporativo,
-              subject: mail.subject,
-              text: mail.text,
-              html: mail.html,
-            });
-          })
-      );
+      const mailMessages = leaders
+        .map((leader) => ({ leader, email: resolveCollaboratorEmail(leader) }))
+        .filter((item) => Boolean(item.email))
+        .map(({ leader, email }) => {
+          const mail = buildWorkflowNotificationEmailHtml({
+            recipientName: leader.Nme_Colaborador,
+            headline: 'Solicitação de inscrição aguardando sua decisão',
+            badge: 'Aprovação do Líder',
+            bodyParagraphs: [
+              `${empName} (${empRow?.Tpo_Cargo || 'Colaborador'} — ${empRow?.Des_Departamento || 'Equipe'}) solicitou participação no treinamento ao vivo "${training.Nme_Titulo}".`,
+              'Como líder direto, acesse o Pontuall para aprovar a vaga ou reprovar informando uma justificativa obrigatória.',
+            ],
+            training,
+            actionUrl: appUrl,
+            actionLabel: 'Avaliar Solicitação no Pontuall',
+          });
+          return {
+            to: email,
+            subject: mail.subject,
+            text: mail.text,
+            html: mail.html,
+          };
+        });
+
+      const emailStats = await sendMailBatchTracked(mailMessages);
+      const channelsUsed = emailStats.sent > 0 ? ['push', 'email'] : ['push'];
 
       return res.status(200).json({
         ok: true,
         fromServer: true,
         notifiedRecipientIds: leaders.map((l) => l.Idf_Colaborador),
-        channelsUsed: ['push', 'email'],
-        message: 'Líder notificado para aprovação ou reprovação justificada.',
+        channelsUsed,
+        emailStats,
+        message:
+          emailStats.sent > 0
+            ? 'Líder notificado no sino e por e-mail para aprovação ou reprovação justificada.'
+            : `Líder notificado no sistema. E-mail não enviado: ${emailStats.reason || 'verifique SMTP.'}`,
       });
     }
 
@@ -168,7 +174,7 @@ export default async function handler(req, res) {
 
       const { data: targetEmp } = await supabaseAdmin
         .from('TAB_Colaborador')
-        .select('Idf_Colaborador, Nme_Colaborador, Eml_Corporativo')
+        .select('Idf_Colaborador, Nme_Colaborador, Eml_Corporativo, Eml_Secundario')
         .eq('Idf_Colaborador', employeeId)
         .eq('Idf_Empresa', companyId)
         .maybeSingle();
@@ -198,41 +204,50 @@ export default async function handler(req, res) {
         actionRequired: isApproved,
       });
 
-      if (isValidEmail(targetEmp.Eml_Corporativo)) {
-        const mail = buildWorkflowNotificationEmailHtml({
-          recipientName: targetEmp.Nme_Colaborador,
-          headline: isApproved
-            ? 'Sua inscrição foi aprovada e adicionada à sua escala'
-            : 'Sua solicitação de inscrição foi reprovada pelo líder',
-          badge: isApproved ? 'Inscrição Confirmada' : 'Decisão do Líder',
-          bodyParagraphs: isApproved
-            ? [
-                `${leaderName} aprovou sua participação no treinamento ao vivo "${training.Nme_Titulo}" (${training.Tpo_Programa}).`,
-                training.Tpo_Modalidade === 'meet_ao_vivo'
-                  ? `O turno de treinamento já aparece na sua escala do calendário com o link de acesso ao Google Meet${meetSafe ? ` (${meetSafe})` : ''}.`
-                  : `O compromisso presencial já está na sua escala do calendário (${training.Des_Local || 'local a confirmar'}).`,
-              ]
-            : [
-                `${leaderName} não aprovou sua inscrição no treinamento "${training.Nme_Titulo}".`,
-                `Justificativa informada: ${justification}`,
-              ],
-          training,
-          actionUrl: isApproved && meetSafe ? meetSafe : appUrl,
-          actionLabel: isApproved && meetSafe ? 'Link do Google Meet' : 'Abrir Pontuall',
-        });
-        await sendMailSafe({
-          to: targetEmp.Eml_Corporativo,
-          subject: mail.subject,
-          text: mail.text,
-          html: mail.html,
-        });
-      }
+      const targetEmail = resolveCollaboratorEmail(targetEmp);
+      const emailMessages = targetEmail
+        ? [
+            (() => {
+              const mail = buildWorkflowNotificationEmailHtml({
+                recipientName: targetEmp.Nme_Colaborador,
+                headline: isApproved
+                  ? 'Sua inscrição foi aprovada e adicionada à sua escala'
+                  : 'Sua solicitação de inscrição foi reprovada pelo líder',
+                badge: isApproved ? 'Inscrição Confirmada' : 'Decisão do Líder',
+                bodyParagraphs: isApproved
+                  ? [
+                      `${leaderName} aprovou sua participação no treinamento ao vivo "${training.Nme_Titulo}" (${training.Tpo_Programa}).`,
+                      training.Tpo_Modalidade === 'meet_ao_vivo'
+                        ? `O turno de treinamento já aparece na sua escala do calendário com o link de acesso ao Google Meet${meetSafe ? ` (${meetSafe})` : ''}.`
+                        : `O compromisso presencial já está na sua escala do calendário (${training.Des_Local || 'local a confirmar'}).`,
+                    ]
+                  : [
+                      `${leaderName} não aprovou sua inscrição no treinamento "${training.Nme_Titulo}".`,
+                      `Justificativa informada: ${justification}`,
+                    ],
+                training,
+                actionUrl: isApproved && meetSafe ? meetSafe : appUrl,
+                actionLabel: isApproved && meetSafe ? 'Link do Google Meet' : 'Abrir Pontuall',
+              });
+              return {
+                to: targetEmail,
+                subject: mail.subject,
+                text: mail.text,
+                html: mail.html,
+              };
+            })(),
+          ]
+        : [];
+
+      const emailStats = await sendMailBatchTracked(emailMessages);
+      const channelsUsed = emailStats.sent > 0 ? ['push', 'email'] : ['push'];
 
       return res.status(200).json({
         ok: true,
         fromServer: true,
         notifiedRecipientIds: [targetEmp.Idf_Colaborador],
-        channelsUsed: ['push', 'email'],
+        channelsUsed,
+        emailStats,
         message: 'Colaborador notificado sobre a decisão.',
       });
     }
@@ -273,7 +288,7 @@ export default async function handler(req, res) {
 
       const { data: targetsData } = await supabaseAdmin
         .from('TAB_Colaborador')
-        .select('Idf_Colaborador, Nme_Colaborador, Eml_Corporativo')
+        .select('Idf_Colaborador, Nme_Colaborador, Eml_Corporativo, Eml_Secundario')
         .eq('Idf_Empresa', companyId)
         .eq('Flg_Ativo', true)
         .in('Idf_Colaborador', targetIds);
@@ -295,6 +310,7 @@ export default async function handler(req, res) {
         actionRequired: true,
       });
 
+      const directMailMessages = [];
       await Promise.allSettled(
         targets.map(async (target) => {
           const directText = [
@@ -315,7 +331,8 @@ export default async function handler(req, res) {
             text: directText,
           });
 
-          if (isValidEmail(target.Eml_Corporativo)) {
+          const targetEmail = resolveCollaboratorEmail(target);
+          if (targetEmail) {
             const mail = buildWorkflowNotificationEmailHtml({
               recipientName: target.Nme_Colaborador,
               headline: `${actorName} inscreveu você em um treinamento ao vivo`,
@@ -328,8 +345,8 @@ export default async function handler(req, res) {
               actionUrl: appUrl,
               actionLabel: 'Confirmar Ciência no Pontuall',
             });
-            await sendMailSafe({
-              to: target.Eml_Corporativo,
+            directMailMessages.push({
+              to: targetEmail,
               subject: mail.subject,
               text: mail.text,
               html: mail.html,
@@ -338,12 +355,19 @@ export default async function handler(req, res) {
         })
       );
 
+      const emailStats = await sendMailBatchTracked(directMailMessages);
+      const channelsUsed = emailStats.sent > 0 ? ['push', 'chat', 'email'] : ['push', 'chat'];
+
       return res.status(200).json({
         ok: true,
         fromServer: true,
         notifiedRecipientIds: targets.map((t) => t.Idf_Colaborador),
-        channelsUsed: ['push', 'chat', 'email'],
-        message: `${targets.length} colaborador(es) notificado(s) via Push, Chat direto e E-mail.`,
+        channelsUsed,
+        emailStats,
+        message:
+          emailStats.sent > 0
+            ? `${targets.length} colaborador(es) notificado(s) via Push, Chat direto e E-mail.`
+            : `${targets.length} colaborador(es) notificado(s) via Push e Chat direto. E-mail não enviado: ${emailStats.reason || 'verifique SMTP.'}`,
       });
     }
 

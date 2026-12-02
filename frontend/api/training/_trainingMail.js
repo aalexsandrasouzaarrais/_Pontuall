@@ -408,22 +408,32 @@ export function buildExecutiveSummaryEmailHtml(payload) {
   return { subject, text, html };
 }
 
+export function resolveCollaboratorEmail(row) {
+  if (!row || typeof row !== 'object') return null;
+  const primary = typeof row.Eml_Corporativo === 'string' ? row.Eml_Corporativo.trim() : '';
+  if (isValidEmail(primary)) return primary;
+  const secondary = typeof row.Eml_Secundario === 'string' ? row.Eml_Secundario.trim() : '';
+  if (isValidEmail(secondary)) return secondary;
+  return null;
+}
+
 export async function sendMailSafe({ to, bcc, subject, text, html }) {
   const transporter = getMailTransporter();
   const sender = getSmtpUser();
   if (!transporter || !sender) {
-    return { sent: false, simulated: true };
+    return { sent: false, simulated: true, errorCode: 'SMTP_NOT_CONFIGURED' };
   }
 
   try {
     const toList = (Array.isArray(to) ? to : [to]).filter((e) => isValidEmail(e));
     const bccList = (bcc || []).filter((e) => isValidEmail(e));
     if (toList.length === 0 && bccList.length === 0) {
-      return { sent: false, simulated: false };
+      return { sent: false, simulated: false, errorCode: 'NO_VALID_RECIPIENT' };
     }
 
     const info = await transporter.sendMail({
       from: `"Pontual Gestão de Pessoas" <${sender}>`,
+      replyTo: `"Suporte Pontual" <${sender}>`,
       to: toList.length > 0 ? toList.join(', ') : sender,
       ...(bccList.length > 0 ? { bcc: bccList.join(', ') } : {}),
       subject,
@@ -433,13 +443,60 @@ export async function sendMailSafe({ to, bcc, subject, text, html }) {
 
     return { sent: true, simulated: false, messageId: info.messageId };
   } catch (err) {
+    const errorCode = String(err?.code || err?.responseCode || err?.message || 'SMTP_ERROR').slice(0, 80);
     console.warn(
       '[TrainingMail Vercel] Falha ao enviar e-mail:',
       maskEmail(Array.isArray(to) ? to[0] : to),
-      String(err?.code || err?.message || 'Erro').slice(0, 120)
+      errorCode
     );
-    return { sent: false, simulated: false };
+    return { sent: false, simulated: false, errorCode };
   }
+}
+
+export async function sendMailBatchTracked(messages) {
+  const list = Array.isArray(messages) ? messages : [];
+  if (list.length === 0) {
+    return {
+      attempted: 0,
+      sent: 0,
+      failed: 0,
+      simulated: false,
+      reason: 'Nenhum destinatário possui e-mail válido cadastrado (corporativo ou secundário).',
+    };
+  }
+
+  let sent = 0;
+  let failed = 0;
+  let simulated = false;
+  let firstErrorCode = '';
+
+  for (const msg of list) {
+    const res = await sendMailSafe(msg);
+    if (res.sent) {
+      sent += 1;
+    } else {
+      failed += 1;
+      if (res.simulated) simulated = true;
+      if (!firstErrorCode && res.errorCode) firstErrorCode = res.errorCode;
+    }
+  }
+
+  let reason;
+  if (sent === 0) {
+    reason = simulated
+      ? 'Variáveis SMTP (EMAIL_USER / EMAIL_PASS) não configuradas no servidor.'
+      : `Falha ao enviar e-mail pelo SMTP${firstErrorCode ? ` (${firstErrorCode})` : ''}. Verifique Senha de App e provedor.`;
+  } else if (failed > 0) {
+    reason = `${sent} e-mail(s) enviado(s); ${failed} falha(s)${firstErrorCode ? ` (${firstErrorCode})` : ''}.`;
+  }
+
+  return {
+    attempted: list.length,
+    sent,
+    failed,
+    simulated,
+    ...(reason ? { reason } : {}),
+  };
 }
 
 export async function insertChatMessageDual({
@@ -547,7 +604,7 @@ export async function resolveDirectLeaderIds({ supabaseAdmin, employeeId, compan
   if (leaderIds.length > 0) {
     const { data: managers } = await supabaseAdmin
       .from('TAB_Colaborador')
-      .select('Idf_Colaborador, Nme_Colaborador, Eml_Corporativo, Tpo_Cargo, Des_Departamento, Des_Avatar_Url, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa')
+      .select('Idf_Colaborador, Nme_Colaborador, Eml_Corporativo, Eml_Secundario, Tpo_Cargo, Des_Departamento, Des_Avatar_Url, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa')
       .in('Idf_Colaborador', leaderIds)
       .eq('Idf_Empresa', companyId)
       .eq('Flg_Ativo', true);
@@ -559,7 +616,7 @@ export async function resolveDirectLeaderIds({ supabaseAdmin, employeeId, compan
 
   const { data: fallbackManagers } = await supabaseAdmin
     .from('TAB_Colaborador')
-    .select('Idf_Colaborador, Nme_Colaborador, Eml_Corporativo, Tpo_Cargo, Des_Departamento, Des_Avatar_Url, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa')
+    .select('Idf_Colaborador, Nme_Colaborador, Eml_Corporativo, Eml_Secundario, Tpo_Cargo, Des_Departamento, Des_Avatar_Url, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa')
     .eq('Idf_Empresa', companyId)
     .eq('Flg_Ativo', true)
     .or('Tpo_Perfil.in.(gestor,rh,admin),Flg_Gestor_Master.eq.true')

@@ -14,6 +14,7 @@ import type {
   ExecutiveSummaryEmailRequest,
   ManagerEmployeeLink,
   TrainingDispatchResponse,
+  TrainingEmailStats,
   TrainingNotificationResponse,
 } from '../types/trainingDispatchAnalytics';
 import { buildTrainingDispatchCopy, evaluateDispatchEligibility } from '../domain/dispatchRules';
@@ -611,14 +612,29 @@ export async function dispatchTrainingAnnouncement(params: {
         sentAt: nowIso,
       };
 
+  const wantsEmail = channels.includes('email');
+  const clientEmailStats: TrainingEmailStats | undefined = wantsEmail
+    ? {
+        attempted: scopedRecipients.filter((e) => Boolean(e.email)).length,
+        sent: 0,
+        failed: scopedRecipients.filter((e) => Boolean(e.email)).length,
+        simulated: true,
+        reason: 'Servidor de API/SMTP indisponível no ambiente atual (verifique backend/Vercel e EMAIL_USER / EMAIL_PASS).',
+      }
+    : undefined;
+
   return {
     ok: true,
     fromServer: false,
     remainingSeats: eligibility.remainingSeats,
     recipientCount: scopedRecipients.length,
     channelsSent,
+    ...(clientEmailStats ? { emailStats: clientEmailStats } : {}),
     dispatch: dispatchObj,
-    message: `Divulgação registrada via Supabase (${copy.seatsSummary}).`,
+    message:
+      wantsEmail && clientEmailStats
+        ? `Divulgação enviada no Chat/Push (${copy.seatsSummary}), mas o e-mail não foi disparado: ${clientEmailStats.reason}`
+        : `Divulgação registrada via Supabase (${copy.seatsSummary}).`,
   };
 }
 
@@ -639,9 +655,36 @@ export async function notifyEnrollmentRequested(params: {
     }
   }
 
-  const targetLeaders = (params.leaderIds || params.employee.managerIds || []).filter((id) =>
+  let targetLeaders = (params.leaderIds || params.employee.managerIds || []).filter((id) =>
     isUuid(id)
   );
+
+  // Fallback direto no Supabase caso managerIds nao tenha sido carregado no cliente
+  if (!params.demoMode && targetLeaders.length === 0 && isUuid(params.employee.id)) {
+    try {
+      const { data: links } = await supabase
+        .from('TAB_Gestor_Colaborador')
+        .select('Idf_Gestor')
+        .eq('Idf_Colaborador', params.employee.id);
+
+      const linkIds = (links || []).map((l: any) => l.Idf_Gestor).filter((id: any) => isUuid(id));
+      if (linkIds.length > 0) {
+        targetLeaders = Array.from(new Set(linkIds));
+      } else if (isUuid(params.employee.companyId)) {
+        const { data: companyManagers } = await supabase
+          .from('TAB_Colaborador')
+          .select('Idf_Colaborador')
+          .eq('Idf_Empresa', params.employee.companyId)
+          .eq('Flg_Ativo', true)
+          .or('Tpo_Perfil.in.(gestor,rh,admin),Flg_Gestor_Master.eq.true')
+          .limit(5);
+        targetLeaders = (companyManagers || [])
+          .map((m: any) => m.Idf_Colaborador)
+          .filter((id: any) => isUuid(id));
+      }
+    } catch {}
+  }
+
   if (!params.demoMode && targetLeaders.length > 0) {
     const nowIso = new Date().toISOString();
     await supabase.from('TAB_Notificacao').insert(
@@ -664,12 +707,25 @@ export async function notifyEnrollmentRequested(params: {
     tag: `enroll-req-${params.training.id}`,
   });
 
+  const emailStats: TrainingEmailStats | undefined = params.demoMode
+    ? undefined
+    : {
+        attempted: targetLeaders.length,
+        sent: 0,
+        failed: targetLeaders.length,
+        simulated: true,
+        reason: 'Servidor de API/SMTP indisponível no ambiente atual (e-mails exigem backend/Vercel com EMAIL_USER e EMAIL_PASS).',
+      };
+
   return {
     ok: true,
     fromServer: false,
     notifiedRecipientIds: targetLeaders,
     channelsUsed: ['push'],
-    message: 'Líder notificado para aprovação ou reprovação justificada.',
+    ...(emailStats ? { emailStats } : {}),
+    message: emailStats
+      ? `Líder notificado no sistema. E-mail não enviado: ${emailStats.reason}`
+      : 'Líder notificado para aprovação ou reprovação justificada.',
   };
 }
 
@@ -724,12 +780,25 @@ export async function notifyEnrollmentDecision(params: {
     });
   }
 
+  const emailStats: TrainingEmailStats | undefined = params.demoMode
+    ? undefined
+    : {
+        attempted: 1,
+        sent: 0,
+        failed: 1,
+        simulated: true,
+        reason: 'Servidor de API/SMTP indisponível no ambiente atual (verifique backend/Vercel e EMAIL_USER / EMAIL_PASS).',
+      };
+
   return {
     ok: true,
     fromServer: false,
     notifiedRecipientIds: [params.employeeId],
     channelsUsed: ['push'],
-    message: 'Colaborador notificado sobre a decisão.',
+    ...(emailStats ? { emailStats } : {}),
+    message: emailStats
+      ? `Colaborador notificado no sistema. E-mail não enviado: ${emailStats.reason}`
+      : 'Colaborador notificado sobre a decisão.',
   };
 }
 
@@ -847,16 +916,29 @@ export async function notifyDirectEnrollment(params: {
 
   await showPwaNotificationOrFallback({
     title: `📌 Alerta de ciência enviado`,
-    body: `${params.targetEmployees.length} colaborador(es) notificado(s) via Push, Chat e E-mail.`,
+    body: `${params.targetEmployees.length} colaborador(es) notificado(s) via Push e Chat no sistema.`,
     tag: `direct-enroll-${params.training.id}`,
   });
+
+  const emailStats: TrainingEmailStats | undefined = params.demoMode
+    ? undefined
+    : {
+        attempted: employeeIds.length,
+        sent: 0,
+        failed: employeeIds.length,
+        simulated: true,
+        reason: 'Servidor de API/SMTP indisponível no ambiente atual (verifique backend/Vercel e EMAIL_USER / EMAIL_PASS).',
+      };
 
   return {
     ok: true,
     fromServer: false,
     notifiedRecipientIds: employeeIds,
     channelsUsed: ['push', 'chat'],
-    message: `${params.targetEmployees.length} colaborador(es) notificado(s) com solicitação de ciência.`,
+    ...(emailStats ? { emailStats } : {}),
+    message: emailStats
+      ? `${params.targetEmployees.length} colaborador(es) notificado(s) via Push/Chat. E-mail não enviado: ${emailStats.reason}`
+      : `${params.targetEmployees.length} colaborador(es) notificado(s) com solicitação de ciência.`,
   };
 }
 
