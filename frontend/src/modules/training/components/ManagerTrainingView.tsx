@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
-  Calendar,
   CheckCircle2,
   ClipboardCheck,
   Clock,
@@ -82,7 +81,6 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
   activeEmployee,
   isDark,
   onShiftCreated,
-  onNavigateToCalendar,
   renderDispatchActions,
   renderAnalyticsTab,
 }) => {
@@ -443,18 +441,6 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
               <Plus className="w-3.5 h-3.5" />
               <span>Novo Treinamento</span>
             </button>
-            {onNavigateToCalendar && (
-              <button
-                type="button"
-                onClick={onNavigateToCalendar}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                  isDark ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Calendar className="w-3.5 h-3.5" />
-                <span>Grade de Escalas</span>
-              </button>
-            )}
           </div>
         </div>
       </div>
