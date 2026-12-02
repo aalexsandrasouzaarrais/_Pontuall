@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pontual-pwa-v2';
+const CACHE_NAME = 'pontual-pwa-v3';
 const PRECACHE_URLS = [
   '/manifest.webmanifest',
   '/icons/pwa-192x192.png',
@@ -104,10 +104,98 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+function sanitizeNotificationTargetUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return '/';
+  const trimmed = rawUrl.trim();
+  if (!trimmed || !trimmed.startsWith('/') || trimmed.startsWith('//')) {
+    return '/';
+  }
+  return trimmed;
+}
+
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
+    return;
   }
+
+  if (event.data && event.data.type === 'SHOW_LOCAL_PUSH' && event.data.payload) {
+    const payload = event.data.payload;
+    const title = String(payload.title || 'Pontual — Notificação').slice(0, 140);
+    const body = String(payload.body || '').slice(0, 400);
+    const safeUrl = sanitizeNotificationTargetUrl(payload.url);
+
+    event.waitUntil(
+      self.registration.showNotification(title, {
+        body,
+        icon: '/icons/pwa-192x192.png',
+        badge: '/icons/pwa-192x192.png',
+        tag: String(payload.tag || 'pontual-training-alert').slice(0, 80),
+        requireInteraction: Boolean(payload.requireInteraction),
+        data: {
+          url: safeUrl,
+          trainingId: payload.trainingId || null,
+          enrollmentId: payload.enrollmentId || null,
+        },
+      })
+    );
+  }
+});
+
+self.addEventListener('push', (event) => {
+  let payload = {};
+  if (event.data) {
+    try {
+      payload = event.data.json();
+    } catch {
+      try {
+        payload = { body: event.data.text() };
+      } catch {
+        payload = {};
+      }
+    }
+  }
+
+  const title = String(payload.title || 'Pontual — Atualização').slice(0, 140);
+  const body = String(payload.body || 'Você possui uma nova notificação no Pontual.').slice(0, 400);
+  const safeUrl = sanitizeNotificationTargetUrl(payload.url || payload.data?.url);
+
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: '/icons/pwa-192x192.png',
+      badge: '/icons/pwa-192x192.png',
+      tag: String(payload.tag || 'pontual-push').slice(0, 80),
+      requireInteraction: Boolean(payload.requireInteraction),
+      data: {
+        url: safeUrl,
+        ...(payload.data && typeof payload.data === 'object' ? payload.data : {}),
+      },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const data = event.notification.data || {};
+  const safeUrl = sanitizeNotificationTargetUrl(data.url);
+
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: 'window', includeUncontrolled: true })
+      .then((clientList) => {
+        for (const client of clientList) {
+          if (client.url && client.url.startsWith(self.location.origin) && 'focus' in client) {
+            client.postMessage({ type: 'PONTUAL_NOTIFICATION_CLICK', data });
+            return client.focus();
+          }
+        }
+        if (self.clients.openWindow) {
+          return self.clients.openWindow(safeUrl);
+        }
+        return undefined;
+      })
+  );
 });
 
 function isViteDevRequest(url) {

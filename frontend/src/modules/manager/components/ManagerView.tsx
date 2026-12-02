@@ -16,6 +16,7 @@ import { ManagerMatrixGrid } from '@/modules/shifts/components/ManagerMatrixGrid
 import { OrbitCalendarView } from '@/modules/shifts/components/OrbitCalendarView';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
 import { ManagerPjDeliverablesView } from './ManagerPjDeliverablesView';
+import { ManagerTrainingCommunicationsHub } from '@/modules/training/components/ManagerTrainingCommunicationsHub';
 import { AddUserModal } from '@/modules/auth/components/AddUserModal';
 import { Employee, Shift, AbsenceJustification, TimeOffRequest, PjDeliverableReport } from '@/types';
 import { useTheme } from '@/shared/context/ThemeContext';
@@ -263,7 +264,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
       <main className={`min-w-0 flex-1 overflow-auto transition-colors duration-300 ${
         activeTab === 'orbit' 
           ? (isDark ? 'bg-[#0F1117] p-0 flex flex-col' : 'bg-[#f8fafc] p-0 flex flex-col') 
-          : (activeTab === 'dashboard' || activeTab === 'tarefas' || activeTab === 'aprovacoes' || activeTab === 'pj_entregas' || activeTab === 'relatorios' || activeTab === 'chat' || activeTab === 'colaboradores')
+          : (activeTab === 'dashboard' || activeTab === 'treinamentos' || activeTab === 'tarefas' || activeTab === 'aprovacoes' || activeTab === 'pj_entregas' || activeTab === 'relatorios' || activeTab === 'chat' || activeTab === 'colaboradores')
           ? (isDark ? 'bg-[#0F1117] p-3 sm:p-6' : 'bg-[#f8fafc] p-3 sm:p-6')
           : (isDark ? 'bg-[#15161b] p-3 sm:p-5' : 'bg-slate-100 p-3 sm:p-5')
       }`}>
@@ -282,6 +283,15 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
             activeEmployee={activeEmployee}
             isRh={activeEmployee?.isRh || activeEmployee?.roleType === 'rh' || activeEmployee?.isMasterManager}
           />
+        ) : activeTab === 'treinamentos' ? (
+          <ErrorBoundary fallbackTitle="Treinamentos & Meet" fallbackMessage="Ocorreu uma instabilidade ao carregar os indicadores e divulgações de treinamentos.">
+            <ManagerTrainingCommunicationsHub
+              employees={employees}
+              activeEmployee={activeEmployee}
+              isDark={isDark}
+              isRh={activeEmployee?.isRh || activeEmployee?.roleType === 'rh' || activeEmployee?.isMasterManager}
+            />
+          </ErrorBoundary>
         ) : activeTab === 'dashboard' ? (
           <ErrorBoundary fallbackTitle="Dashboard Gerencial" fallbackMessage="Ocorreu uma instabilidade ao carregar os gráficos e indicadores.">
             <ManagerDashboardView

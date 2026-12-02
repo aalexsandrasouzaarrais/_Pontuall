@@ -1,12 +1,20 @@
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   Bell,
+  BellRing,
   CheckCircle2,
   Trash2,
 } from 'lucide-react';
 import { NotificationItem } from '@/types';
+import {
+  getNotificationPermissionStatus,
+  isWebPushSupported,
+  requestWebPushPermission,
+  subscribeWebPushIfAvailable,
+  WebPushPermissionStatus,
+} from '@/shared/services/webPushService';
 
 interface NotificationsModalProps {
   isOpen: boolean;
@@ -27,6 +35,24 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   onDeleteNotification,
   isLightTheme = false,
 }) => {
+  const [pushStatus, setPushStatus] = useState<WebPushPermissionStatus>(() =>
+    getNotificationPermissionStatus()
+  );
+
+  useEffect(() => {
+    if (isOpen) {
+      setPushStatus(getNotificationPermissionStatus());
+    }
+  }, [isOpen]);
+
+  const handleEnablePush = async () => {
+    const next = await requestWebPushPermission();
+    setPushStatus(next);
+    if (next === 'granted') {
+      await subscribeWebPushIfAvailable().catch(() => undefined);
+    }
+  };
+
   if (!isOpen) return null;
 
   return (
@@ -286,16 +312,33 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
           isLightTheme ? 'bg-white border-slate-200' : 'bg-[#0C0D10] border-[#292C35]'
         }`}>
 
-          {/* Status de sincronização */}
-          <div className="flex items-center gap-2.5">
+          {/* Status de sincronização & Web Push PWA */}
+          <div className="flex flex-wrap items-center gap-2.5">
 
             <div className="w-3.5 h-3.5 rounded-full border border-[#10B981] flex items-center justify-center">
               <div className="w-1.5 h-1.5 rounded-full bg-[#10B981] animate-pulse" />
             </div>
 
             <span className={`text-xs sm:text-[13px] font-medium ${isLightTheme ? 'text-slate-500' : 'text-[#7B8495]'}`}>
-              Sincronização em tempo real ativa
+              {pushStatus === 'granted'
+                ? 'Sincronização em tempo real + Web Push ativo'
+                : 'Tempo real no sino (fallback automático ativo)'}
             </span>
+
+            {isWebPushSupported() && pushStatus === 'default' && (
+              <button
+                type="button"
+                onClick={handleEnablePush}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors ${
+                  isLightTheme
+                    ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                    : 'border-[#5B321D] bg-[#241910] text-[#F59E45] hover:brightness-110'
+                }`}
+              >
+                <BellRing className="w-3 h-3" />
+                <span>Ativar Push PWA</span>
+              </button>
+            )}
 
           </div>
 

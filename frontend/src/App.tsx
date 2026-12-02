@@ -89,6 +89,8 @@ import {
   deleteNotificationSupabase,
   clearAllNotificationsSupabase
 } from '@/modules/notifications/services/notificationService';
+import { showPwaNotificationOrFallback } from '@/shared/services/webPushService';
+import { EmployeePendingAcknowledgmentsBanner } from '@/modules/training/components/TrainingAcknowledgmentPanel';
 import { openDocumentSafe } from '@/shared/services/storageService';
 import { 
   Employee, 
@@ -441,6 +443,11 @@ function AppContent() {
           return [newNotif, ...prev];
         });
         showToast(newNotif.title, newNotif.message, 'info');
+        showPwaNotificationOrFallback({
+          title: newNotif.title,
+          body: newNotif.message,
+          tag: newNotif.id,
+        }).catch(() => undefined);
       });
       return () => unsubscribe();
     }, [activeEmployee?.id]);
@@ -1991,6 +1998,7 @@ function AppContent() {
 
           {/* Main Content */}
           <main className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 relative">
+            <EmployeePendingAcknowledgmentsBanner employee={activeEmployee} isDark={isDark} />
             {/* Tab 1: Overview & Digital Punch Clock (Apenas CLT / Temporário) */}
             {activeEmployee.contractType !== 'PJ' && (employeeTab === 'overview' || employeeTab === 'pj_reports') && (() => {
               const todayIso = getTodayDateString();

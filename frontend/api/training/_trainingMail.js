@@ -1,0 +1,571 @@
+import {
+  escapeHtml,
+  getMailTransporter,
+  getSmtpUser,
+  getSupabaseAdmin,
+  isUuid,
+  isValidEmail,
+  maskEmail,
+} from '../auth/_security.js';
+
+export const SEAT_OCCUPYING_STATUSES = new Set([
+  'pendente_lider',
+  'confirmado',
+  'presente',
+  'noshow',
+]);
+
+export function normalizeChannels(raw) {
+  const allowed = new Set(['chat', 'email', 'push']);
+  if (!Array.isArray(raw)) return ['chat', 'email', 'push'];
+  const filtered = raw
+    .map((c) => String(c || '').trim().toLowerCase())
+    .filter((c) => allowed.has(c));
+  return filtered.length > 0 ? Array.from(new Set(filtered)) : ['chat', 'email', 'push'];
+}
+
+export function isManagerialUser(user) {
+  if (!user) return false;
+  const perfil = String(user.perfil || '').toLowerCase();
+  return (
+    perfil === 'gestor' ||
+    perfil === 'rh' ||
+    perfil === 'admin' ||
+    user.isMasterManager === true
+  );
+}
+
+export function sanitizeHttpUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function formatDateTimePtBr(iso) {
+  if (!iso) return 'Data a definir';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return 'Data a definir';
+  try {
+    return new Intl.DateTimeFormat('pt-BR', {
+      timeZone: 'America/Sao_Paulo',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(dt);
+  } catch {
+    return dt.toISOString().slice(0, 16).replace('T', ' ');
+  }
+}
+
+export function formatTimePtBr(iso) {
+  if (!iso) return '';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '';
+  try {
+    return new Intl.DateTimeFormat('pt-BR', {
+      timeZone: 'America/Sao_Paulo',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(dt);
+  } catch {
+    return dt.toISOString().slice(11, 16);
+  }
+}
+
+export function formatDatePtBr(iso) {
+  if (!iso) return '—';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '—';
+  try {
+    return new Intl.DateTimeFormat('pt-BR', {
+      timeZone: 'America/Sao_Paulo',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    }).format(dt);
+  } catch {
+    return dt.toISOString().slice(0, 10);
+  }
+}
+
+export function parseMandatoryRoles(raw) {
+  if (Array.isArray(raw)) {
+    return raw.map((item) => String(item || '').trim()).filter(Boolean);
+  }
+  if (typeof raw === 'string' && raw.trim().startsWith('[')) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.map((item) => String(item || '').trim()).filter(Boolean);
+      }
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+export function buildDispatchCopy({ training, remainingSeats, appUrl, customNote }) {
+  const maxSeats = Number(training.Num_Max_Vagas || 0);
+  const mandatoryRoles = parseMandatoryRoles(training.Des_Cargos_Obrigatorios_Json);
+
+  const modalityLabel =
+    training.Tpo_Modalidade === 'meet_ao_vivo'
+      ? 'Google Meet (Ao Vivo)'
+      : `Presencial${training.Des_Local ? ` • ${training.Des_Local}` : ''}`;
+
+  const startLabel = formatDateTimePtBr(training.Dta_Inicio);
+  const endTimeLabel = formatTimePtBr(training.Dta_Fim);
+  const regEndLabel = formatDatePtBr(training.Dta_Fim_Inscricao);
+
+  const seatsSummary =
+    remainingSeats === 1
+      ? `Resta 1 de ${maxSeats} vagas — sem lista de espera`
+      : `Restam ${remainingSeats} de ${maxSeats} vagas — sem lista de espera`;
+
+  const cleanAppUrl = sanitizeHttpUrl(appUrl);
+  const lines = [
+    `🎓 *Treinamento Ao Vivo (${training.Tpo_Programa})*`,
+    `📌 *${training.Nme_Titulo}*`,
+    `🗓️ Data/Hora: ${startLabel}${endTimeLabel ? ` às ${endTimeLabel}` : ''}`,
+    `📍 Modalidade: ${modalityLabel}`,
+    `🎟️ Vagas: *${seatsSummary}*`,
+    `⏳ Inscrições abertas até ${regEndLabel} (janela de 15 dias)`,
+    ...(training.Flg_Obrigatorio
+      ? [
+          `⚠️ Obrigatório${
+            mandatoryRoles.length > 0 ? ` para: ${mandatoryRoles.join(', ')}` : ''
+          }`,
+        ]
+      : []),
+    ...(customNote ? [`💬 ${String(customNote).trim().slice(0, 300)}`] : []),
+    ...(cleanAppUrl ? [`🔗 Inscreva-se no Pontuall: ${cleanAppUrl}`] : []),
+  ];
+
+  return {
+    seatsSummary,
+    modalityLabel,
+    startLabel,
+    endTimeLabel,
+    regEndLabel,
+    mandatoryRoles,
+    chatCardText: lines.join('\n'),
+    pushTitle: `🎓 ${training.Tpo_Programa}: ${training.Nme_Titulo}`,
+    pushBody: `${startLabel} • ${seatsSummary}. Prazo até ${regEndLabel}.`,
+    emailSubject: `[Pontuall ${training.Tpo_Programa}] ${training.Nme_Titulo} — ${seatsSummary}`,
+  };
+}
+
+export function buildDispatchEmailHtml({
+  recipientName,
+  training,
+  remainingSeats,
+  appUrl,
+  customNote,
+}) {
+  const copy = buildDispatchCopy({ training, remainingSeats, appUrl, customNote });
+  const safeRecipient = escapeHtml(recipientName || 'Colaborador(a)');
+  const safeTitle = escapeHtml(training.Nme_Titulo);
+  const safeProgram = escapeHtml(training.Tpo_Programa);
+  const safeModality = escapeHtml(copy.modalityLabel);
+  const safeWhen = escapeHtml(
+    `${copy.startLabel}${copy.endTimeLabel ? ` às ${copy.endTimeLabel}` : ''}`
+  );
+  const safeSeats = escapeHtml(copy.seatsSummary);
+  const safeDeadline = escapeHtml(copy.regEndLabel);
+  const safeDesc = escapeHtml(training.Des_Descricao || '');
+  const safeNote = escapeHtml(customNote || '');
+  const safeMandatory = escapeHtml(
+    training.Flg_Obrigatorio
+      ? copy.mandatoryRoles.length > 0
+        ? `Obrigatório para: ${copy.mandatoryRoles.join(', ')}`
+        : 'Treinamento Obrigatório'
+      : ''
+  );
+  const safeAppUrl = escapeHtml(sanitizeHttpUrl(appUrl) || '#');
+
+  const text = [
+    `Olá, ${recipientName || 'Colaborador(a)'}!`,
+    '',
+    copy.chatCardText.replace(/\*/g, ''),
+  ].join('\n');
+
+  const html = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
+<body style="margin:0;padding:24px 12px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#1e293b;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+    <tr><td align="center">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#ffffff;border-radius:14px;border:1px solid #e2e8f0;overflow:hidden;">
+        <tr><td style="height:5px;background:#670D20;"></td></tr>
+        <tr><td style="padding:22px 28px;border-bottom:1px solid #f1f5f9;">
+          <span style="color:#670D20;font-weight:800;font-size:18px;">PONTUAL</span>
+          <span style="color:#64748b;font-size:12px;margin-left:8px;">| Treinamentos Ao Vivo • ${safeProgram}</span>
+        </td></tr>
+        <tr><td style="padding:26px 28px;">
+          <p style="margin:0 0 12px;font-size:15px;">Olá, <strong>${safeRecipient}</strong>,</p>
+          <h2 style="margin:0 0 14px;font-size:20px;color:#0f172a;">${safeTitle}</h2>
+          ${safeMandatory ? `<div style="display:inline-block;margin:0 0 14px;padding:5px 10px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:999px;font-size:12px;font-weight:700;">${safeMandatory}</div>` : ''}
+          ${safeDesc ? `<p style="margin:0 0 16px;font-size:14px;color:#475569;line-height:1.5;">${safeDesc}</p>` : ''}
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #670D20;border-radius:8px;margin-bottom:18px;">
+            <tr><td style="padding:16px 18px;font-size:13.5px;line-height:1.7;color:#334155;">
+              <div><strong>Programa:</strong> ${safeProgram}</div>
+              <div><strong>Modalidade:</strong> ${safeModality}</div>
+              <div><strong>Data e Horário:</strong> ${safeWhen}</div>
+              <div><strong>Vagas Disponíveis:</strong> <span style="color:#96183C;font-weight:800;">${safeSeats}</span></div>
+              <div><strong>Prazo de Inscrição:</strong> até ${safeDeadline} (janela de 15 dias)</div>
+            </td></tr>
+          </table>
+          ${safeNote ? `<p style="margin:0 0 16px;padding:10px 14px;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;font-size:13px;color:#92400e;">${safeNote}</p>` : ''}
+          ${safeAppUrl !== '#' ? `<a href="${safeAppUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;background:#670D20;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;padding:12px 24px;border-radius:8px;">Acessar Pontuall e Garantir Vaga</a>` : ''}
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`;
+
+  return { subject: copy.emailSubject, text, html };
+}
+
+export function buildWorkflowNotificationEmailHtml({
+  recipientName,
+  headline,
+  badge,
+  bodyParagraphs,
+  training,
+  actionUrl,
+  actionLabel,
+}) {
+  const safeRecipient = escapeHtml(recipientName || 'Colaborador(a)');
+  const safeHeadline = escapeHtml(headline);
+  const safeBadge = escapeHtml(badge);
+  const safeTitle = escapeHtml(training.Nme_Titulo);
+  const safeProgram = escapeHtml(training.Tpo_Programa);
+  const safeWhen = escapeHtml(formatDateTimePtBr(training.Dta_Inicio));
+  const safeWhere = escapeHtml(
+    training.Tpo_Modalidade === 'meet_ao_vivo'
+      ? sanitizeHttpUrl(training.Url_Meet) || 'Google Meet (disponível na sua escala)'
+      : training.Des_Local || 'Presencial'
+  );
+  const safeActionUrl = escapeHtml(sanitizeHttpUrl(actionUrl) || '#');
+  const safeActionLabel = escapeHtml(actionLabel || 'Abrir no Pontuall');
+
+  const paragraphsHtml = (bodyParagraphs || [])
+    .map((p) => `<p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#334155;">${escapeHtml(p)}</p>`)
+    .join('');
+
+  const text = [
+    `Olá, ${recipientName || 'Colaborador(a)'}!`,
+    headline,
+    ...(bodyParagraphs || []),
+    `Turma: [${training.Tpo_Programa}] ${training.Nme_Titulo} (${formatDateTimePtBr(training.Dta_Inicio)})`,
+  ].join('\n\n');
+
+  const html = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
+<body style="margin:0;padding:24px 12px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#1e293b;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+    <tr><td align="center">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#ffffff;border-radius:14px;border:1px solid #e2e8f0;overflow:hidden;">
+        <tr><td style="height:5px;background:#670D20;"></td></tr>
+        <tr><td style="padding:22px 28px;border-bottom:1px solid #f1f5f9;">
+          <span style="color:#670D20;font-weight:800;font-size:18px;">PONTUAL</span>
+          <span style="color:#64748b;font-size:12px;margin-left:8px;">| ${safeBadge}</span>
+        </td></tr>
+        <tr><td style="padding:26px 28px;">
+          <p style="margin:0 0 10px;font-size:14px;color:#475569;">Olá, <strong>${safeRecipient}</strong></p>
+          <h2 style="margin:0 0 14px;font-size:19px;color:#0f172a;">${safeHeadline}</h2>
+          ${paragraphsHtml}
+          <div style="margin:16px 0 20px;padding:14px 16px;background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #F59242;border-radius:8px;font-size:13px;line-height:1.6;">
+            <div><strong>Treinamento:</strong> [${safeProgram}] ${safeTitle}</div>
+            <div><strong>Data/Hora:</strong> ${safeWhen}</div>
+            <div><strong>Link / Local:</strong> ${safeWhere}</div>
+          </div>
+          ${safeActionUrl !== '#' ? `<a href="${safeActionUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;background:#670D20;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;padding:12px 24px;border-radius:8px;">${safeActionLabel}</a>` : ''}
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`;
+
+  return {
+    subject: `[Pontuall ${training.Tpo_Programa}] ${headline}`,
+    text,
+    html,
+  };
+}
+
+export function buildExecutiveSummaryEmailHtml(payload) {
+  const safePeriod = escapeHtml(payload.periodLabel || 'Período Selecionado');
+  const safeDept = escapeHtml(payload.departmentLabel || 'Todas as Filiais');
+  const safeProg = escapeHtml(payload.programLabel || 'Todos os Programas');
+  const safeSender = escapeHtml(payload.senderName || 'Gestão de Pessoas');
+
+  const deptRowsHtml = (payload.topDepartments || [])
+    .slice(0, 15)
+    .map(
+      (d) => `
+      <tr>
+        <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:600;">${escapeHtml(d.department)}</td>
+        <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;text-align:right;">${escapeHtml(String(d.mandatoryCompliancePercent))}%</td>
+        <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;text-align:right;">${escapeHtml(String(d.attendanceRatePercent))}%</td>
+        <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;text-align:right;">${escapeHtml(String(d.noShowCount))}</td>
+        <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;text-align:right;">${escapeHtml(String(d.totalHours))}h</td>
+      </tr>`
+    )
+    .join('');
+
+  const subject = `Relatório Executivo People Analytics — Treinamentos Ao Vivo (${payload.periodLabel})`;
+  const text = [
+    'Relatório Executivo — Treinamentos Ao Vivo (Pontuall)',
+    `Período: ${payload.periodLabel} | Filial: ${payload.departmentLabel} | Programa: ${payload.programLabel}`,
+    `Turmas: ${payload.kpis.totalTrainings} | Ocupação: ${payload.kpis.occupancyRatePercent}% (${payload.kpis.totalSeatsFilled}/${payload.kpis.totalSeatsOffered})`,
+    `Compliance Obrigatórios: ${payload.kpis.mandatoryCompliancePercent}%`,
+    `Presença Média Meet: ${payload.kpis.avgMeetAttendancePercent}% | No-Show: ${payload.kpis.noShowCount} (${payload.kpis.noShowRatePercent}%)`,
+    `SLA Aprovação Líderes: ${payload.kpis.avgResponseSlaHours !== null ? `${payload.kpis.avgResponseSlaHours}h` : '—'} | Horas Desenvolvimento: ${payload.kpis.totalDevelopmentHours}h`,
+    `Colaboradores Suspensos por No-Show: ${payload.kpis.suspendedEmployeesCount}`,
+  ].join('\n');
+
+  const html = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
+<body style="margin:0;padding:24px 12px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#1e293b;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+    <tr><td align="center">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;background:#ffffff;border-radius:14px;border:1px solid #e2e8f0;overflow:hidden;">
+        <tr><td style="height:5px;background:#670D20;"></td></tr>
+        <tr><td style="padding:22px 28px;border-bottom:1px solid #f1f5f9;">
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#96183C;letter-spacing:0.8px;">Diretoria • People Analytics</div>
+          <h2 style="margin:6px 0 4px;font-size:20px;color:#0f172a;">Treinamentos Ao Vivo (MoveOn &amp; Conecta)</h2>
+          <div style="font-size:12.5px;color:#64748b;">Período: ${safePeriod} • Filial: ${safeDept} • Programa: ${safeProg}</div>
+        </td></tr>
+        <tr><td style="padding:24px 28px;">
+          <table role="presentation" width="100%" cellspacing="8" cellpadding="0" style="margin-bottom:20px;">
+            <tr>
+              <td style="padding:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;width:50%;">
+                <div style="font-size:11px;color:#64748b;text-transform:uppercase;">Ocupação das Turmas</div>
+                <div style="font-size:20px;font-weight:800;color:#0f172a;">${escapeHtml(String(payload.kpis.occupancyRatePercent))}%</div>
+                <div style="font-size:12px;color:#475569;">${escapeHtml(String(payload.kpis.totalSeatsFilled))}/${escapeHtml(String(payload.kpis.totalSeatsOffered))} vagas em ${escapeHtml(String(payload.kpis.totalTrainings))} turmas</div>
+              </td>
+              <td style="padding:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;width:50%;">
+                <div style="font-size:11px;color:#64748b;text-transform:uppercase;">Compliance Obrigatórios</div>
+                <div style="font-size:20px;font-weight:800;color:#670D20;">${escapeHtml(String(payload.kpis.mandatoryCompliancePercent))}%</div>
+                <div style="font-size:12px;color:#475569;">Cargos obrigatórios (ex.: Gerentes de Filiais)</div>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;">
+                <div style="font-size:11px;color:#64748b;text-transform:uppercase;">Presença Real Meet vs No-Show</div>
+                <div style="font-size:20px;font-weight:800;color:#047857;">${escapeHtml(String(payload.kpis.avgMeetAttendancePercent))}%</div>
+                <div style="font-size:12px;color:#475569;">${escapeHtml(String(payload.kpis.noShowCount))} No-Shows (${escapeHtml(String(payload.kpis.noShowRatePercent))}%) • ${escapeHtml(String(payload.kpis.suspendedEmployeesCount))} suspensos</div>
+              </td>
+              <td style="padding:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;">
+                <div style="font-size:11px;color:#64748b;text-transform:uppercase;">Horas &amp; SLA Líderes</div>
+                <div style="font-size:20px;font-weight:800;color:#0f172a;">${escapeHtml(String(payload.kpis.totalDevelopmentHours))}h</div>
+                <div style="font-size:12px;color:#475569;">SLA médio líderes: ${payload.kpis.avgResponseSlaHours !== null ? `${escapeHtml(String(payload.kpis.avgResponseSlaHours))}h` : '—'}</div>
+              </td>
+            </tr>
+          </table>
+          ${
+            deptRowsHtml
+              ? `<h3 style="margin:0 0 10px;font-size:14px;color:#0f172a;">Desempenho por Filial / Departamento</h3>
+                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;font-size:12.5px;border:1px solid #e2e8f0;">
+                   <thead>
+                     <tr style="background:#f8fafc;color:#475569;">
+                       <th style="padding:8px 10px;text-align:left;border-bottom:1px solid #e2e8f0;">Filial / Depto</th>
+                       <th style="padding:8px 10px;text-align:right;border-bottom:1px solid #e2e8f0;">Obrig.</th>
+                       <th style="padding:8px 10px;text-align:right;border-bottom:1px solid #e2e8f0;">Presença</th>
+                       <th style="padding:8px 10px;text-align:right;border-bottom:1px solid #e2e8f0;">No-Show</th>
+                       <th style="padding:8px 10px;text-align:right;border-bottom:1px solid #e2e8f0;">Horas</th>
+                     </tr>
+                   </thead>
+                   <tbody>${deptRowsHtml}</tbody>
+                 </table>`
+              : ''
+          }
+          <p style="margin:18px 0 0;font-size:11.5px;color:#64748b;">Relatório gerado por ${safeSender} via Pontuall People Analytics.</p>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`;
+
+  return { subject, text, html };
+}
+
+export async function sendMailSafe({ to, bcc, subject, text, html }) {
+  const transporter = getMailTransporter();
+  const sender = getSmtpUser();
+  if (!transporter || !sender) {
+    return { sent: false, simulated: true };
+  }
+
+  try {
+    const toList = (Array.isArray(to) ? to : [to]).filter((e) => isValidEmail(e));
+    const bccList = (bcc || []).filter((e) => isValidEmail(e));
+    if (toList.length === 0 && bccList.length === 0) {
+      return { sent: false, simulated: false };
+    }
+
+    const info = await transporter.sendMail({
+      from: `"Pontual Gestão de Pessoas" <${sender}>`,
+      to: toList.length > 0 ? toList.join(', ') : sender,
+      ...(bccList.length > 0 ? { bcc: bccList.join(', ') } : {}),
+      subject,
+      text,
+      html,
+    });
+
+    return { sent: true, simulated: false, messageId: info.messageId };
+  } catch (err) {
+    console.warn(
+      '[TrainingMail Vercel] Falha ao enviar e-mail:',
+      maskEmail(Array.isArray(to) ? to[0] : to),
+      String(err?.code || err?.message || 'Erro').slice(0, 120)
+    );
+    return { sent: false, simulated: false };
+  }
+}
+
+export async function insertChatMessageDual({
+  supabaseAdmin,
+  companyId,
+  senderId,
+  senderName,
+  senderRole,
+  senderAvatar,
+  recipientId,
+  text,
+}) {
+  let bneOk = false;
+
+  if (isUuid(senderId)) {
+    try {
+      const { error } = await supabaseAdmin.from('TAB_Mensagem_Chat').insert({
+        Idf_Colaborador_Remetente: senderId,
+        Idf_Colaborador_Destinatario:
+          recipientId && isUuid(recipientId) ? recipientId : null,
+        Des_Conteudo: text,
+        Dta_Envio: new Date().toISOString(),
+      });
+      if (!error) bneOk = true;
+    } catch {}
+  }
+
+  const cleanCompany = (companyId || 'demo').replace(/[^a-zA-Z0-9_-]/g, '_');
+  let scopedChannel;
+
+  if (recipientId) {
+    const pair = [senderId, recipientId].sort().join('_');
+    scopedChannel = `cmp_${cleanCompany}__direct_${pair}`;
+  } else {
+    scopedChannel = `cmp_${cleanCompany}__grupo_treinamentos`;
+    try {
+      await supabaseAdmin.from('chat_channels').upsert([
+        {
+          id: scopedChannel,
+          name: 'Treinamentos Ao Vivo',
+          description: 'Divulgação de turmas MoveOn, Conecta e Liderança',
+          badge: 'Treinos',
+          created_by: senderName || 'RH / Gestão',
+        },
+      ]);
+    } catch {}
+  }
+
+  try {
+    const { error } = await supabaseAdmin.from('messages').insert([
+      {
+        sender_id: senderId,
+        sender_name: senderName || 'Gestor / RH',
+        sender_role: senderRole || 'Gestor',
+        sender_avatar: senderAvatar || '',
+        text,
+        channel: scopedChannel,
+        recipient_id: recipientId,
+      },
+    ]);
+    if (!error) return true;
+  } catch {}
+
+  return bneOk;
+}
+
+export async function insertNotificationsBatch({
+  supabaseAdmin,
+  recipientIds,
+  title,
+  message,
+  actionRequired = false,
+}) {
+  const uniqueIds = Array.from(new Set((recipientIds || []).filter((id) => isUuid(id))));
+  if (uniqueIds.length === 0) return 0;
+
+  const nowIso = new Date().toISOString();
+  const rows = uniqueIds.map((targetId) => ({
+    Idf_Colaborador_Destino: targetId,
+    Titulo_Notificacao: String(title || 'Notificação').slice(0, 150),
+    Des_Mensagem: message,
+    Tpo_Notificacao: 'training',
+    Flg_Lida: false,
+    Flg_Acao_Requerida: Boolean(actionRequired),
+    Dta_Envio: nowIso,
+    Dta_Exclusao: null,
+  }));
+
+  const { error } = await supabaseAdmin.from('TAB_Notificacao').insert(rows);
+  return error ? 0 : rows.length;
+}
+
+export async function resolveDirectLeaderIds({ supabaseAdmin, employeeId, companyId }) {
+  if (!isUuid(employeeId) || !isUuid(companyId)) return [];
+
+  const { data: links } = await supabaseAdmin
+    .from('TAB_Gestor_Colaborador')
+    .select('Idf_Gestor')
+    .eq('Idf_Colaborador', employeeId);
+
+  const leaderIds = Array.from(
+    new Set((links || []).map((l) => l.Idf_Gestor).filter((id) => isUuid(id)))
+  );
+
+  if (leaderIds.length > 0) {
+    const { data: managers } = await supabaseAdmin
+      .from('TAB_Colaborador')
+      .select('Idf_Colaborador, Nme_Colaborador, Eml_Corporativo, Tpo_Cargo, Des_Departamento, Des_Avatar_Url, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa')
+      .in('Idf_Colaborador', leaderIds)
+      .eq('Idf_Empresa', companyId)
+      .eq('Flg_Ativo', true);
+
+    if (managers && managers.length > 0) {
+      return managers;
+    }
+  }
+
+  const { data: fallbackManagers } = await supabaseAdmin
+    .from('TAB_Colaborador')
+    .select('Idf_Colaborador, Nme_Colaborador, Eml_Corporativo, Tpo_Cargo, Des_Departamento, Des_Avatar_Url, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa')
+    .eq('Idf_Empresa', companyId)
+    .eq('Flg_Ativo', true)
+    .or('Tpo_Perfil.in.(gestor,rh,admin),Flg_Gestor_Master.eq.true')
+    .limit(5);
+
+  return fallbackManagers || [];
+}
+
+export { getSupabaseAdmin };
