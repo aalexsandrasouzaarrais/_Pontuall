@@ -5,7 +5,6 @@ import {
   getSupabaseAdmin,
   getTrustedAppUrl,
   isUuid,
-  isValidEmail,
   safeParseJsonBody,
 } from '../auth/_security.js';
 import {
@@ -14,7 +13,9 @@ import {
   insertChatMessageDual,
   insertNotificationsBatch,
   normalizeChannels,
+  resolveCollaboratorEmail,
   SEAT_OCCUPYING_STATUSES,
+  sendMailBatchTracked,
   sendMailSafe,
 } from './_trainingMail.js';
 
@@ -151,7 +152,7 @@ export default async function handler(req, res) {
 
     let colabQuery = supabaseAdmin
       .from('TAB_Colaborador')
-      .select('Idf_Colaborador, Nme_Colaborador, Eml_Corporativo, Tpo_Cargo, Des_Departamento')
+      .select('Idf_Colaborador, Nme_Colaborador, Eml_Corporativo, Eml_Secundario, Tpo_Cargo, Des_Departamento')
       .eq('Idf_Empresa', companyId)
       .eq('Flg_Ativo', true);
 
@@ -167,6 +168,7 @@ export default async function handler(req, res) {
     const appUrl = getTrustedAppUrl();
     const copy = buildDispatchCopy({ training, remainingSeats, appUrl, customNote });
     const channelsSent = [];
+    let emailStats;
 
     if (channels.includes('chat')) {
       const chatOk = await insertChatMessageDual({
@@ -194,23 +196,26 @@ export default async function handler(req, res) {
     }
 
     if (channels.includes('email')) {
-      const emailRecipients = recipients.filter((r) => isValidEmail(r.Eml_Corporativo));
-      if (emailRecipients.length <= 25) {
-        await Promise.allSettled(
-          emailRecipients.map((r) => {
+      const emailTargets = recipients
+        .map((r) => ({ row: r, email: resolveCollaboratorEmail(r) }))
+        .filter((item) => Boolean(item.email));
+
+      if (emailTargets.length <= 10) {
+        emailStats = await sendMailBatchTracked(
+          emailTargets.map(({ row, email }) => {
             const mail = buildDispatchEmailHtml({
-              recipientName: r.Nme_Colaborador,
+              recipientName: row.Nme_Colaborador,
               training,
               remainingSeats,
               appUrl,
               customNote,
             });
-            return sendMailSafe({
-              to: r.Eml_Corporativo,
+            return {
+              to: email,
               subject: mail.subject,
               text: mail.text,
               html: mail.html,
-            });
+            };
           })
         );
       } else {
@@ -221,15 +226,29 @@ export default async function handler(req, res) {
           appUrl,
           customNote,
         });
-        await sendMailSafe({
+        const bccRes = await sendMailSafe({
           to: [],
-          bcc: emailRecipients.map((r) => r.Eml_Corporativo),
+          bcc: emailTargets.map((item) => item.email),
           subject: sampleMail.subject,
           text: sampleMail.text,
           html: sampleMail.html,
         });
+        emailStats = bccRes.sent
+          ? { attempted: emailTargets.length, sent: emailTargets.length, failed: 0, simulated: false }
+          : {
+              attempted: emailTargets.length,
+              sent: 0,
+              failed: emailTargets.length,
+              simulated: Boolean(bccRes.simulated),
+              reason: bccRes.simulated
+                ? 'Variáveis SMTP (EMAIL_USER / EMAIL_PASS) não configuradas no servidor.'
+                : `Falha ao enviar e-mail pelo SMTP${bccRes.errorCode ? ` (${bccRes.errorCode})` : ''}.`,
+            };
       }
-      channelsSent.push('email');
+
+      if (emailStats.sent > 0) {
+        channelsSent.push('email');
+      }
     }
 
     const nowIso = new Date().toISOString();
@@ -254,6 +273,7 @@ export default async function handler(req, res) {
       remainingSeats,
       recipientCount: recipients.length,
       channelsSent,
+      ...(emailStats ? { emailStats } : {}),
       dispatch: dispatchInserted
         ? {
             id: dispatchInserted.Idf_Disparo,
@@ -270,7 +290,10 @@ export default async function handler(req, res) {
             sentAt: dispatchInserted.Dta_Envio,
           }
         : undefined,
-      message: `Divulgação enviada (${copy.seatsSummary}).`,
+      message:
+        emailStats && emailStats.sent === 0 && emailStats.reason
+          ? `Divulgação enviada (${copy.seatsSummary}), mas o e-mail não foi disparado: ${emailStats.reason}`
+          : `Divulgação enviada (${copy.seatsSummary}).`,
     });
   } catch (err) {
     console.error('[api/training/dispatch] Erro:', String(err?.message || 'Erro').slice(0, 150));

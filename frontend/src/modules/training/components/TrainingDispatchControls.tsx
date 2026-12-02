@@ -138,10 +138,19 @@ export const TrainingDispatchControls: React.FC<TrainingDispatchControlsProps> =
       }
 
       setCustomNote('');
+      const emailMissed =
+        selectedChannels.includes('email') && res.emailStats && res.emailStats.sent === 0;
+
       showPolishedToast({
-        title: hasPreviousDispatch ? 'Re-envio realizado com sucesso' : 'Turma divulgada!',
-        description: `${res.message || previewCopy.seatsSummary} (${res.recipientCount} destinatário(s)).`,
-        rimVariant: 'success',
+        title: emailMissed
+          ? 'Divulgado no sistema (E-mail não enviado)'
+          : hasPreviousDispatch
+          ? 'Re-envio realizado com sucesso'
+          : 'Turma divulgada!',
+        description: emailMissed
+          ? `${res.message || previewCopy.seatsSummary}`
+          : `${res.message || previewCopy.seatsSummary} (${res.recipientCount} destinatário(s)).`,
+        rimVariant: emailMissed ? 'default' : 'success',
       });
     } finally {
       setIsSending(false);

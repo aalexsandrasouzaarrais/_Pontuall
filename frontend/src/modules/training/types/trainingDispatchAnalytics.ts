@@ -43,6 +43,14 @@ export interface TrainingDispatchRequest {
   isResend?: boolean;
 }
 
+export interface TrainingEmailStats {
+  attempted: number;
+  sent: number;
+  failed: number;
+  simulated: boolean;
+  reason?: string;
+}
+
 export interface TrainingDispatchResponse {
   ok: boolean;
   locked?: boolean;
@@ -51,6 +59,7 @@ export interface TrainingDispatchResponse {
   remainingSeats: number;
   recipientCount: number;
   channelsSent: TrainingDispatchChannel[];
+  emailStats?: TrainingEmailStats;
   dispatch?: TrainingDispatch;
   message?: string;
   error?: string;
@@ -77,6 +86,7 @@ export interface TrainingNotificationResponse {
   fromServer?: boolean;
   notifiedRecipientIds: string[];
   channelsUsed: TrainingDispatchChannel[];
+  emailStats?: TrainingEmailStats;
   message?: string;
   error?: string;
 }
