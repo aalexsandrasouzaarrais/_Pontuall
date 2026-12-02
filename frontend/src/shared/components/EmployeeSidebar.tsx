@@ -9,6 +9,7 @@ import {
   Bell,
   ShieldCheck,
   Briefcase,
+  GraduationCap,
 } from "lucide-react";
 import { Employee, NotificationItem } from '@/types';
 import logoColaborador from '@/assets/logo-colaborador.png';
@@ -18,6 +19,7 @@ export type EmployeeTabId =
   | "overview"
   | "pj_reports"
   | "calendar"
+  | "trainings"
   | "requests"
   | "justifications"
   | "chat";
@@ -81,6 +83,12 @@ export const EmployeeSidebar: React.FC<EmployeeSidebarProps> = ({
           icon: <Briefcase className="w-5 h-5" />,
         },
         {
+          id: "trainings",
+          label: "Treinamentos",
+          shortLabel: "Cursos",
+          icon: <GraduationCap className="w-5 h-5" />,
+        },
+        {
           id: "chat",
           label: "Chat",
           shortLabel: "Chat",
@@ -100,6 +108,12 @@ export const EmployeeSidebar: React.FC<EmployeeSidebarProps> = ({
           label: "Calendário",
           shortLabel: "Escala",
           icon: <CalendarDays className="w-5 h-5" />,
+        },
+        {
+          id: "trainings",
+          label: "Treinamentos",
+          shortLabel: "Cursos",
+          icon: <GraduationCap className="w-5 h-5" />,
         },
         {
           id: "requests",

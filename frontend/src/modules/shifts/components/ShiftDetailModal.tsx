@@ -19,12 +19,29 @@ import { calculateShiftDurationHours } from '@/shared/utils/dateUtils';
 import { findWorkplaceByName } from '@/shared/services/workplaceService';
 import { sanitizeSafeUrl } from '@/shared/utils/security';
 
+export interface ShiftTrainingInfo {
+  program: string;
+  modality: string;
+  maxSeats: number;
+  occupiedSeats: number;
+  remainingSeats: number;
+  isMandatory?: boolean;
+  participants: {
+    id: string;
+    name: string;
+    role?: string;
+    avatar?: string;
+    status: string;
+  }[];
+}
+
 interface ShiftDetailModalProps {
   shift: Partial<Shift> | null;
   employees?: Employee[];
   isOpen: boolean;
   onClose: () => void;
   isLightTheme?: boolean;
+  trainingInfo?: ShiftTrainingInfo | null;
 }
 
 const FALLBACK_ORBIT_COLORS: ShiftColor[] = [
@@ -42,6 +59,7 @@ export const ShiftDetailModal: React.FC<ShiftDetailModalProps> = ({
   isOpen,
   onClose,
   isLightTheme = false,
+  trainingInfo = null,
 }) => {
   // Fecha o modal ao pressionar tecla Escape
   useEffect(() => {
@@ -615,6 +633,56 @@ export const ShiftDetailModal: React.FC<ShiftDetailModalProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Informações da Turma & Colegas Inscritos (quando vinculado a Treinamento) */}
+          {trainingInfo && (
+            <div className={`p-4 rounded-2xl border space-y-3 ${
+              isLightTheme ? 'bg-sky-50/70 border-sky-200' : 'bg-sky-950/25 border-sky-500/30'
+            }`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Users className={`w-4 h-4 ${isLightTheme ? 'text-sky-700' : 'text-sky-400'}`} />
+                  <span className={`text-xs font-extrabold uppercase tracking-wider ${
+                    isLightTheme ? 'text-sky-900' : 'text-sky-200'
+                  }`}>
+                    Turma {trainingInfo.program} · {trainingInfo.occupiedSeats}/{trainingInfo.maxSeats} vagas
+                  </span>
+                </div>
+                {trainingInfo.isMandatory && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-500 border border-amber-500/30">
+                    Obrigatório
+                  </span>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <span className={`text-[11px] font-bold block ${
+                  isLightTheme ? 'text-slate-600' : 'text-slate-300'
+                }`}>
+                  Colegas inscritos nesta turma ({trainingInfo.participants.length}):
+                </span>
+                {trainingInfo.participants.length === 0 ? (
+                  <p className={`text-xs ${isLightTheme ? 'text-slate-500' : 'text-slate-400'}`}>
+                    Ainda não há colegas inscritos.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                    {trainingInfo.participants.map((p) => (
+                      <span
+                        key={p.id}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${
+                          isLightTheme ? 'bg-white border-sky-200 text-slate-700' : 'bg-white/5 border-white/10 text-slate-200'
+                        }`}
+                      >
+                        <span>{p.name}</span>
+                        {p.role && <span className="opacity-60 text-[10px]">({p.role})</span>}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
         </div>
 

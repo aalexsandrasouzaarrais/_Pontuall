@@ -174,6 +174,22 @@ function formatDisplayDate(dateStr: string): string {
   }
 }
 
+export interface OrbitTrainingPublishPayload {
+  title: string;
+  program: 'MoveOn' | 'Conecta' | 'Lideranca';
+  modality: 'meet_ao_vivo' | 'presencial';
+  meetUrl?: string;
+  location?: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  maxSeats: number;
+  enrollmentWindowDays: number;
+  isMandatory: boolean;
+  mandatoryRoles: string[];
+  initialEnrolledEmployeeId?: string;
+}
+
 interface OrbitShiftModalProps {
   isOpen: boolean;
   initialDate?: string;
@@ -185,6 +201,7 @@ interface OrbitShiftModalProps {
   justifications?: AbsenceJustification[];
   isRh?: boolean;
   onSave: (shiftData: Partial<Shift> & { id?: string }, notifyEmployee?: boolean, changeReason?: string) => void;
+  onPublishTrainingFromShift?: (payload: OrbitTrainingPublishPayload) => void | Promise<void>;
   onDelete?: (id: string) => void;
   onClose: () => void;
 }
@@ -200,6 +217,7 @@ export const OrbitShiftModal: React.FC<OrbitShiftModalProps> = ({
   justifications = [],
   isRh,
   onSave,
+  onPublishTrainingFromShift,
   onDelete,
   onClose,
 }) => {
@@ -220,6 +238,14 @@ export const OrbitShiftModal: React.FC<OrbitShiftModalProps> = ({
   const [presence, setPresence] = useState<AttendanceStatus>('pending');
   const [selectedColor, setSelectedColor] = useState<ShiftColor>(ORBIT_COLORS[0]);
   const [confirmDelete, setConfirmDelete] = useState(false);
+
+  // Publicacao opcional como Turma de Treinamento ao criar escala do tipo Treinamento
+  const [publishAsTrainingCourse, setPublishAsTrainingCourse] = useState(false);
+  const [trainingProgram, setTrainingProgram] = useState<'MoveOn' | 'Conecta' | 'Lideranca'>('MoveOn');
+  const [trainingMaxSeats, setTrainingMaxSeats] = useState<number>(20);
+  const [trainingWindowDays, setTrainingWindowDays] = useState<number>(15);
+  const [trainingIsMandatory, setTrainingIsMandatory] = useState(false);
+  const [trainingMandatoryRoles, setTrainingMandatoryRoles] = useState('Gerente de Filial');
 
   // Validação em tempo real: Choque de Horários (Sobreposição)
   const overlapConflict = useMemo<ShiftConflictResult | null>(() => {
@@ -412,6 +438,12 @@ export const OrbitShiftModal: React.FC<OrbitShiftModalProps> = ({
       setIsEditingPublished(true);
       setNotifyCollaborator(false);
       setChangeReason('');
+      setPublishAsTrainingCourse(false);
+      setTrainingProgram('MoveOn');
+      setTrainingMaxSeats(20);
+      setTrainingWindowDays(15);
+      setTrainingIsMandatory(false);
+      setTrainingMandatoryRoles('Gerente de Filial');
     }
     setConfirmDelete(false);
   }, [editingShift, initialDate, initialEmployeeId, employees, schedulableEmployees]);
@@ -559,6 +591,33 @@ export const OrbitShiftModal: React.FC<OrbitShiftModalProps> = ({
       workplace: currentWp?.name,
       workplaceLocation: currentWp,
     }, isAlreadyPublished ? notifyCollaborator : false, changeReason);
+
+    if (
+      typeMapped === 'training' &&
+      !editingShift?.id &&
+      publishAsTrainingCourse &&
+      onPublishTrainingFromShift
+    ) {
+      const cleanMeet = meetingLink.trim();
+      const modality: 'meet_ao_vivo' | 'presencial' = cleanMeet ? 'meet_ao_vivo' : 'presencial';
+      void onPublishTrainingFromShift({
+        title: title.trim() || `Treinamento ${trainingProgram}`,
+        program: trainingProgram,
+        modality,
+        meetUrl: cleanMeet || undefined,
+        location: modality === 'presencial' ? currentWp?.name : undefined,
+        date,
+        startTime,
+        endTime,
+        maxSeats: Math.max(1, Number(trainingMaxSeats) || 20),
+        enrollmentWindowDays: Math.max(1, Number(trainingWindowDays) || 15),
+        isMandatory: trainingIsMandatory,
+        mandatoryRoles: trainingIsMandatory
+          ? trainingMandatoryRoles.split(',').map((r) => r.trim()).filter(Boolean)
+          : [],
+        initialEnrolledEmployeeId: employeeId,
+      });
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -1426,6 +1485,96 @@ export const OrbitShiftModal: React.FC<OrbitShiftModalProps> = ({
                 onBlur={e => e.target.style.borderColor = isLight ? "rgba(72,187,120,0.3)" : "rgba(72,187,120,0.2)"}
               />
             </div>
+
+            {/* Publicacao opcional como Turma de Treinamento (MoveOn / Vagas) */}
+            {shiftType.includes('Treinamento') && !editingShift?.id && onPublishTrainingFromShift && (
+              <div
+                className="rounded-xl p-3.5 space-y-3"
+                style={{
+                  background: isLight ? "rgba(24, 50, 74, 0.05)" : "rgba(24, 50, 74, 0.35)",
+                  border: isLight ? "1px solid rgba(24, 50, 74, 0.18)" : "1px solid rgba(56, 189, 248, 0.25)",
+                }}
+              >
+                <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={publishAsTrainingCourse}
+                    onChange={(e) => setPublishAsTrainingCourse(e.target.checked)}
+                    className="accent-[#96183C]"
+                  />
+                  <span>Publicar também como Turma no Módulo de Treinamentos (Controle de Vagas)</span>
+                </label>
+
+                {publishAsTrainingCourse && (
+                  <div className="space-y-2.5 pt-1 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase opacity-75 mb-1">Programa</label>
+                        <select
+                          value={trainingProgram}
+                          onChange={(e) => setTrainingProgram(e.target.value as 'MoveOn' | 'Conecta' | 'Lideranca')}
+                          className={`w-full px-2.5 py-2 rounded-lg border text-xs ${
+                            isLight ? 'bg-white border-slate-200 text-slate-800' : 'bg-[#12141c] border-white/15 text-white'
+                          }`}
+                        >
+                          <option value="MoveOn">MoveOn</option>
+                          <option value="Conecta">Conecta</option>
+                          <option value="Lideranca">Liderança</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase opacity-75 mb-1">Máx. Vagas</label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={500}
+                          value={trainingMaxSeats}
+                          onChange={(e) => setTrainingMaxSeats(Number(e.target.value) || 20)}
+                          className={`w-full px-2.5 py-2 rounded-lg border text-xs ${
+                            isLight ? 'bg-white border-slate-200 text-slate-800' : 'bg-[#12141c] border-white/15 text-white'
+                          }`}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase opacity-75 mb-1">Janela (dias)</label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={90}
+                          value={trainingWindowDays}
+                          onChange={(e) => setTrainingWindowDays(Number(e.target.value) || 15)}
+                          className={`w-full px-2.5 py-2 rounded-lg border text-xs ${
+                            isLight ? 'bg-white border-slate-200 text-slate-800' : 'bg-[#12141c] border-white/15 text-white'
+                          }`}
+                        />
+                      </div>
+                    </div>
+
+                    <label className="flex items-center gap-2 text-[11px] font-semibold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={trainingIsMandatory}
+                        onChange={(e) => setTrainingIsMandatory(e.target.checked)}
+                        className="accent-[#96183C]"
+                      />
+                      <span>Obrigatório para cargos específicos</span>
+                    </label>
+
+                    {trainingIsMandatory && (
+                      <input
+                        type="text"
+                        value={trainingMandatoryRoles}
+                        onChange={(e) => setTrainingMandatoryRoles(e.target.value)}
+                        placeholder="Cargos obrigatórios (ex.: Gerente de Filial)"
+                        className={`w-full px-2.5 py-2 rounded-lg border text-xs ${
+                          isLight ? 'bg-white border-slate-200 text-slate-800' : 'bg-[#12141c] border-white/15 text-white'
+                        }`}
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Posto / Unidade de Trabalho do Turno */}
             <div className="space-y-2">

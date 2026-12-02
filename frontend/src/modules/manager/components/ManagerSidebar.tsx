@@ -12,11 +12,12 @@ import {
   Users,
   Briefcase,
   BarChart3,
+  GraduationCap,
 } from 'lucide-react';
 import logoPainel from '@/assets/logo-painel.png';
 import logoColaboradorLight from '@/assets/logo-colaborador-light.png';
 
-export type ManagerTabId = 'escala' | 'orbit' | 'dashboard' | 'aprovacoes' | 'pj_entregas' | 'relatorios' | 'tarefas' | 'chat' | 'colaboradores';
+export type ManagerTabId = 'escala' | 'orbit' | 'dashboard' | 'treinamentos' | 'aprovacoes' | 'pj_entregas' | 'relatorios' | 'tarefas' | 'chat' | 'colaboradores';
 
 interface SidebarItem {
   id: ManagerTabId;
@@ -80,6 +81,12 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
       label: 'Dashboard & Gráficos',
       shortLabel: 'Dashboard',
       icon: <BarChart3 className="w-5 h-5" />,
+    },
+    {
+      id: 'treinamentos',
+      label: 'Treinamentos & Meet',
+      shortLabel: 'Treinos',
+      icon: <GraduationCap className="w-5 h-5" />,
     },
     {
       id: 'colaboradores',
