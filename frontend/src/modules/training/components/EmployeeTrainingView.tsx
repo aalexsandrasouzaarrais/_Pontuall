@@ -158,6 +158,11 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
     return map;
   }, [enrollments, activeEmployee.id]);
 
+  const hasMandatoryTrainings = useMemo(
+    () => trainings.some((t) => t.active && t.status !== 'cancelado' && t.isMandatory),
+    [trainings]
+  );
+
   const filteredTrainings = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return trainings.filter((t) => {
@@ -172,9 +177,9 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
 
       if (q) {
         const hitTitle = t.title.toLowerCase().includes(q);
-        const hitProg = t.program.toLowerCase().includes(q);
         const hitDesc = (t.description || '').toLowerCase().includes(q);
-        if (!hitTitle && !hitProg && !hitDesc) return false;
+        const hitLocation = (t.location || '').toLowerCase().includes(q);
+        if (!hitTitle && !hitDesc && !hitLocation) return false;
       }
       return true;
     });
@@ -450,7 +455,7 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
             [
               { id: 'all', label: 'Todos' },
               { id: 'mine', label: 'Meus Inscritos' },
-              { id: 'mandatory', label: 'Obrigatórios' },
+              ...(hasMandatoryTrainings ? [{ id: 'mandatory' as FilterMode, label: 'Obrigatórios' }] : []),
               { id: 'meet_ao_vivo', label: 'Google Meet' },
               { id: 'presencial', label: 'Presencial' },
             ] as { id: FilterMode; label: string }[]
@@ -481,7 +486,7 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Buscar curso ou programa..."
+            placeholder="Buscar curso ou local..."
             className={`w-full pl-9 pr-3 py-2 rounded-xl border text-xs outline-none ${
               isDark
                 ? 'bg-white/5 border-white/10 text-white placeholder:text-slate-500'
@@ -537,15 +542,6 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
                   {/* Top Badges */}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                          isDark
-                            ? 'bg-[#96183C]/25 text-[#F89847] border-[#96183C]/40'
-                            : 'bg-rose-50 text-[#96183C] border-rose-200'
-                        }`}
-                      >
-                        {training.program}
-                      </span>
                       <span
                         className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
                           training.modality === 'meet_ao_vivo'
@@ -614,9 +610,16 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
                       </div>
                     </div>
                     {training.modality === 'presencial' && training.location && (
-                      <div className="flex items-center gap-2 sm:col-span-2">
-                        <MapPin className="w-4 h-4 text-emerald-400 shrink-0" />
-                        <span className="font-semibold">{training.location}</span>
+                      <div
+                        className={`flex items-start gap-2 sm:col-span-2 pt-2 border-t ${
+                          isDark ? 'border-white/10' : 'border-slate-200/80'
+                        }`}
+                      >
+                        <MapPin className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                        <div>
+                          <span className="block text-[10px] uppercase opacity-60">Endereço / Local</span>
+                          <span className="font-semibold">{training.location}</span>
+                        </div>
                       </div>
                     )}
                   </div>

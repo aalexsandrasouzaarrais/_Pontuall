@@ -241,11 +241,9 @@ export const OrbitShiftModal: React.FC<OrbitShiftModalProps> = ({
 
   // Publicacao opcional como Turma de Treinamento ao criar escala do tipo Treinamento
   const [publishAsTrainingCourse, setPublishAsTrainingCourse] = useState(false);
-  const [trainingProgram, setTrainingProgram] = useState<'MoveOn' | 'Conecta' | 'Lideranca'>('MoveOn');
   const [trainingMaxSeats, setTrainingMaxSeats] = useState<number>(20);
   const [trainingWindowDays, setTrainingWindowDays] = useState<number>(15);
-  const [trainingIsMandatory, setTrainingIsMandatory] = useState(false);
-  const [trainingMandatoryRoles, setTrainingMandatoryRoles] = useState('Gerente de Filial');
+  const [trainingLocation, setTrainingLocation] = useState('');
 
   // Validação em tempo real: Choque de Horários (Sobreposição)
   const overlapConflict = useMemo<ShiftConflictResult | null>(() => {
@@ -439,11 +437,9 @@ export const OrbitShiftModal: React.FC<OrbitShiftModalProps> = ({
       setNotifyCollaborator(false);
       setChangeReason('');
       setPublishAsTrainingCourse(false);
-      setTrainingProgram('MoveOn');
       setTrainingMaxSeats(20);
       setTrainingWindowDays(15);
-      setTrainingIsMandatory(false);
-      setTrainingMandatoryRoles('Gerente de Filial');
+      setTrainingLocation('');
     }
     setConfirmDelete(false);
   }, [editingShift, initialDate, initialEmployeeId, employees, schedulableEmployees]);
@@ -600,21 +596,28 @@ export const OrbitShiftModal: React.FC<OrbitShiftModalProps> = ({
     ) {
       const cleanMeet = meetingLink.trim();
       const modality: 'meet_ao_vivo' | 'presencial' = cleanMeet ? 'meet_ao_vivo' : 'presencial';
+      const fallbackWorkplaceLocation = currentWp
+        ? currentWp.address && !currentWp.isRemote
+          ? `${currentWp.name} — ${currentWp.address}`
+          : currentWp.name
+        : undefined;
+      const resolvedLocation =
+        modality === 'presencial'
+          ? (trainingLocation.trim() || fallbackWorkplaceLocation || '').slice(0, 200).trim() || undefined
+          : undefined;
       void onPublishTrainingFromShift({
-        title: title.trim() || `Treinamento ${trainingProgram}`,
-        program: trainingProgram,
+        title: title.trim() || 'Treinamento',
+        program: 'MoveOn',
         modality,
         meetUrl: cleanMeet || undefined,
-        location: modality === 'presencial' ? currentWp?.name : undefined,
+        location: resolvedLocation,
         date,
         startTime,
         endTime,
         maxSeats: Math.max(1, Number(trainingMaxSeats) || 20),
         enrollmentWindowDays: Math.max(1, Number(trainingWindowDays) || 15),
-        isMandatory: trainingIsMandatory,
-        mandatoryRoles: trainingIsMandatory
-          ? trainingMandatoryRoles.split(',').map((r) => r.trim()).filter(Boolean)
-          : [],
+        isMandatory: false,
+        mandatoryRoles: [],
         initialEnrolledEmployeeId: employeeId,
       });
     }
@@ -1507,21 +1510,7 @@ export const OrbitShiftModal: React.FC<OrbitShiftModalProps> = ({
 
                 {publishAsTrainingCourse && (
                   <div className="space-y-2.5 pt-1 text-xs">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase opacity-75 mb-1">Programa</label>
-                        <select
-                          value={trainingProgram}
-                          onChange={(e) => setTrainingProgram(e.target.value as 'MoveOn' | 'Conecta' | 'Lideranca')}
-                          className={`w-full px-2.5 py-2 rounded-lg border text-xs ${
-                            isLight ? 'bg-white border-slate-200 text-slate-800' : 'bg-[#12141c] border-white/15 text-white'
-                          }`}
-                        >
-                          <option value="MoveOn">MoveOn</option>
-                          <option value="Conecta">Conecta</option>
-                          <option value="Lideranca">Liderança</option>
-                        </select>
-                      </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div>
                         <label className="block text-[10px] font-bold uppercase opacity-75 mb-1">Máx. Vagas</label>
                         <input
@@ -1550,26 +1539,22 @@ export const OrbitShiftModal: React.FC<OrbitShiftModalProps> = ({
                       </div>
                     </div>
 
-                    <label className="flex items-center gap-2 text-[11px] font-semibold cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={trainingIsMandatory}
-                        onChange={(e) => setTrainingIsMandatory(e.target.checked)}
-                        className="accent-[#96183C]"
-                      />
-                      <span>Obrigatório para cargos específicos</span>
-                    </label>
-
-                    {trainingIsMandatory && (
-                      <input
-                        type="text"
-                        value={trainingMandatoryRoles}
-                        onChange={(e) => setTrainingMandatoryRoles(e.target.value)}
-                        placeholder="Cargos obrigatórios (ex.: Gerente de Filial)"
-                        className={`w-full px-2.5 py-2 rounded-lg border text-xs ${
-                          isLight ? 'bg-white border-slate-200 text-slate-800' : 'bg-[#12141c] border-white/15 text-white'
-                        }`}
-                      />
+                    {!meetingLink.trim() && (
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase opacity-75 mb-1">
+                          Endereço / Local (opcional — Presencial)
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={200}
+                          value={trainingLocation}
+                          onChange={(e) => setTrainingLocation(e.target.value)}
+                          placeholder="Ex.: Auditório Matriz — Rua Exemplo, 123"
+                          className={`w-full px-2.5 py-2 rounded-lg border text-xs ${
+                            isLight ? 'bg-white border-slate-200 text-slate-800' : 'bg-[#12141c] border-white/15 text-white'
+                          }`}
+                        />
+                      </div>
                     )}
                   </div>
                 )}

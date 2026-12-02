@@ -25,9 +25,9 @@ import {
   TrainingEnrollment,
   TrainingModality,
   TrainingPenalty,
-  TrainingProgram,
 } from '../types/training';
 import {
+  composeTrainingLocation,
   computeDefaultEnrollmentWindow,
   computeRemainingSeats,
   extractGoogleMeetCode,
@@ -104,18 +104,16 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [program, setProgram] = useState<TrainingProgram>('MoveOn');
   const [modality, setModality] = useState<TrainingModality>('meet_ao_vivo');
   const [meetUrl, setMeetUrl] = useState('');
-  const [location, setLocation] = useState('');
+  const [locationPlace, setLocationPlace] = useState('');
+  const [locationAddress, setLocationAddress] = useState('');
   const [classDate, setClassDate] = useState(getTodayDateString());
   const [startTime, setStartTime] = useState('14:00');
   const [endTime, setEndTime] = useState('16:00');
   const [windowDays, setWindowDays] = useState(15);
   const [maxSeats, setMaxSeats] = useState(20);
   const [minPercent, setMinPercent] = useState(80);
-  const [isMandatory, setIsMandatory] = useState(false);
-  const [mandatoryRolesText, setMandatoryRolesText] = useState('Gerente de Filial');
 
   // Modal de reprovação justificada
   const [rejectTarget, setRejectTarget] = useState<{
@@ -183,22 +181,18 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
       const startIso = new Date(`${classDate}T${startTime}:00`).toISOString();
       const endIso = new Date(`${classDate}T${endTime}:00`).toISOString();
       const win = computeDefaultEnrollmentWindow(startIso, windowDays);
-      const roles = isMandatory
-        ? mandatoryRolesText
-            .split(',')
-            .map((r) => r.trim())
-            .filter(Boolean)
-        : [];
+      const composedLocation =
+        modality === 'presencial' ? composeTrainingLocation(locationPlace, locationAddress) : undefined;
 
       const res = await createTraining({
         companyId,
         createdById: activeEmployee?.id || null,
         title,
         description,
-        program,
+        program: 'MoveOn',
         modality,
         meetUrl: modality === 'meet_ao_vivo' ? meetUrl : undefined,
-        location: modality === 'presencial' ? location : undefined,
+        location: composedLocation,
         startAt: startIso,
         endAt: endIso,
         enrollmentStartAt: win.enrollmentStartIso,
@@ -206,8 +200,8 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
         enrollmentWindowDays: windowDays,
         maxSeats,
         minAttendancePercent: minPercent,
-        isMandatory,
-        mandatoryRoles: roles,
+        isMandatory: false,
+        mandatoryRoles: [],
       });
 
       if (!res.ok) {
@@ -223,7 +217,8 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
       setTitle('');
       setDescription('');
       setMeetUrl('');
-      setLocation('');
+      setLocationPlace('');
+      setLocationAddress('');
       await loadWorkspace();
     } finally {
       setCreating(false);
@@ -642,9 +637,6 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#96183C]/20 text-[#F89847] border border-[#96183C]/35">
-                          {training.program}
-                        </span>
                         <span
                           className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
                             training.modality === 'meet_ao_vivo'
@@ -694,6 +686,19 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
                           <strong>{seats.occupiedSeats}/{seats.maxSeats}</strong> vagas ({seats.remainingSeats} livre(s))
                         </span>
                       </div>
+                      {training.modality === 'presencial' && training.location && (
+                        <div
+                          className={`flex items-start gap-2 col-span-2 pt-2 border-t ${
+                            isDark ? 'border-white/10' : 'border-slate-200'
+                          }`}
+                        >
+                          <MapPin className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                          <div>
+                            <span className="block text-[10px] uppercase opacity-60">Endereço / Local</span>
+                            <span className="font-semibold">{training.location}</span>
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     {/* Lista de Inscritos */}
@@ -817,7 +822,8 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
                       </span>
                     </div>
                     <p className="text-xs">
-                      Solicitou vaga em <strong>{training.title}</strong> ({training.program}) ·{' '}
+                      Solicitou vaga em <strong>{training.title}</strong>
+                      {training.modality === 'presencial' && training.location ? ` · Local: ${training.location}` : ''} ·{' '}
                       {formatDateTimeBR(training.startAt)} ·{' '}
                       <span className="text-[#F89847] font-semibold">
                         {seats.occupiedSeats}/{seats.maxSeats} vagas ocupadas
@@ -936,41 +942,48 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
                   required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Ex.: MoveOn Liderança — Gestão de Alta Performance"
+                  placeholder="Ex.: Gestão de Alta Performance — Turma 1"
                   className={`w-full rounded-xl border px-3 py-2.5 outline-none ${
                     isDark ? 'bg-white/5 border-white/15 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
                   }`}
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold mb-1">Programa *</label>
-                  <select
-                    value={program}
-                    onChange={(e) => setProgram(e.target.value as TrainingProgram)}
-                    className={`w-full rounded-xl border px-3 py-2.5 outline-none ${
-                      isDark ? 'bg-[#1b1d28] border-white/15 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+              <div>
+                <label className="block font-bold mb-1.5">Modalidade *</label>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setModality('meet_ao_vivo')}
+                    className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 font-bold transition-all cursor-pointer ${
+                      modality === 'meet_ao_vivo'
+                        ? isDark
+                          ? 'border-[#96183C] bg-[#96183C]/15 text-white'
+                          : 'border-[#96183C] bg-rose-50 text-[#96183C]'
+                        : isDark
+                        ? 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
+                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
                     }`}
                   >
-                    <option value="MoveOn">MoveOn</option>
-                    <option value="Conecta">Conecta</option>
-                    <option value="Lideranca">Liderança</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-bold mb-1">Modalidade *</label>
-                  <select
-                    value={modality}
-                    onChange={(e) => setModality(e.target.value as TrainingModality)}
-                    className={`w-full rounded-xl border px-3 py-2.5 outline-none ${
-                      isDark ? 'bg-[#1b1d28] border-white/15 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                    <Video className="w-4 h-4 shrink-0" />
+                    <span>Google Meet Ao Vivo</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModality('presencial')}
+                    className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 font-bold transition-all cursor-pointer ${
+                      modality === 'presencial'
+                        ? isDark
+                          ? 'border-[#96183C] bg-[#96183C]/15 text-white'
+                          : 'border-[#96183C] bg-rose-50 text-[#96183C]'
+                        : isDark
+                        ? 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
+                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
                     }`}
                   >
-                    <option value="meet_ao_vivo">Google Meet Ao Vivo</option>
-                    <option value="presencial">Presencial</option>
-                  </select>
+                    <MapPin className="w-4 h-4 shrink-0" />
+                    <span>Presencial</span>
+                  </button>
                 </div>
               </div>
 
@@ -995,18 +1008,47 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
                   />
                 </div>
               ) : (
-                <div>
-                  <label className="block font-bold mb-1">Local Presencial *</label>
-                  <input
-                    type="text"
-                    required
-                    value={location}
-                    onChange={(e) => setLocation(e.target.value)}
-                    placeholder="Ex.: Auditório Matriz — 3º andar"
-                    className={`w-full rounded-xl border px-3 py-2.5 outline-none ${
-                      isDark ? 'bg-white/5 border-white/15 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
-                    }`}
-                  />
+                <div
+                  className={`rounded-2xl border p-3.5 space-y-3 ${
+                    isDark ? 'bg-white/[0.03] border-white/10' : 'bg-slate-50 border-slate-200'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 font-bold">
+                    <MapPin className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>Endereço / Local do Curso (opcional)</span>
+                  </div>
+                  <div className="space-y-2.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold opacity-80 mb-1">
+                        Local / Sala (opcional)
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={locationPlace}
+                        onChange={(e) => setLocationPlace(e.target.value)}
+                        placeholder="Ex.: Auditório Matriz — 3º andar, Sala 2"
+                        className={`w-full rounded-xl border px-3 py-2.5 outline-none ${
+                          isDark ? 'bg-white/5 border-white/15 text-white' : 'bg-white border-slate-200 text-slate-900'
+                        }`}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold opacity-80 mb-1">
+                        Endereço (opcional)
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={115}
+                        value={locationAddress}
+                        onChange={(e) => setLocationAddress(e.target.value)}
+                        placeholder="Ex.: Rua Exemplo, 123 — Centro, Curitiba/PR"
+                        className={`w-full rounded-xl border px-3 py-2.5 outline-none ${
+                          isDark ? 'bg-white/5 border-white/15 text-white' : 'bg-white border-slate-200 text-slate-900'
+                        }`}
+                      />
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -1079,7 +1121,9 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block font-bold mb-1">% Mín. Presença Meet</label>
+                  <label className="block font-bold mb-1">
+                    {modality === 'meet_ao_vivo' ? '% Mín. Presença Meet' : '% Mín. Presença'}
+                  </label>
                   <input
                     type="number"
                     min={1}
@@ -1105,35 +1149,6 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
                     isDark ? 'bg-white/5 border-white/15 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
                   }`}
                 />
-              </div>
-
-              <div className={`rounded-2xl border p-3.5 space-y-2.5 ${
-                isDark ? 'bg-white/[0.03] border-white/10' : 'bg-slate-50 border-slate-200'
-              }`}>
-                <label className="flex items-center gap-2 cursor-pointer font-bold">
-                  <input
-                    type="checkbox"
-                    checked={isMandatory}
-                    onChange={(e) => setIsMandatory(e.target.checked)}
-                    className="accent-[#96183C]"
-                  />
-                  <span>Treinamento Obrigatório por Cargo (ex.: Gerente de Filial)</span>
-                </label>
-
-                {isMandatory && (
-                  <div>
-                    <label className="block text-[11px] opacity-75 mb-1">Cargos obrigatórios (separados por vírgula)</label>
-                    <input
-                      type="text"
-                      value={mandatoryRolesText}
-                      onChange={(e) => setMandatoryRolesText(e.target.value)}
-                      placeholder="Ex.: Gerente de Filial, Supervisor"
-                      className={`w-full rounded-xl border px-3 py-2 outline-none ${
-                        isDark ? 'bg-black/30 border-white/10 text-white' : 'bg-white border-slate-200 text-slate-900'
-                      }`}
-                    />
-                  </div>
-                )}
               </div>
             </div>
 
