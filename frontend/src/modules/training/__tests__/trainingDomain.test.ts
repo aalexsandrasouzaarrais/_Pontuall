@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   canEnrollInTraining,
+  composeTrainingLocation,
   computeDefaultEnrollmentWindow,
   computeRemainingSeats,
   deriveTrainingStatus,
@@ -176,6 +177,20 @@ describe('Regras de Inscrição e Vagas (enrollmentRules)', () => {
       now,
     });
     expect(allowedMandatory.allowed).toBe(true);
+  });
+
+  it('combina local e endereço presencial respeitando limite de 200 caracteres', () => {
+    expect(composeTrainingLocation('  Auditório Matriz  ', '  Av. Paulista, 1000  ')).toBe(
+      'Auditório Matriz — Av. Paulista, 1000'
+    );
+    expect(composeTrainingLocation('Auditório Matriz', '')).toBe('Auditório Matriz');
+    expect(composeTrainingLocation('', 'Av. Paulista, 1000')).toBe('Av. Paulista, 1000');
+    expect(composeTrainingLocation('Auditório Matriz', 'auditório matriz')).toBe('Auditório Matriz');
+    expect(composeTrainingLocation('   ', '   ')).toBeUndefined();
+
+    const longComposed = composeTrainingLocation('A'.repeat(120), 'B'.repeat(120));
+    expect(longComposed).toBeDefined();
+    expect(longComposed!.length).toBeLessThanOrEqual(200);
   });
 });
 

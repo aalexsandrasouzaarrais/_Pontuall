@@ -413,7 +413,7 @@ export async function createTraining(
     modality: input.modality,
     meetUrl: cleanMeetUrl,
     meetRoomCode: meetCode,
-    location: input.modality === 'presencial' ? input.location?.trim() || 'Presencial' : undefined,
+    location: input.modality === 'presencial' ? input.location?.trim().slice(0, 200) || undefined : undefined,
     startAt: new Date(startMs).toISOString(),
     endAt: new Date(endMs).toISOString(),
     enrollmentStartAt,

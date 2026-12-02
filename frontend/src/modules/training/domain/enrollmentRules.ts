@@ -272,3 +272,28 @@ export function deriveTrainingStatus(
 
   return 'aberto';
 }
+
+/**
+ * Combina local/sala e endereco em uma unica string normalizada para persistencia em TAB_Treinamento."Des_Local" (limite 200 caracteres).
+ */
+export function composeTrainingLocation(
+  place?: string | null,
+  address?: string | null,
+  maxLength = 200
+): string | undefined {
+  const cleanPlace = String(place || '').trim();
+  const cleanAddress = String(address || '').trim();
+  if (!cleanPlace && !cleanAddress) return undefined;
+
+  let combined: string;
+  if (cleanPlace && cleanAddress) {
+    combined =
+      cleanPlace.toLowerCase() === cleanAddress.toLowerCase()
+        ? cleanPlace
+        : `${cleanPlace} — ${cleanAddress}`;
+  } else {
+    combined = cleanPlace || cleanAddress;
+  }
+
+  return combined.slice(0, maxLength).trim() || undefined;
+}
