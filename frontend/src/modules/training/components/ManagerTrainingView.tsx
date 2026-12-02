@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
-  Calendar,
   CheckCircle2,
   ClipboardCheck,
   Clock,
@@ -82,7 +81,6 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
   activeEmployee,
   isDark,
   onShiftCreated,
-  onNavigateToCalendar,
   renderDispatchActions,
   renderAnalyticsTab,
 }) => {
@@ -356,47 +354,94 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
     : 'bg-white border-slate-200 text-slate-800 shadow-sm';
 
   return (
-    <div className="space-y-5 max-w-7xl mx-auto">
-      {/* Banner Header */}
+    <div className={`w-full space-y-5 animate-in fade-in duration-200 relative ${isDark ? 'text-white' : 'text-slate-900'}`}>
+      {/* Glow Ambiente */}
       <div
-        className={`rounded-2xl sm:rounded-3xl border p-6 shadow-xl flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
-          isDark ? 'border-white/10 bg-[#0b0b0e]' : 'border-slate-200 bg-white shadow-slate-200/60'
-        }`}
-      >
-        <div className="space-y-1">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold bg-gradient-to-r from-[#96183C]/20 to-[#F89847]/20 text-[#F89847] border border-[#F89847]/30">
-            <GraduationCap className="w-3.5 h-3.5" />
-            <span>Gestão de Treinamentos Ao Vivo · Google Meet & Presencial</span>
-          </div>
-          <h1 className={`text-xl sm:text-2xl font-extrabold tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
-            Central MoveOn / Conecta & Liderança
-          </h1>
-          <p className={`text-xs sm:text-sm ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-            Crie turmas com limite fixo de vagas, aprove inscrições com justificativa, sincronize com a Grade de Escalas e apure presenças do Google Meet.
-          </p>
-        </div>
+        className="absolute -top-12 right-0 w-[480px] h-[320px] pointer-events-none rounded-full"
+        style={{
+          background:
+            'radial-gradient(circle, rgba(159, 36, 60, 0.14) 0%, rgba(100, 12, 30, 0.08) 45%, transparent 75%)',
+          filter: 'blur(90px)',
+          zIndex: 0,
+        }}
+      />
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          {onNavigateToCalendar && (
-            <button
-              type="button"
-              onClick={onNavigateToCalendar}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold border cursor-pointer transition-all ${
-                isDark ? 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10' : 'bg-slate-100 border-slate-200 text-slate-700'
+      {/* Hero Header (Modelo Dashboard Gerencial) */}
+      <div
+        className={`rounded-3xl p-6 sm:p-8 border shadow-2xl relative overflow-hidden ${
+          isDark ? 'border-white/10' : 'border-slate-200'
+        }`}
+        style={{
+          backgroundColor: isDark ? '#111216' : '#ffffff',
+          boxShadow: isDark
+            ? '0 20px 50px rgba(0,0,0,0.6)'
+            : '0 10px 30px rgba(0,0,0,0.06)',
+        }}
+      >
+        <div
+          className="absolute -top-1/2 -right-10 w-[55%] h-[200%] pointer-events-none"
+          style={{
+            background: isDark
+              ? 'radial-gradient(circle at 60% 50%, rgba(159, 36, 60, 0.22) 0%, rgba(100, 12, 30, 0.16) 45%, transparent 75%)'
+              : 'radial-gradient(circle at 60% 50%, rgba(159, 36, 60, 0.10) 0%, rgba(100, 12, 30, 0.06) 45%, transparent 75%)',
+            filter: 'blur(60px)',
+          }}
+        />
+
+        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="max-w-2xl space-y-2">
+            <div
+              className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider border ${
+                isDark
+                  ? 'text-slate-300 border-white/10 bg-white/5'
+                  : 'text-slate-600 border-slate-200 bg-slate-100'
               }`}
             >
-              <Calendar className="w-4 h-4" />
-              <span>Abrir Grade de Escalas</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setIsCreateOpen(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold bg-gradient-to-r from-[#96183C] to-[#F89847] text-white cursor-pointer shadow-lg hover:opacity-95"
+              <span className="w-3.5 h-0.5 rounded-full bg-[#9F243C]" />
+              <span>GESTÃO DE TREINAMENTOS · GOOGLE MEET & PRESENCIAL</span>
+            </div>
+
+            <h1
+              className={`text-2xl sm:text-3xl font-black tracking-tight leading-tight ${
+                isDark ? 'text-white' : 'text-slate-900'
+              }`}
+            >
+              Central{' '}
+              <span
+                className="inline-block"
+                style={{
+                  backgroundImage: isDark
+                    ? 'linear-gradient(90deg, #F9DE97 0%, #F59242 52%, #9F243C 100%)'
+                    : 'linear-gradient(90deg, #640C1E 0%, #9F243C 52%, #F59242 100%)',
+                  WebkitBackgroundClip: 'text',
+                  backgroundClip: 'text',
+                  WebkitTextFillColor: 'transparent',
+                  color: 'transparent',
+                }}
+              >
+                MoveOn & Conecta
+              </span>
+            </h1>
+
+            <p className={`text-xs sm:text-sm leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+              Crie turmas com limite fixo de vagas, aprove inscrições com justificativa, sincronize com a Grade de Escalas e apure presenças do Google Meet.
+            </p>
+          </div>
+
+          <div
+            className={`flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl border self-start lg:self-center ${
+              isDark ? 'bg-[#0e0f12] border-[#282a33]' : 'bg-slate-100 border-slate-200'
+            }`}
           >
-            <Plus className="w-4 h-4" />
-            <span>Novo Treinamento Ao Vivo</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setIsCreateOpen(true)}
+              className="px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer bg-[#9F243C] hover:bg-[#881d32] text-white shadow-md shadow-[#9F243C]/25"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Novo Treinamento</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -434,34 +479,38 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
       )}
 
       {/* Sub-Tabs */}
-      <div className={`rounded-2xl border p-2 flex flex-wrap gap-1.5 ${cardBg}`}>
+      <div
+        className={`relative z-10 inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl border ${
+          isDark ? 'bg-[#0e0f12] border-[#282a33]' : 'bg-slate-100 border-slate-200'
+        }`}
+      >
         <button
           type="button"
           onClick={() => setSubTab('courses')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
             subTab === 'courses'
-              ? 'bg-gradient-to-r from-[#96183C] to-[#F89847] text-white'
+              ? 'bg-[#9F243C] text-white shadow-md shadow-[#9F243C]/25'
               : isDark
               ? 'text-slate-400 hover:text-white'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          <GraduationCap className="w-4 h-4" />
+          <GraduationCap className="w-3.5 h-3.5" />
           <span>Turmas & Vagas ({trainings.filter((t) => t.status !== 'cancelado').length})</span>
         </button>
 
         <button
           type="button"
           onClick={() => setSubTab('approvals')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
             subTab === 'approvals'
-              ? 'bg-gradient-to-r from-[#96183C] to-[#F89847] text-white'
+              ? 'bg-[#9F243C] text-white shadow-md shadow-[#9F243C]/25'
               : isDark
               ? 'text-slate-400 hover:text-white'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          <ClipboardCheck className="w-4 h-4" />
+          <ClipboardCheck className="w-3.5 h-3.5" />
           <span>Aprovações do Líder</span>
           {pendingApprovals.length > 0 && (
             <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-500 text-black font-black">
@@ -473,15 +522,15 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
         <button
           type="button"
           onClick={() => setSubTab('penalties')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
             subTab === 'penalties'
-              ? 'bg-gradient-to-r from-[#96183C] to-[#F89847] text-white'
+              ? 'bg-[#9F243C] text-white shadow-md shadow-[#9F243C]/25'
               : isDark
               ? 'text-slate-400 hover:text-white'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          <ShieldAlert className="w-4 h-4" />
+          <ShieldAlert className="w-3.5 h-3.5" />
           <span>Penalidades / No-Show</span>
           {activeSuspensionsCount > 0 && (
             <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-rose-500 text-white font-black">
@@ -493,15 +542,15 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
         <button
           type="button"
           onClick={() => setSubTab('analytics')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
             subTab === 'analytics'
-              ? 'bg-gradient-to-r from-[#96183C] to-[#F89847] text-white'
+              ? 'bg-[#9F243C] text-white shadow-md shadow-[#9F243C]/25'
               : isDark
               ? 'text-slate-400 hover:text-white'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          <BarChart3 className="w-4 h-4" />
+          <BarChart3 className="w-3.5 h-3.5" />
           <span>People Analytics</span>
         </button>
       </div>
