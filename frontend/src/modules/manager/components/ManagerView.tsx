@@ -14,8 +14,11 @@ import { ManagerSidebar, ManagerTabId } from './ManagerSidebar';
 import { ManagerDashboardView } from './ManagerDashboardView';
 import { ManagerMatrixGrid } from '@/modules/shifts/components/ManagerMatrixGrid';
 import { OrbitCalendarView } from '@/modules/shifts/components/OrbitCalendarView';
+import { OrbitTrainingPublishPayload } from '@/modules/shifts/components/OrbitShiftModal';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
 import { ManagerPjDeliverablesView } from './ManagerPjDeliverablesView';
+import { ManagerTrainingView } from '@/modules/training/components/ManagerTrainingView';
+import { createTraining, enrollEmployeeInTraining } from '@/modules/training/services/trainingService';
 import { AddUserModal } from '@/modules/auth/components/AddUserModal';
 import { Employee, Shift, AbsenceJustification, TimeOffRequest, PjDeliverableReport } from '@/types';
 import { useTheme } from '@/shared/context/ThemeContext';
@@ -26,6 +29,7 @@ interface ManagerViewProps {
   activeEmployee?: Employee;
   notificationsCount?: number;
   onAddShift: (shift: Partial<Shift>) => void;
+  onTrainingShiftCreated?: (shift: Shift) => void;
   onUpdateShift: (shift: Shift, notifyEmployee?: boolean, changeReason?: string) => void;
   onDeleteShift: (id: string) => void;
   onDeleteShiftsBulk?: (ids: string[]) => void;
@@ -55,7 +59,7 @@ interface ManagerViewProps {
 }
 
 export const ManagerView: React.FC<ManagerViewProps> = ({
-  employees, shifts, activeEmployee, notificationsCount, onAddShift, onUpdateShift, onDeleteShift, onDeleteShiftsBulk, onAddEmployee,
+  employees, shifts, activeEmployee, notificationsCount, onAddShift, onTrainingShiftCreated, onUpdateShift, onDeleteShift, onDeleteShiftsBulk, onAddEmployee,
   onUpdateEmployee, onDeactivateEmployee, onOpenRequests, onOpenChat,
   onOpenNotifications, onSwitchToEmployee, pendingRequestsCount, unreadChatCount, onResetUnreadChat, onChatViewActive, onOpenProfile,
   justifications, requests, pjReports = [], onApproveRequest, onRejectRequest, onApproveJustification, onRejectJustification,
@@ -239,6 +243,42 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
     URL.revokeObjectURL(link.href);
   };
 
+  const handlePublishTrainingFromOrbit = async (payload: OrbitTrainingPublishPayload) => {
+    const companyId = activeEmployee?.companyId || employees[0]?.companyId || 'default';
+    const startIso = new Date(`${payload.date}T${payload.startTime}:00`).toISOString();
+    const endIso = new Date(`${payload.date}T${payload.endTime}:00`).toISOString();
+    const res = await createTraining({
+      companyId,
+      createdById: activeEmployee?.id || null,
+      title: payload.title,
+      program: payload.program,
+      modality: payload.modality,
+      meetUrl: payload.meetUrl,
+      location: payload.location,
+      startAt: startIso,
+      endAt: endIso,
+      enrollmentWindowDays: payload.enrollmentWindowDays,
+      maxSeats: payload.maxSeats,
+      isMandatory: payload.isMandatory,
+      mandatoryRoles: payload.mandatoryRoles,
+    });
+
+    if (res.ok && res.training && payload.initialEnrolledEmployeeId) {
+      const targetEmp = employees.find((e) => e.id === payload.initialEnrolledEmployeeId);
+      if (targetEmp) {
+        await enrollEmployeeInTraining({
+          training: res.training,
+          employee: targetEmp,
+          enrolledById: activeEmployee?.id || null,
+          enrollments: [],
+          penalties: [],
+          isManagerDirect: true,
+          leaderJustification: 'Inscrito via criação de escala no calendário.',
+        });
+      }
+    }
+  };
+
   return <>
     <div className={`flex flex-col md:flex-row flex-1 w-full min-h-[calc(100vh-50px)] overflow-hidden transition-colors duration-300 manager-scope ${theme} ${
       isDark ? 'bg-[#0f1117]' : 'bg-[#f8fafc] text-slate-800'
@@ -263,7 +303,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
       <main className={`min-w-0 flex-1 overflow-auto transition-colors duration-300 ${
         activeTab === 'orbit' 
           ? (isDark ? 'bg-[#0F1117] p-0 flex flex-col' : 'bg-[#f8fafc] p-0 flex flex-col') 
-          : (activeTab === 'dashboard' || activeTab === 'tarefas' || activeTab === 'aprovacoes' || activeTab === 'pj_entregas' || activeTab === 'relatorios' || activeTab === 'chat' || activeTab === 'colaboradores')
+          : (activeTab === 'dashboard' || activeTab === 'treinamentos' || activeTab === 'tarefas' || activeTab === 'aprovacoes' || activeTab === 'pj_entregas' || activeTab === 'relatorios' || activeTab === 'chat' || activeTab === 'colaboradores')
           ? (isDark ? 'bg-[#0F1117] p-3 sm:p-6' : 'bg-[#f8fafc] p-3 sm:p-6')
           : (isDark ? 'bg-[#15161b] p-3 sm:p-5' : 'bg-slate-100 p-3 sm:p-5')
       }`}>
@@ -278,10 +318,22 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
             onDeleteShift={onDeleteShift}
             onDeleteShiftsBulk={onDeleteShiftsBulk}
             onAddEmployee={() => setIsAddUserModalOpen(true)}
+            onPublishTrainingFromShift={handlePublishTrainingFromOrbit}
             theme={theme}
             activeEmployee={activeEmployee}
             isRh={activeEmployee?.isRh || activeEmployee?.roleType === 'rh' || activeEmployee?.isMasterManager}
           />
+        ) : activeTab === 'treinamentos' ? (
+          <ErrorBoundary fallbackTitle="Treinamentos & Meet" fallbackMessage="Ocorreu uma instabilidade ao carregar o módulo de treinamentos.">
+            <ManagerTrainingView
+              employees={employees}
+              activeEmployee={activeEmployee}
+              isDark={isDark}
+              isRh={activeEmployee?.isRh || activeEmployee?.roleType === 'rh' || activeEmployee?.isMasterManager}
+              onShiftCreated={onTrainingShiftCreated}
+              onNavigateToCalendar={() => setActiveTab('orbit')}
+            />
+          </ErrorBoundary>
         ) : activeTab === 'dashboard' ? (
           <ErrorBoundary fallbackTitle="Dashboard Gerencial" fallbackMessage="Ocorreu uma instabilidade ao carregar os gráficos e indicadores.">
             <ManagerDashboardView
