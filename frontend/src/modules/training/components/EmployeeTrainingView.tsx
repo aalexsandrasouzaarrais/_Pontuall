@@ -235,51 +235,100 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
     : 'bg-white border-slate-200 text-slate-800 shadow-sm';
 
   return (
-    <div className="space-y-5 max-w-6xl mx-auto">
-      {/* Cabeçalho */}
+    <div className={`w-full space-y-5 animate-in fade-in duration-200 relative ${isDark ? 'text-white' : 'text-slate-900'}`}>
+      {/* Glow Ambiente */}
       <div
-        className={`relative overflow-hidden rounded-2xl sm:rounded-3xl border p-6 shadow-xl ${
-          isDark ? 'border-white/10 bg-[#0b0b0e]' : 'border-slate-200 bg-white shadow-slate-200/60'
+        className="absolute -top-12 right-0 w-[480px] h-[320px] pointer-events-none rounded-full"
+        style={{
+          background:
+            'radial-gradient(circle, rgba(159, 36, 60, 0.14) 0%, rgba(100, 12, 30, 0.08) 45%, transparent 75%)',
+          filter: 'blur(90px)',
+          zIndex: 0,
+        }}
+      />
+
+      {/* Hero Header (Modelo Dashboard Gerencial) */}
+      <div
+        className={`rounded-3xl p-6 sm:p-8 border shadow-2xl relative overflow-hidden ${
+          isDark ? 'border-white/10' : 'border-slate-200'
         }`}
-        style={
-          !isDark
-            ? {
-                background:
-                  'radial-gradient(ellipse 95% 130% at 95% 50%, rgba(150, 24, 60, 0.22) 0%, rgba(248, 150, 66, 0.16) 45%, rgba(255, 255, 255, 0) 90%), #ffffff',
-              }
-            : undefined
-        }
+        style={{
+          backgroundColor: isDark ? '#111216' : '#ffffff',
+          boxShadow: isDark
+            ? '0 20px 50px rgba(0,0,0,0.6)'
+            : '0 10px 30px rgba(0,0,0,0.06)',
+        }}
       >
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold bg-gradient-to-r from-[#96183C]/20 to-[#F89847]/20 text-[#F89847] border border-[#F89847]/30">
-              <GraduationCap className="w-3.5 h-3.5" />
-              <span>MoveOn & Conecta · Treinamentos Ao Vivo</span>
+        <div
+          className="absolute -top-1/2 -right-10 w-[55%] h-[200%] pointer-events-none"
+          style={{
+            background: isDark
+              ? 'radial-gradient(circle at 60% 50%, rgba(159, 36, 60, 0.22) 0%, rgba(100, 12, 30, 0.16) 45%, transparent 75%)'
+              : 'radial-gradient(circle at 60% 50%, rgba(159, 36, 60, 0.10) 0%, rgba(100, 12, 30, 0.06) 45%, transparent 75%)',
+            filter: 'blur(60px)',
+          }}
+        />
+
+        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="max-w-2xl space-y-2">
+            <div
+              className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider border ${
+                isDark
+                  ? 'text-slate-300 border-white/10 bg-white/5'
+                  : 'text-slate-600 border-slate-200 bg-slate-100'
+              }`}
+            >
+              <span className="w-3.5 h-0.5 rounded-full bg-[#9F243C]" />
+              <span>MOVEON & CONECTA · TREINAMENTOS AO VIVO</span>
             </div>
-            <h1 className={`text-xl sm:text-2xl font-extrabold tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
-              Catálogo de Treinamentos & Turmas
+
+            <h1
+              className={`text-2xl sm:text-3xl font-black tracking-tight leading-tight ${
+                isDark ? 'text-white' : 'text-slate-900'
+              }`}
+            >
+              Catálogo de{' '}
+              <span
+                className="inline-block"
+                style={{
+                  backgroundImage: isDark
+                    ? 'linear-gradient(90deg, #F9DE97 0%, #F59242 52%, #9F243C 100%)'
+                    : 'linear-gradient(90deg, #640C1E 0%, #9F243C 52%, #F59242 100%)',
+                  WebkitBackgroundClip: 'text',
+                  backgroundClip: 'text',
+                  WebkitTextFillColor: 'transparent',
+                  color: 'transparent',
+                }}
+              >
+                Treinamentos
+              </span>
             </h1>
-            <p className={`text-xs sm:text-sm ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+
+            <p className={`text-xs sm:text-sm leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
               Acompanhe vagas disponíveis, veja colegas já inscritos, solicite participação e acesse o link oficial do Google Meet direto pela sua escala.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div
+            className={`flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl border self-start lg:self-center ${
+              isDark ? 'bg-[#0e0f12] border-[#282a33]' : 'bg-slate-100 border-slate-200'
+            }`}
+          >
             <div
-              className={`px-3.5 py-2 rounded-xl border text-xs font-semibold ${
-                isDark ? 'bg-white/5 border-white/10 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-700'
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 ${
+                isDark ? 'text-slate-300' : 'text-slate-700'
               }`}
             >
-              <span className="block text-[10px] uppercase tracking-wider opacity-70">Minhas Inscrições</span>
-              <span className="text-base font-extrabold">{myEnrollmentByTraining.size}</span>
+              <GraduationCap className="w-3.5 h-3.5 text-[#F59242]" />
+              <span>Minhas Inscrições: {myEnrollmentByTraining.size}</span>
             </div>
             {onOpenCalendar && activeEmployee.contractType !== 'PJ' && (
               <button
                 type="button"
                 onClick={onOpenCalendar}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-[#96183C] hover:bg-[#7d1331] text-white transition-all cursor-pointer shadow-md shadow-[#96183C]/20"
+                className="px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer bg-[#9F243C] hover:bg-[#881d32] text-white shadow-md shadow-[#9F243C]/25"
               >
-                <Calendar className="w-4 h-4" />
+                <Calendar className="w-3.5 h-3.5" />
                 <span>Ver Minha Escala</span>
               </button>
             )}
@@ -349,8 +398,12 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
       )}
 
       {/* Filtros e Busca */}
-      <div className={`rounded-2xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${cardBg}`}>
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className={`relative z-10 rounded-2xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${cardBg}`}>
+        <div
+          className={`flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl border ${
+            isDark ? 'bg-[#0e0f12] border-[#282a33]' : 'bg-slate-100 border-slate-200'
+          }`}
+        >
           {(
             [
               { id: 'all', label: 'Todos' },
@@ -366,12 +419,12 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
                 key={f.id}
                 type="button"
                 onClick={() => setFilterMode(f.id)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                   active
-                    ? 'bg-gradient-to-r from-[#96183C] to-[#F89847] text-white shadow-sm'
+                    ? 'bg-[#9F243C] text-white shadow-md shadow-[#9F243C]/25'
                     : isDark
-                    ? 'bg-white/5 text-slate-400 hover:text-white'
-                    : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+                    ? 'text-slate-400 hover:text-white'
+                    : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 {f.label}
