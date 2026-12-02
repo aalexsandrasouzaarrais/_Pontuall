@@ -14,9 +14,12 @@ import { ManagerSidebar, ManagerTabId } from './ManagerSidebar';
 import { ManagerDashboardView } from './ManagerDashboardView';
 import { ManagerMatrixGrid } from '@/modules/shifts/components/ManagerMatrixGrid';
 import { OrbitCalendarView } from '@/modules/shifts/components/OrbitCalendarView';
+import { OrbitTrainingPublishPayload } from '@/modules/shifts/components/OrbitShiftModal';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
 import { ManagerPjDeliverablesView } from './ManagerPjDeliverablesView';
 import { ManagerTrainingCommunicationsHub } from '@/modules/training/components/ManagerTrainingCommunicationsHub';
+import { createTraining, enrollEmployeeInTraining } from '@/modules/training/services/trainingService';
+import { notifyDirectEnrollment } from '@/modules/training/services/trainingDispatchService';
 import { AddUserModal } from '@/modules/auth/components/AddUserModal';
 import { Employee, Shift, AbsenceJustification, TimeOffRequest, PjDeliverableReport } from '@/types';
 import { useTheme } from '@/shared/context/ThemeContext';
@@ -27,6 +30,7 @@ interface ManagerViewProps {
   activeEmployee?: Employee;
   notificationsCount?: number;
   onAddShift: (shift: Partial<Shift>) => void;
+  onTrainingShiftCreated?: (shift: Shift) => void;
   onUpdateShift: (shift: Shift, notifyEmployee?: boolean, changeReason?: string) => void;
   onDeleteShift: (id: string) => void;
   onDeleteShiftsBulk?: (ids: string[]) => void;
@@ -56,7 +60,7 @@ interface ManagerViewProps {
 }
 
 export const ManagerView: React.FC<ManagerViewProps> = ({
-  employees, shifts, activeEmployee, notificationsCount, onAddShift, onUpdateShift, onDeleteShift, onDeleteShiftsBulk, onAddEmployee,
+  employees, shifts, activeEmployee, notificationsCount, onAddShift, onTrainingShiftCreated, onUpdateShift, onDeleteShift, onDeleteShiftsBulk, onAddEmployee,
   onUpdateEmployee, onDeactivateEmployee, onOpenRequests, onOpenChat,
   onOpenNotifications, onSwitchToEmployee, pendingRequestsCount, unreadChatCount, onResetUnreadChat, onChatViewActive, onOpenProfile,
   justifications, requests, pjReports = [], onApproveRequest, onRejectRequest, onApproveJustification, onRejectJustification,
@@ -240,6 +244,51 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
     URL.revokeObjectURL(link.href);
   };
 
+  const handlePublishTrainingFromOrbit = async (payload: OrbitTrainingPublishPayload) => {
+    const companyId = activeEmployee?.companyId || employees[0]?.companyId || 'default';
+    const startIso = new Date(`${payload.date}T${payload.startTime}:00`).toISOString();
+    const endIso = new Date(`${payload.date}T${payload.endTime}:00`).toISOString();
+    const res = await createTraining({
+      companyId,
+      createdById: activeEmployee?.id || null,
+      title: payload.title,
+      program: payload.program,
+      modality: payload.modality,
+      meetUrl: payload.meetUrl,
+      location: payload.location,
+      startAt: startIso,
+      endAt: endIso,
+      enrollmentWindowDays: payload.enrollmentWindowDays,
+      maxSeats: payload.maxSeats,
+      isMandatory: payload.isMandatory,
+      mandatoryRoles: payload.mandatoryRoles,
+    });
+
+    if (res.ok && res.training && payload.initialEnrolledEmployeeId) {
+      const targetEmp = employees.find((e) => e.id === payload.initialEnrolledEmployeeId);
+      if (targetEmp) {
+        const enrollRes = await enrollEmployeeInTraining({
+          training: res.training,
+          employee: targetEmp,
+          enrolledById: activeEmployee?.id || null,
+          enrollments: [],
+          penalties: [],
+          isManagerDirect: true,
+          leaderJustification: 'Inscrito via criação de escala no calendário.',
+        });
+        if (enrollRes.ok) {
+          void notifyDirectEnrollment({
+            training: res.training,
+            targetEmployees: [targetEmp],
+            actor: activeEmployee || null,
+            enrollmentId: enrollRes.enrollment?.id,
+            resetAcknowledgment: true,
+          });
+        }
+      }
+    }
+  };
+
   return <>
     <div className={`flex flex-col md:flex-row flex-1 w-full min-h-[calc(100vh-50px)] overflow-hidden transition-colors duration-300 manager-scope ${theme} ${
       isDark ? 'bg-[#0f1117]' : 'bg-[#f8fafc] text-slate-800'
@@ -279,17 +328,20 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
             onDeleteShift={onDeleteShift}
             onDeleteShiftsBulk={onDeleteShiftsBulk}
             onAddEmployee={() => setIsAddUserModalOpen(true)}
+            onPublishTrainingFromShift={handlePublishTrainingFromOrbit}
             theme={theme}
             activeEmployee={activeEmployee}
             isRh={activeEmployee?.isRh || activeEmployee?.roleType === 'rh' || activeEmployee?.isMasterManager}
           />
         ) : activeTab === 'treinamentos' ? (
-          <ErrorBoundary fallbackTitle="Treinamentos & Meet" fallbackMessage="Ocorreu uma instabilidade ao carregar os indicadores e divulgações de treinamentos.">
+          <ErrorBoundary fallbackTitle="Treinamentos & Meet" fallbackMessage="Ocorreu uma instabilidade ao carregar o módulo de treinamentos.">
             <ManagerTrainingCommunicationsHub
               employees={employees}
               activeEmployee={activeEmployee}
               isDark={isDark}
               isRh={activeEmployee?.isRh || activeEmployee?.roleType === 'rh' || activeEmployee?.isMasterManager}
+              onShiftCreated={onTrainingShiftCreated}
+              onNavigateToCalendar={() => setActiveTab('orbit')}
             />
           </ErrorBoundary>
         ) : activeTab === 'dashboard' ? (

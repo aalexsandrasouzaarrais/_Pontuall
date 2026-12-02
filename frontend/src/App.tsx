@@ -16,8 +16,11 @@ import {
   ManagerRequestsModal 
 } from '@/modules/requests/components/ManagerRequestsModal';
 import { 
-  ShiftDetailModal 
+  ShiftDetailModal,
+  ShiftTrainingInfo
 } from '@/modules/shifts/components/ShiftDetailModal';
+import { EmployeeTrainingView } from '@/modules/training/components/EmployeeTrainingView';
+import { fetchTrainingInfoForShift } from '@/modules/training/services/trainingService';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
 import { 
   ShiftSwapModal 
@@ -324,7 +327,7 @@ function AppContent() {
   
   // Employee Tabs
   const [managerActiveTab, setManagerActiveTab] = useState<any>('orbit');
-  const [employeeTab, setEmployeeTab] = useState<'overview' | 'pj_reports' | 'calendar' | 'requests' | 'justifications' | 'chat'>('overview');
+  const [employeeTab, setEmployeeTab] = useState<'overview' | 'pj_reports' | 'calendar' | 'trainings' | 'requests' | 'justifications' | 'chat'>('overview');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   // Sincronização e filtragem por empresa/gestor com o Supabase
@@ -491,6 +494,7 @@ function AppContent() {
 
   // Modals state
   const [selectedShiftForDetail, setSelectedShiftForDetail] = useState<Shift | null>(null);
+  const [selectedShiftTrainingInfo, setSelectedShiftTrainingInfo] = useState<ShiftTrainingInfo | null>(null);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
   const [isSwapModalOpen, setIsSwapModalOpen] = useState(false);
   const [isJustificationModalOpen, setIsJustificationModalOpen] = useState(false);
@@ -1767,7 +1771,13 @@ function AppContent() {
 
   const handleOpenShiftDetails = (shift: Shift) => {
     setSelectedShiftForDetail(shift);
+    setSelectedShiftTrainingInfo(null);
     setIsDetailModalOpen(true);
+    if (shift.type === 'training') {
+      void fetchTrainingInfoForShift(shift, activeEmployee?.companyId, employees)
+        .then((info) => setSelectedShiftTrainingInfo(info))
+        .catch(() => setSelectedShiftTrainingInfo(null));
+    }
   };
 
   const visibleEmployees = React.useMemo(() => {
@@ -1917,6 +1927,9 @@ function AppContent() {
             activeEmployee={activeEmployee}
             notificationsCount={notifications.filter(n => !n.read).length}
             onAddShift={handleAddShift}
+            onTrainingShiftCreated={(createdShift) => {
+              setShifts(prev => [createdShift, ...prev.filter(s => s.id !== createdShift.id)]);
+            }}
             onUpdateShift={handleUpdateShift}
             onDeleteShift={handleDeleteShift}
             onDeleteShiftsBulk={handleDeleteShiftsBulk}
@@ -1949,7 +1962,7 @@ function AppContent() {
           <EmployeeSidebar
             activeTab={
               activeEmployee.contractType === 'PJ'
-                ? (employeeTab === 'chat' || employeeTab === 'pj_reports' ? employeeTab : 'overview')
+                ? (employeeTab === 'chat' || employeeTab === 'pj_reports' || employeeTab === 'trainings' ? employeeTab : 'overview')
                 : (employeeTab === 'pj_reports' ? 'overview' : employeeTab)
             }
             onTabChange={(tab) => {
@@ -2064,6 +2077,21 @@ function AppContent() {
                 onSendJustification={() => { setEditingJustification(null); setJustificationPrefill(null); setIsJustificationModalOpen(true); }}
                 isLightTheme={!isDark}
               />
+            )}
+
+            {/* Tab Treinamentos Ao Vivo & Presencial (CLT e PJ) */}
+            {employeeTab === 'trainings' && (
+              <ErrorBoundary fallbackTitle="Treinamentos" fallbackMessage="Não foi possível carregar o módulo de treinamentos.">
+                <EmployeeTrainingView
+                  activeEmployee={activeEmployee}
+                  employees={employees}
+                  isDark={isDark}
+                  onShiftCreated={(createdShift) => {
+                    setShifts(prev => [createdShift, ...prev.filter(s => s.id !== createdShift.id)]);
+                  }}
+                  onOpenCalendar={() => setEmployeeTab('calendar')}
+                />
+              </ErrorBoundary>
             )}
 
             {/* Tab 3: Time Off & Swaps (Apenas CLT / Temporário) */}
@@ -2741,9 +2769,11 @@ function AppContent() {
         shift={selectedShiftForDetail}
         employees={employees}
         isOpen={isDetailModalOpen}
+        trainingInfo={selectedShiftTrainingInfo}
         onClose={() => {
           setIsDetailModalOpen(false);
           setSelectedShiftForDetail(null);
+          setSelectedShiftTrainingInfo(null);
         }}
         isLightTheme={!isDark}
       />

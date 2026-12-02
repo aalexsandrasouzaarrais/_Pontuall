@@ -765,6 +765,22 @@ export async function notifyDirectEnrollment(params: {
   if (!params.demoMode) {
     const validIds = employeeIds.filter((id) => isUuid(id));
     if (validIds.length > 0) {
+      if (params.resetAcknowledgment !== false && isUuid(params.training.id)) {
+        if (params.enrollmentId && isUuid(params.enrollmentId)) {
+          await supabase
+            .from('TAB_Treinamento_Inscricao')
+            .update({ Flg_Ciente_Colaborador: false })
+            .eq('Idf_Inscricao', params.enrollmentId);
+        } else {
+          await supabase
+            .from('TAB_Treinamento_Inscricao')
+            .update({ Flg_Ciente_Colaborador: false })
+            .eq('Idf_Treinamento', params.training.id)
+            .in('Idf_Colaborador', validIds)
+            .eq('Tpo_Status', 'confirmado');
+        }
+      }
+
       const nowIso = new Date().toISOString();
       await supabase.from('TAB_Notificacao').insert(
         validIds.map((empId) => ({
@@ -804,6 +820,31 @@ export async function notifyDirectEnrollment(params: {
     }
   }
 
+  // Atualiza tambem fallback local quando o ambiente operar sem tabelas SQL aplicadas
+  if (params.resetAcknowledgment !== false) {
+    try {
+      const safeCompany = (params.training.companyId || 'default').replace(/[^a-zA-Z0-9_-]/g, '');
+      const storageKey = `pontual_training_workspace_${safeCompany}`;
+      const raw = safeStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed?.enrollments)) {
+          const targetSet = new Set(employeeIds);
+          parsed.enrollments = parsed.enrollments.map((enr: any) => {
+            if (
+              (params.enrollmentId && enr.id === params.enrollmentId) ||
+              (enr.trainingId === params.training.id && targetSet.has(enr.employeeId))
+            ) {
+              return { ...enr, employeeAcknowledged: false };
+            }
+            return enr;
+          });
+          safeStorage.setItem(storageKey, JSON.stringify(parsed));
+        }
+      }
+    } catch {}
+  }
+
   await showPwaNotificationOrFallback({
     title: `📌 Alerta de ciência enviado`,
     body: `${params.targetEmployees.length} colaborador(es) notificado(s) via Push, Chat e E-mail.`,
@@ -825,7 +866,27 @@ export async function confirmEnrollmentAcknowledgment(params: {
   companyId?: string | null;
   demoMode?: boolean;
 }): Promise<{ ok: boolean; error?: string }> {
-  if (params.demoMode || !isUuid(params.enrollmentId)) {
+  if (params.demoMode) {
+    return { ok: true };
+  }
+
+  if (!isUuid(params.enrollmentId)) {
+    try {
+      const safeCompany = (params.companyId || 'default').replace(/[^a-zA-Z0-9_-]/g, '');
+      const storageKey = `pontual_training_workspace_${safeCompany}`;
+      const raw = safeStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed?.enrollments)) {
+          parsed.enrollments = parsed.enrollments.map((enr: any) =>
+            enr.id === params.enrollmentId && enr.employeeId === params.employeeId
+              ? { ...enr, employeeAcknowledged: true }
+              : enr
+          );
+          safeStorage.setItem(storageKey, JSON.stringify(parsed));
+        }
+      }
+    } catch {}
     return { ok: true };
   }
 

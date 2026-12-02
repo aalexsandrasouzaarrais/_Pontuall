@@ -19,7 +19,7 @@ import {
   Trash2
 } from 'lucide-react';
 import { Employee, Shift, ShiftTemplate, TimeOffRequest, AbsenceJustification } from '@/types';
-import { OrbitShiftModal, ORBIT_COLORS } from './OrbitShiftModal';
+import { OrbitShiftModal, ORBIT_COLORS, OrbitTrainingPublishPayload } from './OrbitShiftModal';
 import { ShiftTemplatesModal } from './ShiftTemplatesModal';
 import { DeleteShiftsModal } from './DeleteShiftsModal';
 import { findShiftOverlapConflict, checkTimeOffConflict } from '@/shared/utils/shiftValidation';
@@ -35,6 +35,7 @@ interface OrbitCalendarViewProps {
   onDeleteShift: (id: string) => void;
   onDeleteShiftsBulk?: (ids: string[]) => void;
   onAddEmployee: () => void;
+  onPublishTrainingFromShift?: (payload: OrbitTrainingPublishPayload) => void | Promise<void>;
   theme?: 'light' | 'dark';
   activeEmployee?: Employee;
   isRh?: boolean;
@@ -170,6 +171,7 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
   onDeleteShift,
   onDeleteShiftsBulk,
   onAddEmployee,
+  onPublishTrainingFromShift,
   theme = 'dark',
   activeEmployee,
   isRh: propsIsRh,
@@ -1981,6 +1983,7 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
         justifications={justifications}
         isRh={isRh}
         onSave={handleSaveShift}
+        onPublishTrainingFromShift={onPublishTrainingFromShift}
         onDelete={(id) => {
           onDeleteShift(id);
           setIsShiftModalOpen(false);

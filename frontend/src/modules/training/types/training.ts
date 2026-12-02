@@ -93,9 +93,110 @@ export interface TrainingDispatch {
   sentAt: string;
 }
 
+export interface TrainingCreateInput {
+  companyId: string;
+  createdById?: string | null;
+  title: string;
+  description?: string;
+  program: TrainingProgram;
+  modality: TrainingModality;
+  meetUrl?: string;
+  location?: string;
+  startAt: string;
+  endAt: string;
+  enrollmentStartAt?: string;
+  enrollmentEndAt?: string;
+  enrollmentWindowDays?: number;
+  maxSeats: number;
+  minAttendancePercent?: number;
+  isMandatory?: boolean;
+  mandatoryRoles?: string[];
+}
+
+export interface TrainingUpdateInput {
+  title?: string;
+  description?: string;
+  program?: TrainingProgram;
+  modality?: TrainingModality;
+  meetUrl?: string;
+  location?: string;
+  startAt?: string;
+  endAt?: string;
+  enrollmentStartAt?: string;
+  enrollmentEndAt?: string;
+  maxSeats?: number;
+  minAttendancePercent?: number;
+  isMandatory?: boolean;
+  mandatoryRoles?: string[];
+  status?: TrainingStatus;
+}
+
 export interface MeetParticipantSession {
   email?: string;
   displayName?: string;
   startTime: string;
   endTime: string;
+}
+
+export interface MeetAttendanceEvaluation {
+  watchedMinutes: number;
+  scheduledMinutes: number;
+  watchedPercent: number;
+  status: 'presente' | 'noshow';
+  meetsThreshold: boolean;
+}
+
+export interface ParsedMeetCsvRow {
+  displayName: string;
+  email: string;
+  durationMinutes: number;
+  joinedAt?: string;
+  exitedAt?: string;
+  rawLinesCount: number;
+}
+
+export interface ManualAttendanceDecisionItem {
+  enrollmentId: string;
+  status: 'presente' | 'noshow' | 'cancelado_antecipado';
+  watchedMinutes?: number;
+  absenceJustification?: string;
+}
+
+export interface AttendanceReconciliationItem {
+  enrollmentId: string;
+  employeeId: string;
+  employeeName?: string;
+  status: 'presente' | 'noshow' | 'cancelado_antecipado';
+  watchedMinutes: number;
+  watchedPercent: number;
+  origin: AttendanceOrigin;
+  absenceJustification?: string;
+  penaltyApplied?: TrainingPenalty | null;
+}
+
+export interface AttendanceReconciliationResult {
+  ok: boolean;
+  fromServer: boolean;
+  mode: AttendanceOrigin;
+  processedCount: number;
+  presentCount: number;
+  noShowCount: number;
+  items: AttendanceReconciliationItem[];
+  message?: string;
+  error?: string;
+}
+
+export interface TrainingCalendarDraft {
+  title: string;
+  program: TrainingProgram;
+  modality: TrainingModality;
+  meetUrl?: string;
+  location?: string;
+  date: string; // YYYY-MM-DD
+  startTime: string; // HH:mm
+  endTime: string; // HH:mm
+  maxSeats: number;
+  enrollmentWindowDays: number;
+  isMandatory: boolean;
+  mandatoryRoles: string[];
 }
