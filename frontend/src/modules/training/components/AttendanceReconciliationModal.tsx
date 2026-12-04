@@ -16,7 +16,11 @@ import {
   TrainingEnrollment,
   TrainingPenalty,
 } from '../types/training';
-import { extractGoogleMeetCode } from '../domain/enrollmentRules';
+import {
+  detectTrainingVideoProvider,
+  extractDailyRoomName,
+  extractGoogleMeetCode,
+} from '../domain/enrollmentRules';
 import {
   parseGoogleMeetAttendanceCsv,
   reconcileMeetCsvWithEnrollments,
@@ -63,7 +67,14 @@ export const AttendanceReconciliationModal: React.FC<AttendanceReconciliationMod
     setErrorMsg(null);
     setCsvContent('');
     setGoogleAccessToken('');
-    setMode(training.modality === 'meet_ao_vivo' ? 'meet_csv' : 'manual');
+    const provider = detectTrainingVideoProvider(training.meetUrl, training.meetRoomCode);
+    setMode(
+      training.modality === 'meet_ao_vivo'
+        ? provider === 'daily'
+          ? 'daily_api'
+          : 'meet_api'
+        : 'manual'
+    );
 
     const initialManual: Record<string, ManualAttendanceDecisionItem> = {};
     for (const enr of eligibleEnrollments) {
@@ -90,6 +101,10 @@ export const AttendanceReconciliationModal: React.FC<AttendanceReconciliationMod
 
   if (!isOpen || !training) return null;
 
+  const videoProvider = detectTrainingVideoProvider(training.meetUrl, training.meetRoomCode);
+  const dailyRoomName =
+    extractDailyRoomName(training.meetUrl) ||
+    (videoProvider === 'daily' ? training.meetRoomCode || null : null);
   const meetCode = training.meetRoomCode || extractGoogleMeetCode(training.meetUrl);
 
   const handleCsvFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -167,6 +182,42 @@ export const AttendanceReconciliationModal: React.FC<AttendanceReconciliationMod
         <div className="px-6 pt-4 flex flex-wrap gap-2">
           {training.modality === 'meet_ao_vivo' && (
             <>
+              {videoProvider === 'daily' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('daily_api');
+                    setErrorMsg(null);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all ${
+                    mode === 'daily_api'
+                      ? 'bg-gradient-to-r from-[#96183C] to-[#F89847] text-white'
+                      : isDark
+                      ? 'bg-white/5 text-slate-400 hover:text-white'
+                      : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  <Video className="w-3.5 h-3.5" />
+                  <span>Daily.co Automático</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('meet_api');
+                  setErrorMsg(null);
+                }}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all ${
+                  mode === 'meet_api'
+                    ? 'bg-gradient-to-r from-[#96183C] to-[#F89847] text-white'
+                    : isDark
+                    ? 'bg-white/5 text-slate-400 hover:text-white'
+                    : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                <Video className="w-3.5 h-3.5" />
+                <span>Google Meet Automático</span>
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -183,23 +234,6 @@ export const AttendanceReconciliationModal: React.FC<AttendanceReconciliationMod
               >
                 <FileSpreadsheet className="w-3.5 h-3.5" />
                 <span>CSV do Google Meet</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('meet_api');
-                  setErrorMsg(null);
-                }}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all ${
-                  mode === 'meet_api'
-                    ? 'bg-gradient-to-r from-[#96183C] to-[#F89847] text-white'
-                    : isDark
-                    ? 'bg-white/5 text-slate-400 hover:text-white'
-                    : 'bg-slate-100 text-slate-600'
-                }`}
-              >
-                <Video className="w-3.5 h-3.5" />
-                <span>Google Meet API v2</span>
               </button>
             </>
           )}
@@ -234,6 +268,24 @@ export const AttendanceReconciliationModal: React.FC<AttendanceReconciliationMod
           {eligibleEnrollments.length === 0 ? (
             <div className={`rounded-2xl border p-6 text-center text-xs opacity-75 ${mutedBox}`}>
               Não há inscritos confirmados aguardando apuração nesta turma.
+            </div>
+          ) : mode === 'daily_api' ? (
+            <div className={`rounded-2xl border p-4 space-y-3 text-xs ${mutedBox}`}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold">Sala Daily.co</span>
+                <span className="font-mono px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-400 font-bold">
+                  {dailyRoomName || 'Não identificada'}
+                </span>
+              </div>
+              <p className="opacity-80 leading-relaxed">
+                Consulta automaticamente o tempo real de permanência no Daily.co usando a{' '}
+                <code>DAILY_API_KEY</code> configurada no servidor — sem precisar colar nenhum token.
+              </p>
+              {!dailyRoomName && (
+                <p className="text-amber-400 font-semibold">
+                  Esta turma ainda não tem uma sala Daily.co vinculada. Gere a sala no card da turma ou selecione outra aba de apuração.
+                </p>
+              )}
             </div>
           ) : mode === 'meet_csv' ? (
             <div className="space-y-3">
@@ -310,22 +362,31 @@ export const AttendanceReconciliationModal: React.FC<AttendanceReconciliationMod
                   {meetCode || 'Não identificado'}
                 </span>
               </div>
-              <p className="opacity-75">
-                Consulta automaticamente <code>conferenceRecords → participants → participantSessions</code> na Google Meet REST API v2 e exige conta Google Workspace com o escopo{' '}
-                <code>https://www.googleapis.com/auth/meetings.space.readonly</code>.
+              <p className="opacity-80 leading-relaxed">
+                Consulta automaticamente o tempo real de participação no Google Meet usando a integração OAuth configurada no servidor — clique em{' '}
+                <strong>Confirmar Apuração</strong>, sem precisar colar token.
               </p>
-              <div>
-                <label className="block font-bold mb-1">Token OAuth Google Workspace (opcional se configurado no servidor)</label>
-                <input
-                  type="password"
-                  value={googleAccessToken}
-                  onChange={(e) => setGoogleAccessToken(e.target.value)}
-                  placeholder="ya29.... (deixe em branco para usar GOOGLE_MEET_ACCESS_TOKEN do servidor)"
-                  className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${
-                    isDark ? 'bg-black/30 border-white/10 text-white' : 'bg-white border-slate-200 text-slate-800'
-                  }`}
-                />
-              </div>
+              {!meetCode && (
+                <p className="text-amber-400 font-semibold">
+                  Esta turma ainda não possui código do Google Meet vinculado. Gere a sala no card da turma ou use CSV / Chamada Manual.
+                </p>
+              )}
+              <details className="pt-1">
+                <summary className="cursor-pointer font-semibold opacity-75 hover:opacity-100 select-none">
+                  Avançado: informar token OAuth manual temporário (opcional)
+                </summary>
+                <div className="mt-2">
+                  <input
+                    type="password"
+                    value={googleAccessToken}
+                    onChange={(e) => setGoogleAccessToken(e.target.value)}
+                    placeholder="ya29.... (deixe em branco para usar OAuth automático do servidor)"
+                    className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${
+                      isDark ? 'bg-black/30 border-white/10 text-white' : 'bg-white border-slate-200 text-slate-800'
+                    }`}
+                  />
+                </div>
+              </details>
             </div>
           ) : (
             <div className="space-y-2">
@@ -442,6 +503,8 @@ export const AttendanceReconciliationModal: React.FC<AttendanceReconciliationMod
             disabled={
               submitting ||
               eligibleEnrollments.length === 0 ||
+              (mode === 'daily_api' && !dailyRoomName) ||
+              (mode === 'meet_api' && !meetCode) ||
               (mode === 'meet_csv' && (!csvContent.trim() || (csvPreview?.rows.length || 0) === 0))
             }
             onClick={handleConfirm}

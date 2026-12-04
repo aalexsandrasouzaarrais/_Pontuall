@@ -6,67 +6,26 @@ import {
   isUuid,
   safeParseJsonBody,
 } from '../auth/_security.js';
+import {
+  computeMergedDurationMs,
+  detectVideoProviderFromTraining,
+  extractDailyRoomNameFromUrl,
+  extractMeetCodeFromUrl,
+  fetchDailyRoomAttendance,
+  isValidDailyRoomName,
+  normalizeParticipantText,
+} from './_daily.js';
+import {
+  buildEnrollmentFirstLastCounts,
+  fetchGoogleMeetAttendance,
+  resolveMatchedParticipantMinutes,
+} from './_googleMeet.js';
 
 const MEET_CODE_STRICT_RE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/i;
-const CONFERENCE_RECORD_RE = /^conferenceRecords\/[a-zA-Z0-9._-]+$/;
-const PARTICIPANT_RESOURCE_RE = /^conferenceRecords\/[a-zA-Z0-9._-]+\/participants\/[a-zA-Z0-9._-]+$/;
 const MAX_CSV_CHARS = 45000;
 
-function normalizeParticipantText(value) {
-  return String(value || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9@._-]+/g, ' ')
-    .trim();
-}
-
-function extractMeetCodeFromUrl(url) {
-  if (typeof url !== 'string') return null;
-  try {
-    const parsed = new URL(url.trim());
-    if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'meet.google.com') {
-      return null;
-    }
-    const m = /^\/([a-z]{3}-[a-z]{4}-[a-z]{3})(?:\/|$)/i.exec(parsed.pathname);
-    return m ? m[1].toLowerCase() : null;
-  } catch {
-    return null;
-  }
-}
-
 function mergeMeetSessions(sessions, windowStartIso, windowEndIso) {
-  const winStartMs = windowStartIso ? new Date(windowStartIso).getTime() : NaN;
-  const winEndMs = windowEndIso ? new Date(windowEndIso).getTime() : NaN;
-  const hasStart = Number.isFinite(winStartMs);
-  const hasEnd = Number.isFinite(winEndMs);
-
-  const intervals = [];
-  for (const s of sessions || []) {
-    const rawStart = new Date(s.startTime).getTime();
-    const rawEnd = new Date(s.endTime).getTime();
-    if (!Number.isFinite(rawStart) || !Number.isFinite(rawEnd) || rawEnd <= rawStart) continue;
-    const startMs = hasStart ? Math.max(rawStart, winStartMs) : rawStart;
-    const endMs = hasEnd ? Math.min(rawEnd, winEndMs) : rawEnd;
-    if (endMs > startMs) intervals.push({ startMs, endMs });
-  }
-
-  if (intervals.length === 0) return 0;
-  intervals.sort((a, b) => a.startMs - b.startMs);
-
-  const merged = [{ ...intervals[0] }];
-  for (let i = 1; i < intervals.length; i++) {
-    const cur = intervals[i];
-    const last = merged[merged.length - 1];
-    if (cur.startMs <= last.endMs) {
-      last.endMs = Math.max(last.endMs, cur.endMs);
-    } else {
-      merged.push({ ...cur });
-    }
-  }
-
-  const totalMs = merged.reduce((sum, item) => sum + (item.endMs - item.startMs), 0);
-  return Math.round(totalMs / 60000);
+  return Math.round(computeMergedDurationMs(sessions, windowStartIso, windowEndIso) / 60000);
 }
 
 function evaluateWatchedPercent(watchedMinutes, startIso, endIso, minAttendancePercent = 80) {
@@ -222,25 +181,6 @@ function parseMeetAttendanceCsv(csvText) {
   return Array.from(aggregated.values());
 }
 
-async function fetchMeetJson(url, accessToken) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
-  try {
-    const response = await fetch(url, {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        Accept: 'application/json',
-      },
-      signal: controller.signal,
-    });
-    const data = await response.json().catch(() => null);
-    return { ok: response.ok, status: response.status, data };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 export default async function handler(req, res) {
   applyCorsHeaders(req, res, 'POST,OPTIONS');
 
@@ -283,8 +223,8 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Identificador de treinamento inválido.' });
     }
 
-    const mode = String(body.mode || 'manual').trim();
-    if (!['meet_api', 'meet_csv', 'manual'].includes(mode)) {
+    const requestedMode = String(body.mode || 'manual').trim();
+    if (!['daily_api', 'meet_api', 'meet_csv', 'manual'].includes(requestedMode)) {
       return res.status(400).json({ error: 'Modo de apuração inválido.' });
     }
 
@@ -302,6 +242,11 @@ export default async function handler(req, res) {
     if (!training) {
       return res.status(404).json({ error: 'Treinamento não encontrado para a sua organização.' });
     }
+
+    const provider = detectVideoProviderFromTraining(training.Url_Meet, training.Cod_Meet_Room);
+    const hasGoogleToken = Boolean(String(body.googleAccessToken || '').trim());
+    const mode =
+      requestedMode === 'meet_api' && !hasGoogleToken && provider === 'daily' ? 'daily_api' : requestedMode;
 
     const { data: enrollments, error: enrollErr } = await supabaseAdmin
       .from('TAB_Treinamento_Inscricao')
@@ -324,17 +269,50 @@ export default async function handler(req, res) {
 
     const decisions = [];
 
-    if (mode === 'meet_api') {
-      const accessToken = String(body.googleAccessToken || process.env.GOOGLE_MEET_ACCESS_TOKEN || '')
-        .replace(/^Bearer\s+/i, '')
-        .trim();
-      if (!accessToken) {
+    if (mode === 'daily_api') {
+      const roomName =
+        extractDailyRoomNameFromUrl(training.Url_Meet) ||
+        (isValidDailyRoomName(training.Cod_Meet_Room) ? String(training.Cod_Meet_Room).trim() : null);
+
+      if (!roomName) {
         return res.status(400).json({
-          error:
-            'Token Google Workspace OAuth ausente (escopo meetings.space.readonly). Informe o token ou importe o CSV de presença do Google Meet.',
+          error: 'Este treinamento não possui uma sala Daily.co válida configurada.',
         });
       }
 
+      const apiResult = await fetchDailyRoomAttendance({
+        roomName,
+        trainingStartIso: training.Dta_Inicio,
+        trainingEndIso: training.Dta_Fim,
+      });
+
+      if (!apiResult.ok) {
+        return res.status(apiResult.status).json({ error: apiResult.error });
+      }
+
+      for (const enrollment of activeEnrollments) {
+        const byUserId = apiResult.minutesByUserId.get(enrollment.Idf_Colaborador);
+        const empName = normalizeParticipantText(enrollment?.TAB_Colaborador?.Nme_Colaborador);
+        const empEmailPrefix = normalizeParticipantText(
+          String(enrollment?.TAB_Colaborador?.Eml_Corporativo || '').split('@')[0]
+        );
+        const mins =
+          byUserId !== undefined
+            ? byUserId
+            : (empName && apiResult.minutesByNormalizedName.get(empName)) ||
+              (empEmailPrefix && apiResult.minutesByNormalizedName.get(empEmailPrefix)) ||
+              0;
+
+        const evalRes = evaluateWatchedPercent(
+          mins,
+          training.Dta_Inicio,
+          training.Dta_Fim,
+          training.Num_Percentual_Minimo_Presenca
+        );
+        decisions.push({ enrollment, ...evalRes, absenceJustification: null });
+      }
+    } else if (mode === 'meet_api') {
+      const explicitToken = typeof body.googleAccessToken === 'string' ? body.googleAccessToken : undefined;
       const meetCode = String(training.Cod_Meet_Room || extractMeetCodeFromUrl(training.Url_Meet) || '')
         .trim()
         .toLowerCase();
@@ -342,76 +320,28 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: 'Código da sala Google Meet inválido ou ausente.' });
       }
 
-      const confRes = await fetchMeetJson(
-        `https://meet.googleapis.com/v2/conferenceRecords?filter=${encodeURIComponent(`space.meeting_code="${meetCode}"`)}`,
-        accessToken
-      );
-
-      if (!confRes.ok) {
-        return res.status(confRes.status === 401 || confRes.status === 403 ? 401 : 502).json({
-          error: 'Falha ao consultar conferência na Google Meet API v2. Verifique permissões OAuth.',
-        });
-      }
-
-      const records = Array.isArray(confRes.data?.conferenceRecords) ? confRes.data.conferenceRecords : [];
-      if (records.length === 0) {
-        return res.status(404).json({ error: `Nenhuma conferência encontrada no Google Meet para ${meetCode}.` });
-      }
-
-      let chosen = records[0];
-      const windowOverlap = records.find((r) => {
-        const rStart = new Date(r.startTime || '').getTime();
-        return Number.isFinite(rStart) && rStart >= startMs - 45 * 60 * 1000 && rStart <= endMs + 90 * 60 * 1000;
+      const apiResult = await fetchGoogleMeetAttendance({
+        meetCode,
+        trainingStartIso: training.Dta_Inicio,
+        trainingEndIso: training.Dta_Fim,
+        explicitToken,
       });
-      if (windowOverlap) chosen = windowOverlap;
 
-      if (!chosen?.name || !CONFERENCE_RECORD_RE.test(chosen.name)) {
-        return res.status(502).json({ error: 'Recurso de conferência inválido retornado pela API do Meet.' });
+      if (!apiResult.ok) {
+        return res.status(apiResult.status).json({ error: apiResult.error });
       }
 
-      const participantsRes = await fetchMeetJson(
-        `https://meet.googleapis.com/v2/${chosen.name}/participants?pageSize=200`,
-        accessToken
+      const enrollmentFirstLastCounts = buildEnrollmentFirstLastCounts(
+        activeEnrollments.map((e) => e?.TAB_Colaborador?.Nme_Colaborador)
       );
-      if (!participantsRes.ok) {
-        return res.status(502).json({ error: 'Erro ao consultar participantes da conferência.' });
-      }
-
-      const minutesByName = new Map();
-      const participants = Array.isArray(participantsRes.data?.participants) ? participantsRes.data.participants : [];
-      for (const participant of participants) {
-        if (typeof participant?.name !== 'string' || !PARTICIPANT_RESOURCE_RE.test(participant.name)) continue;
-        const displayName =
-          participant?.signedinUser?.displayName ||
-          participant?.anonymousUser?.displayName ||
-          participant?.phoneUser?.displayName ||
-          '';
-        const normName = normalizeParticipantText(displayName);
-        if (!normName) continue;
-
-        const sessionsRes = await fetchMeetJson(
-          `https://meet.googleapis.com/v2/${participant.name}/participantSessions?pageSize=200`,
-          accessToken
-        );
-        if (!sessionsRes.ok) continue;
-
-        const rawSessions = Array.isArray(sessionsRes.data?.participantSessions)
-          ? sessionsRes.data.participantSessions
-          : [];
-        const mins = mergeMeetSessions(
-          rawSessions.map((s) => ({
-            startTime: String(s.startTime || ''),
-            endTime: String(s.endTime || chosen.endTime || training.Dta_Fim),
-          })),
-          training.Dta_Inicio,
-          training.Dta_Fim
-        );
-        minutesByName.set(normName, Math.max(minutesByName.get(normName) || 0, mins));
-      }
 
       for (const enrollment of activeEnrollments) {
-        const empName = normalizeParticipantText(enrollment?.TAB_Colaborador?.Nme_Colaborador);
-        const mins = (empName && minutesByName.get(empName)) || 0;
+        const mins = resolveMatchedParticipantMinutes({
+          employeeName: enrollment?.TAB_Colaborador?.Nme_Colaborador,
+          employeeEmail: enrollment?.TAB_Colaborador?.Eml_Corporativo,
+          minutesByNormalizedName: apiResult.minutesByNormalizedName,
+          enrollmentFirstLastCounts,
+        });
         const evalRes = evaluateWatchedPercent(
           mins,
           training.Dta_Inicio,
@@ -489,6 +419,7 @@ export default async function handler(req, res) {
     }
 
     const nowIso = new Date().toISOString();
+    const dbOrigin = mode === 'daily_api' ? 'meet_api' : mode;
     const processedItems = [];
     let presentCount = 0;
     let noShowCount = 0;
@@ -500,7 +431,7 @@ export default async function handler(req, res) {
           Tpo_Status: d.status,
           Num_Minutos_Assistidos: d.watchedMinutes,
           Num_Percentual_Assistido: d.watchedPercent,
-          Tpo_Origem_Presenca: mode,
+          Tpo_Origem_Presenca: dbOrigin,
           Des_Justificativa_Ausencia: d.absenceJustification ?? d.enrollment.Des_Justificativa_Ausencia ?? null,
           Dta_Presenca_Apurada: nowIso,
         })

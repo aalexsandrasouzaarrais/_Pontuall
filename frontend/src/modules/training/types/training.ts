@@ -12,7 +12,7 @@ export type EnrollmentStatus =
   | 'presente'
   | 'noshow';
 
-export type AttendanceOrigin = 'meet_api' | 'meet_csv' | 'manual';
+export type AttendanceOrigin = 'daily_api' | 'meet_api' | 'meet_csv' | 'manual';
 
 export type TrainingDispatchChannel = 'chat' | 'email' | 'push';
 
@@ -101,6 +101,8 @@ export interface TrainingCreateInput {
   program: TrainingProgram;
   modality: TrainingModality;
   meetUrl?: string;
+  autoCreateMeetRoom?: boolean;
+  autoCreateDailyRoom?: boolean;
   location?: string;
   startAt: string;
   endAt: string;
@@ -191,6 +193,8 @@ export interface TrainingCalendarDraft {
   program: TrainingProgram;
   modality: TrainingModality;
   meetUrl?: string;
+  autoCreateMeetRoom?: boolean;
+  autoCreateDailyRoom?: boolean;
   location?: string;
   date: string; // YYYY-MM-DD
   startTime: string; // HH:mm

@@ -229,7 +229,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, externalFe
         for (const authEndpoint of authEndpoints) {
           try {
             const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 3500);
+            const timer = setTimeout(() => controller.abort(), 10000);
             const res = await fetch(authEndpoint, {
               method: 'POST',
               credentials: 'include',
@@ -457,12 +457,12 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, externalFe
           for (const authEndpoint of authEndpoints) {
             try {
               const controller = new AbortController();
-              const timer = setTimeout(() => controller.abort(), 3000);
+              const timer = setTimeout(() => controller.abort(), 10000);
               const res = await fetch(authEndpoint, {
                 method: 'POST',
                 credentials: 'include',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ email: employeeObj.email, senha: passNorm }),
+                body: JSON.stringify({ identificador: cleanInput, email: employeeObj.email, senha: passNorm }),
                 signal: controller.signal,
               });
               clearTimeout(timer);

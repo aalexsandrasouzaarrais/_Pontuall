@@ -25,6 +25,7 @@ import {
 import {
   canEnrollInTraining,
   computeRemainingSeats,
+  detectTrainingVideoProvider,
   isRoleMandatoryForTraining,
   VISIBLE_PARTICIPANT_STATUSES,
 } from '../domain/enrollmentRules';
@@ -33,11 +34,13 @@ import {
   cancelEnrollmentWithJustification,
   enrollEmployeeInTraining,
   fetchTrainingWorkspace,
+  getDailyJoinSession,
 } from '../services/trainingService';
 import {
   confirmEnrollmentAcknowledgment,
   notifyEnrollmentRequested,
 } from '../services/trainingDispatchService';
+import { DailyVideoRoomModal } from './DailyVideoRoomModal';
 
 interface EmployeeTrainingViewProps {
   activeEmployee: Employee;
@@ -116,6 +119,12 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [busyTrainingId, setBusyTrainingId] = useState<string | null>(null);
   const [acknowledgingId, setAcknowledgingId] = useState<string | null>(null);
+  const [openingDailyId, setOpeningDailyId] = useState<string | null>(null);
+  const [activeDailyRoom, setActiveDailyRoom] = useState<{
+    title: string;
+    joinUrl: string;
+    isOwner: boolean;
+  } | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Modal de cancelamento antecipado justificado
@@ -277,6 +286,38 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
     }
   };
 
+  const handleJoinDailyClass = async (training: Training) => {
+    const fallbackUrl = sanitizeSafeUrl(training.meetUrl, { fallback: '' });
+    setOpeningDailyId(training.id);
+    setFeedback(null);
+    try {
+      const res = await getDailyJoinSession(training.id);
+      if (res.ok && res.joinUrl) {
+        setActiveDailyRoom({
+          title: training.title,
+          joinUrl: res.joinUrl,
+          isOwner: Boolean(res.isOwner),
+        });
+        return;
+      }
+
+      if (fallbackUrl && fallbackUrl !== '#') {
+        window.open(fallbackUrl, '_blank', 'noopener,noreferrer');
+        setFeedback({
+          type: 'success',
+          text: `Aula aberta em nova aba (${res.error || 'modo direto'}).`,
+        });
+      } else {
+        setFeedback({
+          type: 'error',
+          text: res.error || 'Não foi possível acessar a sala Daily.co.',
+        });
+      }
+    } finally {
+      setOpeningDailyId(null);
+    }
+  };
+
   const cardBg = isDark
     ? 'bg-[#12131a] border-white/10 text-slate-100'
     : 'bg-white border-slate-200 text-slate-800 shadow-sm';
@@ -352,7 +393,7 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
             </h1>
 
             <p className={`text-xs sm:text-sm leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-              Acompanhe vagas disponíveis, veja colegas já inscritos, solicite participação e acesse o link oficial do Google Meet direto pela sua escala.
+              Acompanhe vagas disponíveis, veja colegas já inscritos, solicite participação e acesse o link do Google Meet direto pelo sistema ou pela sua escala.
             </p>
           </div>
 
@@ -456,7 +497,7 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
               { id: 'all', label: 'Todos' },
               { id: 'mine', label: 'Meus Inscritos' },
               ...(hasMandatoryTrainings ? [{ id: 'mandatory' as FilterMode, label: 'Obrigatórios' }] : []),
-              { id: 'meet_ao_vivo', label: 'Google Meet' },
+              { id: 'meet_ao_vivo', label: 'Ao Vivo' },
               { id: 'presencial', label: 'Presencial' },
             ] as { id: FilterMode; label: string }[]
           ).map((f) => {
@@ -517,6 +558,13 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
             const visibleParticipants = trEnrollments.filter((e) => VISIBLE_PARTICIPANT_STATUSES.has(e.status));
             const myEnr = myEnrollmentByTraining.get(training.id);
             const safeMeet = sanitizeSafeUrl(training.meetUrl, { fallback: '' });
+            const videoProvider = detectTrainingVideoProvider(training.meetUrl, training.meetRoomCode);
+            const onlineBadgeLabel =
+              videoProvider === 'daily'
+                ? 'Daily.co Ao Vivo'
+                : videoProvider === 'google_meet'
+                ? 'Google Meet Ao Vivo'
+                : 'Sala Ao Vivo';
             const isRoleMandatory = isRoleMandatoryForTraining(activeEmployee.role, training);
 
             const enrollCheck = canEnrollInTraining({
@@ -558,7 +606,7 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
                         ) : (
                           <MapPin className="w-3 h-3" />
                         )}
-                        <span>{training.modality === 'meet_ao_vivo' ? 'Google Meet Ao Vivo' : 'Presencial'}</span>
+                        <span>{training.modality === 'meet_ao_vivo' ? onlineBadgeLabel : 'Presencial'}</span>
                       </span>
                       {(training.isMandatory || isRoleMandatory) && (
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-400 border border-amber-500/40">
@@ -735,16 +783,28 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
                   <div className="flex flex-wrap items-center gap-2">
                     {safeMeet && safeMeet !== '#' && (myEnr?.status === 'confirmado' || myEnr?.status === 'pendente_lider') && (
-                      <a
-                        href={safeMeet}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition-all shadow-sm"
-                      >
-                        <Video className="w-3.5 h-3.5" />
-                        <span>Abrir Google Meet</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
+                      videoProvider === 'daily' ? (
+                        <button
+                          type="button"
+                          disabled={openingDailyId === training.id}
+                          onClick={() => handleJoinDailyClass(training)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-55 text-white transition-all shadow-sm cursor-pointer"
+                        >
+                          <Video className="w-3.5 h-3.5" />
+                          <span>{openingDailyId === training.id ? 'Entrando...' : 'Entrar na Aula'}</span>
+                        </button>
+                      ) : (
+                        <a
+                          href={safeMeet}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition-all shadow-sm"
+                        >
+                          <Video className="w-3.5 h-3.5" />
+                          <span>Abrir Google Meet</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )
                     )}
 
                     {myEnr?.status === 'confirmado' && !myEnr.employeeAcknowledged && (
@@ -900,6 +960,15 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
           </form>
         </div>
       )}
+      {/* Modal Sala Daily.co Embutida */}
+      <DailyVideoRoomModal
+        isOpen={Boolean(activeDailyRoom)}
+        trainingTitle={activeDailyRoom?.title || ''}
+        joinUrl={activeDailyRoom?.joinUrl || ''}
+        isOwner={Boolean(activeDailyRoom?.isOwner)}
+        isDark={isDark}
+        onClose={() => setActiveDailyRoom(null)}
+      />
     </div>
   );
 };

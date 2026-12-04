@@ -4,6 +4,9 @@ import dispatchHandler from './_dispatch.js';
 import notifyHandler from './_notify.js';
 import acknowledgeHandler from './_acknowledge.js';
 import executiveSummaryHandler from './_executiveSummary.js';
+import dailyRoomHandler from './_dailyRoom.js';
+import dailyTokenHandler from './_dailyToken.js';
+import meetRoomHandler from './_meetRoom.js';
 
 const ACTION_HANDLERS = {
   'sync-meet-attendance': syncMeetAttendanceHandler,
@@ -11,6 +14,9 @@ const ACTION_HANDLERS = {
   notify: notifyHandler,
   acknowledge: acknowledgeHandler,
   'executive-summary': executiveSummaryHandler,
+  'daily-room': dailyRoomHandler,
+  'daily-token': dailyTokenHandler,
+  'meet-room': meetRoomHandler,
 };
 
 export function resolveTrainingAction(req) {

@@ -1,11 +1,16 @@
 import {
+  buildSmtpTransporter,
+  cacheMailTransporter,
   escapeHtml,
   getMailTransporter,
   getSmtpUser,
   getSupabaseAdmin,
+  isRetryableSmtpError,
   isUuid,
   isValidEmail,
   maskEmail,
+  resetMailTransporter,
+  resolveSmtpConfig,
 } from '../auth/_security.js';
 
 export const SEAT_OCCUPYING_STATUSES = new Set([
@@ -417,6 +422,17 @@ export function resolveCollaboratorEmail(row) {
   return null;
 }
 
+function formatSanitizedSmtpError(err) {
+  const code = String(err?.code || '').trim();
+  const responseCode = err?.responseCode ? String(err.responseCode).trim() : '';
+  const rawResp = String(err?.response || err?.message || 'SMTP_ERROR')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const parts = [code, responseCode, rawResp].filter(Boolean);
+  return parts.join(' ').slice(0, 140) || 'SMTP_ERROR';
+}
+
 export async function sendMailSafe({ to, bcc, subject, text, html }) {
   const transporter = getMailTransporter();
   const sender = getSmtpUser();
@@ -424,29 +440,49 @@ export async function sendMailSafe({ to, bcc, subject, text, html }) {
     return { sent: false, simulated: true, errorCode: 'SMTP_NOT_CONFIGURED' };
   }
 
+  const toList = (Array.isArray(to) ? to : [to]).filter((e) => isValidEmail(e));
+  const bccList = (bcc || []).filter((e) => isValidEmail(e));
+  if (toList.length === 0 && bccList.length === 0) {
+    return { sent: false, simulated: false, errorCode: 'NO_VALID_RECIPIENT' };
+  }
+
+  const mailOptions = {
+    from: `"Pontual Gestão de Pessoas" <${sender}>`,
+    replyTo: `"Suporte Pontual" <${sender}>`,
+    to: toList.length > 0 ? toList.join(', ') : sender,
+    ...(bccList.length > 0 ? { bcc: bccList.join(', ') } : {}),
+    subject,
+    text,
+    html,
+  };
+
   try {
-    const toList = (Array.isArray(to) ? to : [to]).filter((e) => isValidEmail(e));
-    const bccList = (bcc || []).filter((e) => isValidEmail(e));
-    if (toList.length === 0 && bccList.length === 0) {
-      return { sent: false, simulated: false, errorCode: 'NO_VALID_RECIPIENT' };
-    }
-
-    const info = await transporter.sendMail({
-      from: `"Pontual Gestão de Pessoas" <${sender}>`,
-      replyTo: `"Suporte Pontual" <${sender}>`,
-      to: toList.length > 0 ? toList.join(', ') : sender,
-      ...(bccList.length > 0 ? { bcc: bccList.join(', ') } : {}),
-      subject,
-      text,
-      html,
-    });
-
+    const info = await transporter.sendMail(mailOptions);
     return { sent: true, simulated: false, messageId: info.messageId };
   } catch (err) {
-    const errorCode = String(err?.code || err?.responseCode || err?.message || 'SMTP_ERROR').slice(0, 80);
+    const cfg = resolveSmtpConfig();
+    if (!cfg.hasExplicitPort && cfg.port === 465 && isRetryableSmtpError(err)) {
+      resetMailTransporter();
+      try {
+        const fallbackTransporter = buildSmtpTransporter({
+          host: cfg.host,
+          port: 587,
+          secure: false,
+          user: cfg.user,
+          pass: cfg.pass,
+        });
+        const info = await fallbackTransporter.sendMail(mailOptions);
+        cacheMailTransporter(fallbackTransporter, `${cfg.host}:587:false:${cfg.user}`);
+        return { sent: true, simulated: false, messageId: info.messageId };
+      } catch (fallbackErr) {
+        err = fallbackErr;
+      }
+    }
+
+    const errorCode = formatSanitizedSmtpError(err);
     console.warn(
       '[TrainingMail Vercel] Falha ao enviar e-mail:',
-      maskEmail(Array.isArray(to) ? to[0] : to),
+      maskEmail(toList[0] || bccList[0] || sender),
       errorCode
     );
     return { sent: false, simulated: false, errorCode };

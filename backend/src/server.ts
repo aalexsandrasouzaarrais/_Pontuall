@@ -1,8 +1,8 @@
+import 'dotenv/config';
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
-import dotenv from 'dotenv';
 import { authRoutes } from './modules/auth/authRoutes.js';
 import { shiftRoutes } from './modules/shifts/shiftRoutes.js';
 import { attendanceRoutes } from './modules/attendance/attendanceRoutes.js';
@@ -10,8 +10,6 @@ import { requestRoutes } from './modules/requests/requestRoutes.js';
 import { storageRoutes } from './modules/storage/storageRoutes.js';
 import { trainingRoutes } from './modules/training/trainingRoutes.js';
 import { trainingDispatchRoutes } from './modules/training/trainingDispatchRoutes.js';
-
-dotenv.config();
 
 const app = express();
 const port = process.env.PORT || 5000;

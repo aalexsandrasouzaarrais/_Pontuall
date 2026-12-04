@@ -30,16 +30,19 @@ import {
   composeTrainingLocation,
   computeDefaultEnrollmentWindow,
   computeRemainingSeats,
-  extractGoogleMeetCode,
+  detectTrainingVideoProvider,
+  extractOnlineRoomCode,
   isRoleMandatoryForTraining,
   OCCUPIED_SEAT_STATUSES,
 } from '../domain/enrollmentRules';
 import {
+  createGoogleMeetTrainingRoom,
   createTraining,
   decideEnrollment,
   enrollEmployeeInTraining,
   enrollMandatoryRolesBatch,
   fetchTrainingWorkspace,
+  getDailyJoinSession,
   updateTraining,
 } from '../services/trainingService';
 import {
@@ -47,6 +50,7 @@ import {
   notifyEnrollmentDecision,
 } from '../services/trainingDispatchService';
 import { AttendanceReconciliationModal } from './AttendanceReconciliationModal';
+import { DailyVideoRoomModal } from './DailyVideoRoomModal';
 
 export interface ManagerTrainingAnalyticsContext {
   trainings: Training[];
@@ -105,6 +109,7 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [modality, setModality] = useState<TrainingModality>('meet_ao_vivo');
+  const [autoCreateMeetRoom, setAutoCreateMeetRoom] = useState(true);
   const [meetUrl, setMeetUrl] = useState('');
   const [locationPlace, setLocationPlace] = useState('');
   const [locationAddress, setLocationAddress] = useState('');
@@ -114,6 +119,15 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
   const [windowDays, setWindowDays] = useState(15);
   const [maxSeats, setMaxSeats] = useState(20);
   const [minPercent, setMinPercent] = useState(80);
+
+  // Sala Daily.co embutida / geração sob demanda
+  const [openingDailyId, setOpeningDailyId] = useState<string | null>(null);
+  const [generatingRoomId, setGeneratingRoomId] = useState<string | null>(null);
+  const [activeDailyRoom, setActiveDailyRoom] = useState<{
+    title: string;
+    joinUrl: string;
+    isOwner: boolean;
+  } | null>(null);
 
   // Modal de reprovação justificada
   const [rejectTarget, setRejectTarget] = useState<{
@@ -171,7 +185,63 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
     [latestPenaltyByEmployee]
   );
 
-  const extractedPreviewCode = useMemo(() => extractGoogleMeetCode(meetUrl), [meetUrl]);
+  const extractedPreviewRoom = useMemo(() => extractOnlineRoomCode(meetUrl), [meetUrl]);
+
+  const handleOpenDailyRoom = async (training: Training) => {
+    const fallbackUrl = sanitizeSafeUrl(training.meetUrl, { fallback: '' });
+    setOpeningDailyId(training.id);
+    setFeedback(null);
+    try {
+      const res = await getDailyJoinSession(training.id);
+      if (res.ok && res.joinUrl) {
+        setActiveDailyRoom({
+          title: training.title,
+          joinUrl: res.joinUrl,
+          isOwner: Boolean(res.isOwner),
+        });
+        return;
+      }
+
+      if (fallbackUrl && fallbackUrl !== '#') {
+        window.open(fallbackUrl, '_blank', 'noopener,noreferrer');
+        setFeedback({
+          type: 'success',
+          text: `Sala aberta em nova aba (${res.error || 'acesso direto sem token'}).`,
+        });
+      } else {
+        setFeedback({
+          type: 'error',
+          text: res.error || 'Não foi possível abrir a sala Daily.co.',
+        });
+      }
+    } finally {
+      setOpeningDailyId(null);
+    }
+  };
+
+  const handleGenerateMeetRoomForTraining = async (training: Training) => {
+    setGeneratingRoomId(training.id);
+    setFeedback(null);
+    try {
+      const res = await createGoogleMeetTrainingRoom({
+        trainingId: training.id,
+      });
+      if (!res.ok) {
+        setFeedback({
+          type: 'error',
+          text: res.error || 'Não foi possível gerar a sala no Google Meet.',
+        });
+        return;
+      }
+      setFeedback({
+        type: 'success',
+        text: `Sala do Google Meet gerada para "${training.title}": ${res.meetingUri}`,
+      });
+      await loadWorkspace();
+    } finally {
+      setGeneratingRoomId(null);
+    }
+  };
 
   const handleCreateTrainingSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -191,7 +261,8 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
         description,
         program: 'MoveOn',
         modality,
-        meetUrl: modality === 'meet_ao_vivo' ? meetUrl : undefined,
+        meetUrl: modality === 'meet_ao_vivo' && !autoCreateMeetRoom ? meetUrl : undefined,
+        autoCreateMeetRoom: modality === 'meet_ao_vivo' ? autoCreateMeetRoom : false,
         location: composedLocation,
         startAt: startIso,
         endAt: endIso,
@@ -216,6 +287,7 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
       setIsCreateOpen(false);
       setTitle('');
       setDescription('');
+      setAutoCreateMeetRoom(true);
       setMeetUrl('');
       setLocationPlace('');
       setLocationAddress('');
@@ -473,7 +545,7 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
             </h1>
 
             <p className={`text-xs sm:text-sm leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-              Crie turmas com limite fixo de vagas, aprove inscrições com justificativa, sincronize com a Grade de Escalas e apure presenças do Google Meet.
+              Crie turmas com Google Meet automático, limite fixo de vagas, aprove inscrições com justificativa, sincronize com a Grade de Escalas e apure presenças com 1 clique.
             </p>
           </div>
 
@@ -624,6 +696,13 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
               const activeEnrollments = trEnrollments.filter((e) => OCCUPIED_SEAT_STATUSES.has(e.status));
               const seats = computeRemainingSeats(training, trEnrollments);
               const safeMeet = sanitizeSafeUrl(training.meetUrl, { fallback: '' });
+              const videoProvider = detectTrainingVideoProvider(training.meetUrl, training.meetRoomCode);
+              const onlineBadgeLabel =
+                videoProvider === 'daily'
+                  ? 'Daily.co Ao Vivo'
+                  : videoProvider === 'google_meet'
+                  ? 'Google Meet'
+                  : 'Sala Ao Vivo';
               const eligibleMandatoryCount = training.isMandatory
                 ? employees.filter(
                     (emp) =>
@@ -645,7 +724,7 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
                           }`}
                         >
                           {training.modality === 'meet_ao_vivo' ? <Video className="w-3 h-3" /> : <MapPin className="w-3 h-3" />}
-                          <span>{training.modality === 'meet_ao_vivo' ? 'Google Meet' : 'Presencial'}</span>
+                          <span>{training.modality === 'meet_ao_vivo' ? onlineBadgeLabel : 'Presencial'}</span>
                         </span>
                         {training.isMandatory && (
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-400 border border-amber-500/35">
@@ -730,7 +809,27 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
 
                   {/* Ações da Turma */}
                   <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-white/10">
-                    {safeMeet && safeMeet !== '#' && (
+                    {training.modality === 'meet_ao_vivo' && videoProvider === 'daily' && safeMeet && safeMeet !== '#' ? (
+                      <button
+                        type="button"
+                        disabled={openingDailyId === training.id}
+                        onClick={() => handleOpenDailyRoom(training)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600/90 hover:bg-emerald-500 disabled:opacity-50 text-white cursor-pointer"
+                      >
+                        <Video className="w-3.5 h-3.5" />
+                        <span>{openingDailyId === training.id ? 'Abrindo...' : 'Entrar na Sala'}</span>
+                      </button>
+                    ) : training.modality === 'meet_ao_vivo' && !safeMeet ? (
+                      <button
+                        type="button"
+                        disabled={generatingRoomId === training.id || training.status === 'cancelado' || training.status === 'encerrado'}
+                        onClick={() => handleGenerateMeetRoomForTraining(training)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-500 disabled:opacity-45 text-white cursor-pointer"
+                      >
+                        <Video className="w-3.5 h-3.5" />
+                        <span>{generatingRoomId === training.id ? 'Gerando...' : 'Gerar Sala Meet'}</span>
+                      </button>
+                    ) : safeMeet && safeMeet !== '#' ? (
                       <a
                         href={safeMeet}
                         target="_blank"
@@ -738,10 +837,10 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600/90 hover:bg-emerald-500 text-white"
                       >
                         <Video className="w-3.5 h-3.5" />
-                        <span>Meet</span>
+                        <span>Abrir Meet</span>
                         <ExternalLink className="w-3 h-3" />
                       </a>
-                    )}
+                    ) : null}
 
                     <button
                       type="button"
@@ -966,7 +1065,7 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
                     }`}
                   >
                     <Video className="w-4 h-4 shrink-0" />
-                    <span>Google Meet Ao Vivo</span>
+                    <span>Google Meet (Ao Vivo)</span>
                   </button>
                   <button
                     type="button"
@@ -988,24 +1087,49 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
               </div>
 
               {modality === 'meet_ao_vivo' ? (
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="font-bold">Link da Sala Google Meet</label>
-                    {extractedPreviewCode && (
-                      <span className="font-mono text-[11px] text-emerald-400 font-bold">
-                        Sala detectada: {extractedPreviewCode}
-                      </span>
-                    )}
-                  </div>
-                  <input
-                    type="url"
-                    value={meetUrl}
-                    onChange={(e) => setMeetUrl(e.target.value)}
-                    placeholder="https://meet.google.com/abc-defg-hij"
-                    className={`w-full rounded-xl border px-3 py-2.5 outline-none ${
-                      isDark ? 'bg-white/5 border-white/15 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                <div className="space-y-3">
+                  <label
+                    className={`flex items-start gap-2.5 rounded-xl border p-3 cursor-pointer ${
+                      isDark ? 'bg-white/[0.03] border-white/10' : 'bg-slate-50 border-slate-200'
                     }`}
-                  />
+                  >
+                    <input
+                      type="checkbox"
+                      checked={autoCreateMeetRoom}
+                      onChange={(e) => setAutoCreateMeetRoom(e.target.checked)}
+                      className="mt-0.5 accent-[#96183C]"
+                    />
+                    <div>
+                      <span className="block font-bold">
+                        Criar sala do Google Meet automaticamente (recomendado — presença automática)
+                      </span>
+                      <span className="block text-[11px] opacity-75 mt-0.5">
+                        Gera o link oficial do Google Meet automaticamente pela conta corporativa e permite apurar a presença com 1 clique, sem colar token.
+                      </span>
+                    </div>
+                  </label>
+
+                  {!autoCreateMeetRoom && (
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="font-bold">Link do Google Meet (opcional)</label>
+                        {extractedPreviewRoom.roomCode && (
+                          <span className="font-mono text-[11px] text-emerald-400 font-bold">
+                            {extractedPreviewRoom.provider === 'daily' ? 'Sala Daily' : 'Sala Meet'}: {extractedPreviewRoom.roomCode}
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="url"
+                        value={meetUrl}
+                        onChange={(e) => setMeetUrl(e.target.value)}
+                        placeholder="https://meet.google.com/abc-defg-hij"
+                        className={`w-full rounded-xl border px-3 py-2.5 outline-none ${
+                          isDark ? 'bg-white/5 border-white/15 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                        }`}
+                      />
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div
@@ -1122,7 +1246,7 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
                 </div>
                 <div>
                   <label className="block font-bold mb-1">
-                    {modality === 'meet_ao_vivo' ? '% Mín. Presença Meet' : '% Mín. Presença'}
+                    {modality === 'meet_ao_vivo' ? '% Mín. Presença Online' : '% Mín. Presença'}
                   </label>
                   <input
                     type="number"
@@ -1295,6 +1419,16 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
           setFeedback({ type: 'success', text: msg });
           await loadWorkspace();
         }}
+      />
+
+      {/* Modal Sala Daily.co Embutida */}
+      <DailyVideoRoomModal
+        isOpen={Boolean(activeDailyRoom)}
+        trainingTitle={activeDailyRoom?.title || ''}
+        joinUrl={activeDailyRoom?.joinUrl || ''}
+        isOwner={Boolean(activeDailyRoom?.isOwner)}
+        isDark={isDark}
+        onClose={() => setActiveDailyRoom(null)}
       />
     </div>
   );

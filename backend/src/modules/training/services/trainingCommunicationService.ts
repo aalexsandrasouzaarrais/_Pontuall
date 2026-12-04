@@ -1,6 +1,7 @@
 import nodemailer, { Transporter } from 'nodemailer';
 import { supabaseAdmin } from '../../../shared/supabase.js';
 import { escapeHtml, isUuid, isValidEmail, maskEmail } from '../../../shared/authSecurity.js';
+import { cleanEnvValue } from './googleMeetService.js';
 
 export type DispatchChannel = 'chat' | 'email' | 'push';
 
@@ -41,31 +42,83 @@ export interface CollaboratorContactRow {
 }
 
 let cachedTransporter: Transporter | null = null;
+let cachedSmtpKey = '';
+
+const RETRYABLE_SMTP_ERROR_CODES = new Set([
+  'ETIMEDOUT',
+  'ESOCKET',
+  'ECONNECTION',
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ETLS',
+]);
+
+function resolveSmtpConfig() {
+  const user = cleanEnvValue(process.env.EMAIL_USER);
+  const rawPass = cleanEnvValue(process.env.EMAIL_PASS);
+  const host = cleanEnvValue(process.env.SMTP_HOST) || 'smtp.gmail.com';
+  const pass = host.toLowerCase().includes('gmail.com') ? rawPass.replace(/\s+/g, '') : rawPass;
+  const rawPort = cleanEnvValue(process.env.SMTP_PORT);
+  const explicitPort = rawPort ? Number(rawPort) : 0;
+  const port = Number.isFinite(explicitPort) && explicitPort > 0 ? explicitPort : 465;
+  const rawSecure = cleanEnvValue(process.env.SMTP_SECURE);
+  const secure = rawSecure !== '' ? rawSecure === 'true' : port === 465;
+  return { user, pass, host, port, secure, hasExplicitPort: Boolean(explicitPort) };
+}
+
+function buildSmtpTransporter(config: {
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  pass: string;
+}): Transporter {
+  return nodemailer.createTransport({
+    host: config.host,
+    port: config.port,
+    secure: config.secure,
+    requireTLS: !config.secure,
+    auth: { user: config.user, pass: config.pass },
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
+    tls: {
+      rejectUnauthorized: true,
+      minVersion: 'TLSv1.2',
+    },
+  });
+}
+
+function isRetryableSmtpConnectionError(err: any): boolean {
+  const code = String(err?.code || '').toUpperCase();
+  if (RETRYABLE_SMTP_ERROR_CODES.has(code)) return true;
+  const msg = String(err?.message || '').toUpperCase();
+  return Array.from(RETRYABLE_SMTP_ERROR_CODES).some((c) => msg.includes(c));
+}
+
+function formatSanitizedSmtpError(err: any): string {
+  const code = String(err?.code || '').trim();
+  const responseCode = err?.responseCode ? String(err.responseCode).trim() : '';
+  const rawResp = String(err?.response || err?.message || 'SMTP_ERROR')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const parts = [code, responseCode, rawResp].filter(Boolean);
+  return parts.join(' ').slice(0, 140) || 'SMTP_ERROR';
+}
 
 export function getSmtpSender(): string {
-  return (process.env.EMAIL_USER || '').trim();
+  return cleanEnvValue(process.env.EMAIL_USER);
 }
 
 export function getMailTransporter(): Transporter | null {
-  const user = getSmtpSender();
-  const pass = (process.env.EMAIL_PASS || '').trim();
-  if (!user || !pass) return null;
+  const cfg = resolveSmtpConfig();
+  if (!cfg.user || !cfg.pass) return null;
 
-  if (!cachedTransporter) {
-    const host = process.env.SMTP_HOST || 'smtp.gmail.com';
-    const port = Number(process.env.SMTP_PORT) || 465;
-    const secure = process.env.SMTP_SECURE !== undefined ? process.env.SMTP_SECURE === 'true' : true;
-
-    cachedTransporter = nodemailer.createTransport({
-      host,
-      port,
-      secure,
-      auth: { user, pass },
-      tls: {
-        rejectUnauthorized: true,
-        minVersion: 'TLSv1.2',
-      },
-    });
+  const key = `${cfg.host}:${cfg.port}:${cfg.secure}:${cfg.user}`;
+  if (!cachedTransporter || cachedSmtpKey !== key) {
+    cachedTransporter = buildSmtpTransporter(cfg);
+    cachedSmtpKey = key;
   }
 
   return cachedTransporter;
@@ -513,31 +566,53 @@ export async function sendMailSafe(params: {
     return { sent: false, simulated: true, errorCode: 'SMTP_NOT_CONFIGURED' };
   }
 
+  const toList = (Array.isArray(params.to) ? params.to : [params.to]).filter((e) =>
+    isValidEmail(e)
+  );
+  const bccList = (params.bcc || []).filter((e) => isValidEmail(e));
+  if (toList.length === 0 && bccList.length === 0) {
+    return { sent: false, simulated: false, errorCode: 'NO_VALID_RECIPIENT' };
+  }
+
+  const mailOptions = {
+    from: `"Pontual Gestão de Pessoas" <${sender}>`,
+    replyTo: `"Suporte Pontual" <${sender}>`,
+    to: toList.length > 0 ? toList.join(', ') : sender,
+    ...(bccList.length > 0 ? { bcc: bccList.join(', ') } : {}),
+    subject: params.subject,
+    text: params.text,
+    html: params.html,
+  };
+
   try {
-    const toList = (Array.isArray(params.to) ? params.to : [params.to]).filter((e) =>
-      isValidEmail(e)
-    );
-    const bccList = (params.bcc || []).filter((e) => isValidEmail(e));
-    if (toList.length === 0 && bccList.length === 0) {
-      return { sent: false, simulated: false, errorCode: 'NO_VALID_RECIPIENT' };
-    }
-
-    const info = await transporter.sendMail({
-      from: `"Pontual Gestão de Pessoas" <${sender}>`,
-      replyTo: `"Suporte Pontual" <${sender}>`,
-      to: toList.length > 0 ? toList.join(', ') : sender,
-      ...(bccList.length > 0 ? { bcc: bccList.join(', ') } : {}),
-      subject: params.subject,
-      text: params.text,
-      html: params.html,
-    });
-
+    const info = await transporter.sendMail(mailOptions);
     return { sent: true, simulated: false, messageId: info.messageId };
   } catch (err: any) {
-    const errorCode = String(err?.code || err?.responseCode || err?.message || 'SMTP_ERROR').slice(0, 80);
+    const cfg = resolveSmtpConfig();
+    if (!cfg.hasExplicitPort && cfg.port === 465 && isRetryableSmtpConnectionError(err)) {
+      cachedTransporter = null;
+      cachedSmtpKey = '';
+      try {
+        const fallbackTransporter = buildSmtpTransporter({
+          host: cfg.host,
+          port: 587,
+          secure: false,
+          user: cfg.user,
+          pass: cfg.pass,
+        });
+        const info = await fallbackTransporter.sendMail(mailOptions);
+        cachedTransporter = fallbackTransporter;
+        cachedSmtpKey = `${cfg.host}:587:false:${cfg.user}`;
+        return { sent: true, simulated: false, messageId: info.messageId };
+      } catch (fallbackErr: any) {
+        err = fallbackErr;
+      }
+    }
+
+    const errorCode = formatSanitizedSmtpError(err);
     console.warn(
       '[TrainingMail] Falha ao enviar e-mail:',
-      maskEmail(Array.isArray(params.to) ? params.to[0] : params.to),
+      maskEmail(toList[0] || bccList[0] || sender),
       errorCode
     );
     return { sent: false, simulated: false, errorCode };

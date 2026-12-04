@@ -16,6 +16,12 @@ export const VISIBLE_PARTICIPANT_STATUSES: ReadonlySet<EnrollmentStatus> = new S
 ]);
 
 const MEET_CODE_PATH_RE = /^\/([a-z]{3}-[a-z]{4}-[a-z]{3})(?:\/|$)/i;
+const DAILY_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.daily\.co$/i;
+const DAILY_ROOM_PATH_RE = /^\/([a-zA-Z0-9_-]{2,128})(?:\/|$)/;
+const MEET_CODE_STRICT_RE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/i;
+const DAILY_AUTO_ROOM_CODE_RE = /^trn-[a-z0-9_-]+$/i;
+
+export type TrainingVideoProvider = 'daily' | 'google_meet' | 'none';
 
 /**
  * Extrai e valida o codigo de sala (xxx-yyyy-zzz) de uma URL oficial do Google Meet.
@@ -35,6 +41,66 @@ export function extractGoogleMeetCode(url?: string | null): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Extrai o nome da sala de uma URL oficial do Daily.co (https://<subdominio>.daily.co/<sala>).
+ */
+export function extractDailyRoomName(url?: string | null): string | null {
+  if (typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    if (!DAILY_HOST_RE.test(parsed.hostname)) return null;
+    const match = DAILY_ROOM_PATH_RE.exec(parsed.pathname);
+    return match ? match[1] : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Identifica o provedor de video de um treinamento online com base na URL ou codigo salvo.
+ */
+export function detectTrainingVideoProvider(
+  url?: string | null,
+  roomCode?: string | null
+): TrainingVideoProvider {
+  if (extractDailyRoomName(url)) return 'daily';
+  if (extractGoogleMeetCode(url)) return 'google_meet';
+
+  const cleanCode = typeof roomCode === 'string' ? roomCode.trim() : '';
+  if (MEET_CODE_STRICT_RE.test(cleanCode)) return 'google_meet';
+  if (DAILY_AUTO_ROOM_CODE_RE.test(cleanCode)) return 'daily';
+  return 'none';
+}
+
+/**
+ * Extrai provedor e identificador de sala (Daily.co primeiro, depois Google Meet).
+ */
+export function extractOnlineRoomCode(url?: string | null): {
+  provider: TrainingVideoProvider;
+  roomCode: string | null;
+} {
+  const dailyRoom = extractDailyRoomName(url);
+  if (dailyRoom) {
+    return { provider: 'daily', roomCode: dailyRoom };
+  }
+  const meetCode = extractGoogleMeetCode(url);
+  if (meetCode) {
+    return { provider: 'google_meet', roomCode: meetCode };
+  }
+  return { provider: 'none', roomCode: null };
+}
+
+/**
+ * Valida se uma URL pertence a um provedor suportado (Daily.co ou Google Meet).
+ */
+export function isSupportedTrainingVideoUrl(url?: string | null): boolean {
+  return Boolean(extractDailyRoomName(url) || extractGoogleMeetCode(url));
 }
 
 /**

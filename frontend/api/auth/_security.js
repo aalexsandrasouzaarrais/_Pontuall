@@ -278,31 +278,89 @@ export function getSupabaseAdmin() {
   });
 }
 
+function cleanSmtpEnv(raw) {
+  const trimmed = String(raw || '').trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+let cachedSmtpKey = '';
+const RETRYABLE_SMTP_CODES = new Set([
+  'ETIMEDOUT',
+  'ESOCKET',
+  'ECONNECTION',
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ETLS',
+]);
+
+export function resolveSmtpConfig() {
+  const user = cleanSmtpEnv(process.env.EMAIL_USER);
+  const rawPass = cleanSmtpEnv(process.env.EMAIL_PASS);
+  const host = cleanSmtpEnv(process.env.SMTP_HOST) || 'smtp.gmail.com';
+  const pass = host.toLowerCase().includes('gmail.com') ? rawPass.replace(/\s+/g, '') : rawPass;
+  const rawPort = cleanSmtpEnv(process.env.SMTP_PORT);
+  const explicitPort = rawPort ? Number(rawPort) : 0;
+  const port = Number.isFinite(explicitPort) && explicitPort > 0 ? explicitPort : 465;
+  const rawSecure = cleanSmtpEnv(process.env.SMTP_SECURE);
+  const secure = rawSecure !== '' ? rawSecure === 'true' : port === 465;
+  return { user, pass, host, port, secure, hasExplicitPort: Boolean(explicitPort) };
+}
+
+export function buildSmtpTransporter({ host, port, secure, user, pass }) {
+  return nodemailer.createTransport({
+    host,
+    port,
+    secure,
+    requireTLS: !secure,
+    auth: { user, pass },
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
+    tls: {
+      rejectUnauthorized: true,
+      minVersion: 'TLSv1.2',
+    },
+  });
+}
+
 export function getSmtpUser() {
-  return (process.env.EMAIL_USER || '').trim();
+  return cleanSmtpEnv(process.env.EMAIL_USER);
 }
 
 export function getMailTransporter() {
-  const user = getSmtpUser();
-  const pass = (process.env.EMAIL_PASS || '').trim();
-  if (!user || !pass) return null;
+  const cfg = resolveSmtpConfig();
+  if (!cfg.user || !cfg.pass) return null;
 
-  if (!cachedTransporter) {
-    const host = process.env.SMTP_HOST || 'smtp.gmail.com';
-    const port = Number(process.env.SMTP_PORT) || 465;
-    const secure = process.env.SMTP_SECURE !== undefined ? process.env.SMTP_SECURE === 'true' : true;
-    cachedTransporter = nodemailer.createTransport({
-      host,
-      port,
-      secure,
-      auth: { user, pass },
-      tls: {
-        rejectUnauthorized: true,
-        minVersion: 'TLSv1.2',
-      },
-    });
+  const key = `${cfg.host}:${cfg.port}:${cfg.secure}:${cfg.user}`;
+  if (!cachedTransporter || cachedSmtpKey !== key) {
+    cachedTransporter = buildSmtpTransporter(cfg);
+    cachedSmtpKey = key;
   }
   return cachedTransporter;
+}
+
+export function resetMailTransporter() {
+  cachedTransporter = null;
+  cachedSmtpKey = '';
+}
+
+export function isRetryableSmtpError(err) {
+  const code = String(err?.code || '').toUpperCase();
+  if (RETRYABLE_SMTP_CODES.has(code)) return true;
+  const msg = String(err?.message || '').toUpperCase();
+  return Array.from(RETRYABLE_SMTP_CODES).some((c) => msg.includes(c));
+}
+
+export function cacheMailTransporter(transporter, key) {
+  cachedTransporter = transporter;
+  cachedSmtpKey = key;
 }
 
 function getJwtSecret() {

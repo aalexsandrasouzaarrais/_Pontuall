@@ -21,8 +21,10 @@ import {
   computeDefaultEnrollmentWindow,
   computeRemainingSeats,
   deriveTrainingStatus,
-  extractGoogleMeetCode,
+  detectTrainingVideoProvider,
+  extractOnlineRoomCode,
   isRoleMandatoryForTraining,
+  isSupportedTrainingVideoUrl,
   validateLeaderDecision,
   VISIBLE_PARTICIPANT_STATUSES,
 } from '../domain/enrollmentRules';
@@ -149,7 +151,7 @@ function mapRowToTraining(row: any): Training {
     program: row.Tpo_Programa || 'MoveOn',
     modality: row.Tpo_Modalidade || 'meet_ao_vivo',
     meetUrl: row.Url_Meet || undefined,
-    meetRoomCode: row.Cod_Meet_Room || extractGoogleMeetCode(row.Url_Meet) || null,
+    meetRoomCode: extractOnlineRoomCode(row.Url_Meet).roomCode || row.Cod_Meet_Room || null,
     location: row.Des_Local || undefined,
     startAt: row.Dta_Inicio,
     endAt: row.Dta_Fim,
@@ -237,6 +239,19 @@ async function createLinkedCalendarShiftForEnrollment(params: {
   const startTime = extractTimeHHMM(params.training.startAt, '09:00');
   const endTime = extractTimeHHMM(params.training.endAt, '11:00');
   const safeMeet = sanitizeTrainingMeetUrl(params.training.meetUrl);
+  const videoProvider = detectTrainingVideoProvider(params.training.meetUrl, params.training.meetRoomCode);
+  const onlineWorkplaceLabel =
+    videoProvider === 'daily'
+      ? 'Online — Daily.co'
+      : videoProvider === 'google_meet'
+      ? 'Online — Google Meet'
+      : 'Online — Ao Vivo';
+  const onlineNoteLabel =
+    videoProvider === 'daily'
+      ? 'Ao vivo via Daily.co'
+      : videoProvider === 'google_meet'
+      ? 'Ao vivo via Google Meet'
+      : 'Ao vivo online';
 
   const candidate: Partial<Shift> = {
     employeeId: params.employee.id,
@@ -252,10 +267,10 @@ async function createLinkedCalendarShiftForEnrollment(params: {
     workplace:
       params.training.modality === 'presencial'
         ? params.training.location || 'Presencial'
-        : 'Online — Google Meet',
+        : onlineWorkplaceLabel,
     projectTag: params.training.program,
     notes: `${params.training.program} • ${
-      params.training.modality === 'meet_ao_vivo' ? 'Ao vivo via Google Meet' : 'Presencial'
+      params.training.modality === 'meet_ao_vivo' ? onlineNoteLabel : 'Presencial'
     }${params.training.isMandatory ? ' • Obrigatório' : ''}`,
     color: {
       label: 'Azul Oceano',
@@ -378,6 +393,195 @@ export async function fetchTrainingWorkspace(
   }
 }
 
+interface ServerEndpointResult<T = any> {
+  ok: boolean;
+  fromServer: boolean;
+  status: number;
+  data?: T;
+  error?: string;
+}
+
+async function postTrainingServerEndpoint<T = any>(
+  actionPath: string,
+  payload: Record<string, unknown>,
+  timeoutMs = 12000
+): Promise<ServerEndpointResult<T>> {
+  if (typeof fetch === 'undefined') {
+    return { ok: false, fromServer: false, status: 0, error: 'Fetch indisponível neste ambiente.' };
+  }
+
+  const backendBase = (import.meta.env.VITE_BACKEND_URL || import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+  const endpoints = [
+    ...(backendBase ? [`${backendBase}/api/training/${actionPath}`] : []),
+    `/api/training/${actionPath}`,
+    ...(import.meta.env.DEV ? [`http://localhost:5000/api/training/${actionPath}`] : []),
+  ];
+
+  let authToken = safeStorage.getItem('pontual_auth_token');
+  if (!authToken) {
+    try {
+      const { data } = await supabase.auth.getSession();
+      authToken = data?.session?.access_token || null;
+    } catch {}
+  }
+
+  let lastServerError: { status: number; error: string } | null = null;
+
+  for (const endpoint of endpoints) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      const json = await response.json().catch(() => null);
+      if (response.ok && json?.ok) {
+        return { ok: true, fromServer: true, status: response.status, data: json as T };
+      }
+
+      if (json && typeof json === 'object' && typeof json.error === 'string' && json.error.trim()) {
+        const errorMessage =
+          response.status === 401 && !authToken
+            ? 'Autenticação obrigatória no servidor. Clique em Sair (Logout) e faça login novamente com o backend rodando.'
+            : json.error;
+        lastServerError = { status: response.status, error: errorMessage };
+        if (
+          response.status === 400 ||
+          response.status === 401 ||
+          response.status === 403 ||
+          response.status === 404
+        ) {
+          return {
+            ok: false,
+            fromServer: true,
+            status: response.status,
+            error: errorMessage,
+          };
+        }
+      }
+    } catch {
+      // Endpoint indisponivel; segue para proximo
+    }
+  }
+
+  if (lastServerError) {
+    return {
+      ok: false,
+      fromServer: true,
+      status: lastServerError.status,
+      error: lastServerError.error,
+    };
+  }
+
+  return { ok: false, fromServer: false, status: 0 };
+}
+
+export async function createGoogleMeetTrainingRoom(params: {
+  trainingId?: string;
+} = {}): Promise<{ ok: boolean; meetingCode?: string; meetingUri?: string; error?: string }> {
+  const res = await postTrainingServerEndpoint<{
+    ok: boolean;
+    meetingCode?: string;
+    meetingUri?: string;
+    error?: string;
+  }>('meet-room', params);
+
+  if (!res.ok || !res.data?.meetingUri || !res.data?.meetingCode) {
+    return {
+      ok: false,
+      error:
+        res.error ||
+        'Não foi possível criar a sala automática no Google Meet. Verifique se o backend (localhost:5000) ou API serverless está rodando com GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET e GOOGLE_REFRESH_TOKEN configurados.',
+    };
+  }
+
+  return {
+    ok: true,
+    meetingCode: res.data.meetingCode,
+    meetingUri: res.data.meetingUri,
+  };
+}
+
+export async function createDailyTrainingRoom(params: {
+  title?: string;
+  startAt: string;
+  endAt: string;
+  maxSeats: number;
+  trainingId?: string;
+}): Promise<{ ok: boolean; roomName?: string; roomUrl?: string; expiresAt?: string; error?: string }> {
+  const res = await postTrainingServerEndpoint<{
+    ok: boolean;
+    roomName?: string;
+    roomUrl?: string;
+    expiresAt?: string;
+    error?: string;
+  }>('daily-room', params);
+
+  if (!res.ok || !res.data?.roomUrl || !res.data?.roomName) {
+    return {
+      ok: false,
+      error:
+        res.error ||
+        'Não foi possível criar a sala automática no Daily.co. Verifique se o backend (localhost:5000) ou API serverless está rodando com DAILY_API_KEY configurada.',
+    };
+  }
+
+  return {
+    ok: true,
+    roomName: res.data.roomName,
+    roomUrl: res.data.roomUrl,
+    expiresAt: res.data.expiresAt,
+  };
+}
+
+export async function getDailyJoinSession(trainingId: string): Promise<{
+  ok: boolean;
+  joinUrl?: string;
+  roomUrl?: string;
+  roomName?: string;
+  token?: string;
+  isOwner?: boolean;
+  error?: string;
+}> {
+  if (!isUuid(trainingId)) {
+    return { ok: false, error: 'Treinamento em modo local não possui sessão autenticada no servidor.' };
+  }
+
+  const res = await postTrainingServerEndpoint<{
+    ok: boolean;
+    joinUrl?: string;
+    roomUrl?: string;
+    roomName?: string;
+    token?: string;
+    isOwner?: boolean;
+  }>('daily-token', { trainingId });
+
+  if (!res.ok || !res.data?.joinUrl) {
+    return {
+      ok: false,
+      error: res.error || 'Não foi possível gerar o acesso identificado para a sala Daily.co.',
+    };
+  }
+
+  return {
+    ok: true,
+    joinUrl: res.data.joinUrl,
+    roomUrl: res.data.roomUrl,
+    roomName: res.data.roomName,
+    token: res.data.token,
+    isOwner: Boolean(res.data.isOwner),
+  };
+}
+
 export async function createTraining(
   input: TrainingCreateInput
 ): Promise<{ ok: boolean; training?: Training; usingLocalFallback?: boolean; error?: string }> {
@@ -387,13 +591,14 @@ export async function createTraining(
     return { ok: false, error: 'A data/hora de término deve ser posterior ao início.' };
   }
 
-  const cleanMeetUrl = input.modality === 'meet_ao_vivo' ? sanitizeTrainingMeetUrl(input.meetUrl) : undefined;
-  const meetCode = cleanMeetUrl ? extractGoogleMeetCode(cleanMeetUrl) : null;
+  let cleanMeetUrl = input.modality === 'meet_ao_vivo' ? sanitizeTrainingMeetUrl(input.meetUrl) : undefined;
+  let meetCode = cleanMeetUrl ? extractOnlineRoomCode(cleanMeetUrl).roomCode : null;
 
-  if (input.modality === 'meet_ao_vivo' && input.meetUrl?.trim() && !meetCode) {
+  if (input.modality === 'meet_ao_vivo' && input.meetUrl?.trim() && !isSupportedTrainingVideoUrl(cleanMeetUrl)) {
     return {
       ok: false,
-      error: 'Informe um link oficial válido do Google Meet (ex.: https://meet.google.com/abc-defg-hij).',
+      error:
+        'Informe um link oficial válido do Daily.co (https://seu-dominio.daily.co/sala) ou Google Meet (https://meet.google.com/abc-defg-hij).',
     };
   }
 
@@ -402,6 +607,39 @@ export async function createTraining(
   const enrollmentEndAt = input.enrollmentEndAt || defaultWin.enrollmentEndIso;
   const maxSeats = Math.max(1, Math.floor(Number(input.maxSeats) || 1));
   const minAttendancePercent = Math.min(100, Math.max(1, Math.floor(Number(input.minAttendancePercent) || 80)));
+
+  if (input.modality === 'meet_ao_vivo' && !cleanMeetUrl && input.autoCreateMeetRoom) {
+    const meetRes = await createGoogleMeetTrainingRoom();
+    if (!meetRes.ok || !meetRes.meetingUri || !meetRes.meetingCode) {
+      return {
+        ok: false,
+        error:
+          meetRes.error ||
+          'Não foi possível criar a sala automática no Google Meet. Verifique GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET e GOOGLE_REFRESH_TOKEN no servidor.',
+      };
+    }
+    cleanMeetUrl = sanitizeTrainingMeetUrl(meetRes.meetingUri);
+    meetCode = meetRes.meetingCode;
+  }
+
+  if (input.modality === 'meet_ao_vivo' && !cleanMeetUrl && input.autoCreateDailyRoom) {
+    const roomRes = await createDailyTrainingRoom({
+      title: input.title,
+      startAt: new Date(startMs).toISOString(),
+      endAt: new Date(endMs).toISOString(),
+      maxSeats,
+    });
+    if (!roomRes.ok || !roomRes.roomUrl || !roomRes.roomName) {
+      return {
+        ok: false,
+        error:
+          roomRes.error ||
+          'Não foi possível criar a sala automática no Daily.co. Verifique se o backend/API está ativo com DAILY_API_KEY.',
+      };
+    }
+    cleanMeetUrl = sanitizeTrainingMeetUrl(roomRes.roomUrl);
+    meetCode = roomRes.roomName;
+  }
 
   const buildLocalTraining = (): Training => ({
     id: generateLocalId('trn'),
@@ -447,7 +685,7 @@ export async function createTraining(
       Tpo_Programa: input.program,
       Tpo_Modalidade: input.modality,
       Url_Meet: cleanMeetUrl || null,
-      Cod_Meet_Room: meetCode,
+      Cod_Meet_Room: meetCode ? meetCode.slice(0, 32) : null,
       Des_Local: input.modality === 'presencial' ? input.location?.trim().slice(0, 200) || null : null,
       Dta_Inicio: new Date(startMs).toISOString(),
       Dta_Fim: new Date(endMs).toISOString(),
@@ -487,7 +725,7 @@ export async function updateTraining(
   patch: TrainingUpdateInput
 ): Promise<{ ok: boolean; error?: string }> {
   const cleanMeet = patch.meetUrl !== undefined ? sanitizeTrainingMeetUrl(patch.meetUrl) : undefined;
-  const meetCode = patch.meetUrl !== undefined ? extractGoogleMeetCode(cleanMeet) : undefined;
+  const meetCode = patch.meetUrl !== undefined ? extractOnlineRoomCode(cleanMeet).roomCode : undefined;
 
   if (!isUuid(trainingId) || !isUuid(companyId)) {
     const local = readLocalStore(companyId);
@@ -514,7 +752,7 @@ export async function updateTraining(
     if (patch.modality !== undefined) dbPatch.Tpo_Modalidade = patch.modality;
     if (patch.meetUrl !== undefined) {
       dbPatch.Url_Meet = cleanMeet || null;
-      dbPatch.Cod_Meet_Room = meetCode || null;
+      dbPatch.Cod_Meet_Room = meetCode ? meetCode.slice(0, 32) : null;
     }
     if (patch.location !== undefined) dbPatch.Des_Local = patch.location.trim().slice(0, 200) || null;
     if (patch.startAt !== undefined) dbPatch.Dta_Inicio = patch.startAt;
@@ -1075,78 +1313,54 @@ export async function reconcileTrainingAttendance(params: {
   googleAccessToken?: string;
   manualItems?: ManualAttendanceDecisionItem[];
 }): Promise<AttendanceReconciliationResult> {
-  const backendBase = (import.meta.env.VITE_BACKEND_URL || import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
-  const endpoints = [
-    ...(backendBase ? [`${backendBase}/api/training/sync-meet-attendance`] : []),
-    '/api/training/sync-meet-attendance',
-    ...(import.meta.env.DEV ? ['http://localhost:5000/api/training/sync-meet-attendance'] : []),
-  ];
+  // 1. Tenta sincronizar no servidor autenticado (obrigatorio para daily_api/meet_api; preferencial para csv/manual no Supabase)
+  if (isUuid(params.training.id)) {
+    const serverRes = await postTrainingServerEndpoint<any>('sync-meet-attendance', {
+      trainingId: params.training.id,
+      mode: params.mode,
+      csvContent: params.csvContent,
+      googleAccessToken: params.googleAccessToken,
+      items: params.manualItems,
+    });
 
-  // 1. Tenta sincronizar no servidor autenticado (obrigatorio para meet_api; preferencial para csv/manual no Supabase)
-  if (isUuid(params.training.id) && typeof fetch !== 'undefined') {
-    let authToken = safeStorage.getItem('pontual_auth_token');
-    if (!authToken) {
-      try {
-        const { data } = await supabase.auth.getSession();
-        authToken = data?.session?.access_token || null;
-      } catch {}
+    if (serverRes.ok && serverRes.data?.ok) {
+      return {
+        ok: true,
+        fromServer: true,
+        mode: (serverRes.data.mode as AttendanceOrigin) || params.mode,
+        processedCount: Number(serverRes.data.processedCount) || 0,
+        presentCount: Number(serverRes.data.presentCount) || 0,
+        noShowCount: Number(serverRes.data.noShowCount) || 0,
+        items: Array.isArray(serverRes.data.items) ? serverRes.data.items : [],
+      };
     }
 
-    for (const endpoint of endpoints) {
-      try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 8000);
-        const response = await fetch(endpoint, {
-          method: 'POST',
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-          },
-          body: JSON.stringify({
-            trainingId: params.training.id,
-            mode: params.mode,
-            csvContent: params.csvContent,
-            googleAccessToken: params.googleAccessToken,
-            items: params.manualItems,
-          }),
-          signal: controller.signal,
-        });
-        clearTimeout(timer);
-
-        const json = await response.json().catch(() => null);
-        if (response.ok && json?.ok) {
-          return {
-            ok: true,
-            fromServer: true,
-            mode: params.mode,
-            processedCount: Number(json.processedCount) || 0,
-            presentCount: Number(json.presentCount) || 0,
-            noShowCount: Number(json.noShowCount) || 0,
-            items: Array.isArray(json.items) ? json.items : [],
-          };
-        }
-
-        if (
-          json &&
-          typeof json === 'object' &&
-          (response.status === 400 || response.status === 401 || response.status === 403 || (response.status === 404 && json.error))
-        ) {
-          return {
-            ok: false,
-            fromServer: true,
-            mode: params.mode,
-            processedCount: 0,
-            presentCount: 0,
-            noShowCount: 0,
-            items: [],
-            error: json.error || 'Não foi possível concluir a sincronização no servidor.',
-          };
-        }
-      } catch {
-        // Endpoint indisponivel; segue para proximo ou contingencia local se csv/manual
-      }
+    if (serverRes.fromServer) {
+      return {
+        ok: false,
+        fromServer: true,
+        mode: params.mode,
+        processedCount: 0,
+        presentCount: 0,
+        noShowCount: 0,
+        items: [],
+        error: serverRes.error || 'Não foi possível concluir a sincronização no servidor.',
+      };
     }
+  }
+
+  if (params.mode === 'daily_api') {
+    return {
+      ok: false,
+      fromServer: false,
+      mode: 'daily_api',
+      processedCount: 0,
+      presentCount: 0,
+      noShowCount: 0,
+      items: [],
+      error:
+        'A apuração automática via Daily.co exige o servidor backend (localhost:5000) ou API serverless ativa com DAILY_API_KEY configurada. Se precisar apurar offline, utilize "Chamada Manual".',
+    };
   }
 
   if (params.mode === 'meet_api') {
@@ -1159,7 +1373,7 @@ export async function reconcileTrainingAttendance(params: {
       noShowCount: 0,
       items: [],
       error:
-        'A consulta automática na API do Google Meet exige backend/servidor ativo com OAuth do Google Workspace. Para apurar imediatamente, utilize a aba "CSV do Google Meet" ou "Chamada Manual".',
+        'A apuração automática via Google Meet API v2 exige o servidor backend (localhost:5000) ou API serverless ativa com Google Meet OAuth configurado. Para apurar imediatamente sem servidor, utilize a aba "CSV do Google Meet" ou "Chamada Manual".',
     };
   }
 
@@ -1360,10 +1574,10 @@ export async function fetchTrainingInfoForShift(
     : undefined;
 
   if (!training && shift.meetingLink) {
-    const shiftMeetCode = extractGoogleMeetCode(shift.meetingLink);
+    const shiftRoomCode = extractOnlineRoomCode(shift.meetingLink).roomCode;
     training = workspace.trainings.find(
       (t) =>
-        (shiftMeetCode && t.meetRoomCode === shiftMeetCode) ||
+        (shiftRoomCode && t.meetRoomCode === shiftRoomCode) ||
         (t.meetUrl && t.meetUrl.trim() === shift.meetingLink?.trim())
     );
   }

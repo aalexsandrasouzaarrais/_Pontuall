@@ -1,8 +1,15 @@
-export type BackendAttendanceMode = 'meet_api' | 'meet_csv' | 'manual';
+export type BackendAttendanceMode = 'daily_api' | 'meet_api' | 'meet_csv' | 'manual';
 
 export interface BackendMeetSession {
   startTime: string;
   endTime: string;
+}
+
+export interface DailyParticipantRecord {
+  user_id?: string | null;
+  user_name?: string | null;
+  join_time?: number;
+  duration?: number;
 }
 
 export interface BackendCsvRow {
@@ -13,6 +20,10 @@ export interface BackendCsvRow {
 
 const MEET_CODE_STRICT_RE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/i;
 const MEET_CONFERENCE_RECORD_RE = /^conferenceRecords\/[a-zA-Z0-9._-]+$/;
+const DAILY_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.daily\.co$/i;
+const DAILY_ROOM_PATH_RE = /^\/([a-zA-Z0-9_-]{2,128})(?:\/|$)/;
+const DAILY_ROOM_NAME_RE = /^[a-zA-Z0-9_-]{2,128}$/;
+const DAILY_AUTO_ROOM_CODE_RE = /^trn-[a-z0-9_-]+$/i;
 
 export function isValidGoogleMeetCode(code?: string | null): boolean {
   if (typeof code !== 'string') return false;
@@ -33,6 +44,38 @@ export function extractMeetCodeFromUrl(url?: string | null): string | null {
   }
 }
 
+export function extractDailyRoomNameFromUrl(url?: string | null): string | null {
+  if (typeof url !== 'string') return null;
+  try {
+    const parsed = new URL(url.trim());
+    if (parsed.protocol !== 'https:' || !DAILY_HOST_RE.test(parsed.hostname)) {
+      return null;
+    }
+    const m = DAILY_ROOM_PATH_RE.exec(parsed.pathname);
+    return m ? m[1] : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isValidDailyRoomName(name?: string | null): boolean {
+  if (typeof name !== 'string') return false;
+  return DAILY_ROOM_NAME_RE.test(name.trim());
+}
+
+export function detectVideoProviderFromTraining(
+  url?: string | null,
+  roomCode?: string | null
+): 'daily' | 'google_meet' | 'none' {
+  if (extractDailyRoomNameFromUrl(url)) return 'daily';
+  if (extractMeetCodeFromUrl(url)) return 'google_meet';
+
+  const cleanCode = typeof roomCode === 'string' ? roomCode.trim() : '';
+  if (MEET_CODE_STRICT_RE.test(cleanCode)) return 'google_meet';
+  if (DAILY_AUTO_ROOM_CODE_RE.test(cleanCode)) return 'daily';
+  return 'none';
+}
+
 export function isValidMeetConferenceRecordName(name?: string | null): boolean {
   if (typeof name !== 'string') return false;
   return MEET_CONFERENCE_RECORD_RE.test(name.trim());
@@ -47,7 +90,63 @@ export function normalizeParticipantText(value?: string | null): string {
     .trim();
 }
 
-export function mergeMeetSessions(
+function toFirstLastKey(normalizedName: string): string {
+  const words = normalizedName.split(/\s+/).filter(Boolean);
+  if (words.length < 2) return '';
+  return `${words[0]} ${words[words.length - 1]}`;
+}
+
+export function resolveMatchedParticipantMinutes(params: {
+  employeeName?: string | null;
+  employeeEmail?: string | null;
+  minutesByNormalizedName: Map<string, number>;
+  enrollmentFirstLastCounts?: Map<string, number>;
+}): number {
+  const normName = normalizeParticipantText(params.employeeName);
+  if (normName && params.minutesByNormalizedName.has(normName)) {
+    return params.minutesByNormalizedName.get(normName) || 0;
+  }
+
+  const emailLocal = String(params.employeeEmail || '').split('@')[0];
+  const normEmailPrefix = normalizeParticipantText(emailLocal);
+  if (normEmailPrefix && params.minutesByNormalizedName.has(normEmailPrefix)) {
+    return params.minutesByNormalizedName.get(normEmailPrefix) || 0;
+  }
+
+  const empFirstLast = normName ? toFirstLastKey(normName) : '';
+  if (!empFirstLast) return 0;
+
+  if (params.enrollmentFirstLastCounts && (params.enrollmentFirstLastCounts.get(empFirstLast) || 0) > 1) {
+    return 0;
+  }
+
+  if (params.minutesByNormalizedName.has(empFirstLast)) {
+    return params.minutesByNormalizedName.get(empFirstLast) || 0;
+  }
+
+  const matchingEntries: number[] = [];
+  for (const [participantKey, mins] of params.minutesByNormalizedName.entries()) {
+    if (toFirstLastKey(participantKey) === empFirstLast) {
+      matchingEntries.push(mins);
+    }
+  }
+
+  return matchingEntries.length === 1 ? matchingEntries[0] : 0;
+}
+
+export function buildEnrollmentFirstLastCounts(
+  employeeNames: Array<string | null | undefined>
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const rawName of employeeNames) {
+    const firstLast = toFirstLastKey(normalizeParticipantText(rawName));
+    if (!firstLast) continue;
+    counts.set(firstLast, (counts.get(firstLast) || 0) + 1);
+  }
+  return counts;
+}
+
+function computeMergedDurationMs(
   sessions: BackendMeetSession[],
   windowStartIso?: string,
   windowEndIso?: string
@@ -81,8 +180,76 @@ export function mergeMeetSessions(
     }
   }
 
-  const totalMs = merged.reduce((sum, item) => sum + (item.endMs - item.startMs), 0);
-  return Math.round(totalMs / 60000);
+  return merged.reduce((sum, item) => sum + (item.endMs - item.startMs), 0);
+}
+
+export function mergeMeetSessions(
+  sessions: BackendMeetSession[],
+  windowStartIso?: string,
+  windowEndIso?: string
+): number {
+  return Math.round(computeMergedDurationMs(sessions, windowStartIso, windowEndIso) / 60000);
+}
+
+export function aggregateDailyParticipantMinutes(
+  participants: DailyParticipantRecord[]
+): {
+  minutesByUserId: Map<string, number>;
+  minutesByNormalizedName: Map<string, number>;
+  matchedSessionsCount: number;
+} {
+  const intervalsByUserId = new Map<string, BackendMeetSession[]>();
+  const intervalsByName = new Map<string, BackendMeetSession[]>();
+  let matchedSessionsCount = 0;
+
+  for (const record of participants || []) {
+    const joinTime = Number(record?.join_time);
+    const duration = Number(record?.duration);
+    if (!Number.isFinite(joinTime) || joinTime <= 0 || !Number.isFinite(duration) || duration <= 0) {
+      continue;
+    }
+
+    const interval: BackendMeetSession = {
+      startTime: new Date(joinTime * 1000).toISOString(),
+      endTime: new Date((joinTime + duration) * 1000).toISOString(),
+    };
+    matchedSessionsCount += 1;
+
+    const userId = typeof record?.user_id === 'string' ? record.user_id.trim() : '';
+    if (userId) {
+      const list = intervalsByUserId.get(userId) || [];
+      list.push(interval);
+      intervalsByUserId.set(userId, list);
+    }
+
+    const normName = normalizeParticipantText(record?.user_name);
+    if (normName) {
+      const list = intervalsByName.get(normName) || [];
+      list.push(interval);
+      intervalsByName.set(normName, list);
+    }
+  }
+
+  const toMinutes = (sessions: BackendMeetSession[]): number => {
+    const totalMs = computeMergedDurationMs(sessions);
+    return totalMs > 0 ? Math.max(1, Math.round(totalMs / 60000)) : 0;
+  };
+
+  const minutesByUserId = new Map<string, number>();
+  for (const [uid, sessions] of intervalsByUserId.entries()) {
+    minutesByUserId.set(uid, toMinutes(sessions));
+  }
+
+  const minutesByNormalizedName = new Map<string, number>();
+  for (const [name, sessions] of intervalsByName.entries()) {
+    minutesByNormalizedName.set(name, toMinutes(sessions));
+  }
+
+  return {
+    minutesByUserId,
+    minutesByNormalizedName,
+    matchedSessionsCount,
+  };
 }
 
 export function evaluateWatchedPercent(
