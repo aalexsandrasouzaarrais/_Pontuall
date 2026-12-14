@@ -242,7 +242,8 @@ export default async function handler(req, res) {
               simulated: Boolean(bccRes.simulated),
               reason: bccRes.simulated
                 ? 'Variáveis SMTP (EMAIL_USER / EMAIL_PASS) não configuradas no servidor.'
-                : `Falha ao enviar e-mail pelo SMTP${bccRes.errorCode ? ` (${bccRes.errorCode})` : ''}.`,
+                : bccRes.errorMessage ||
+                  `Falha ao enviar e-mail pelo SMTP${bccRes.errorCode ? ` (${bccRes.errorCode})` : ''}.`,
             };
       }
 
@@ -293,6 +294,8 @@ export default async function handler(req, res) {
       message:
         emailStats && emailStats.sent === 0 && emailStats.reason
           ? `Divulgação enviada (${copy.seatsSummary}), mas o e-mail não foi disparado: ${emailStats.reason}`
+          : emailStats && emailStats.failed > 0 && emailStats.reason
+          ? `Divulgação enviada (${copy.seatsSummary}), mas com aviso no e-mail: ${emailStats.reason}`
           : `Divulgação enviada (${copy.seatsSummary}).`,
     });
   } catch (err) {
