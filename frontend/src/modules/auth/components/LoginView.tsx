@@ -4,11 +4,13 @@ import { mapBneToEmployee, createGestorSupabase, checkEmailExists, hasUserChange
 import { Employee } from '@/types';
 import { useTheme } from '@/shared/context/ThemeContext';
 import { PasswordResetPage } from './PasswordResetPage';
-import { safeStorage } from '@/shared/utils/safeStorage';
+import { safeStorage, REMEMBER_ME_PREF_KEY } from '@/shared/utils/safeStorage';
+import { isRunningAsInstalledPwa } from '@/lib/pwa';
 import { quotePostgrestValue } from '@/shared/utils/security';
 import { resetWorkplacesToDefaultForActiveCompany } from '@/shared/services/workplaceService';
 import bcrypt from 'bcryptjs';
 import { verifyClientFallbackPassword } from '../domain/passwordVerification';
+import { resolveInitialRememberMe } from '../domain/sessionPersistence';
 
 // Imagens originais idênticas ao login do projeto
 import logoPontualTransparente from '../assets/images/logo_pontual_transparente.png';
@@ -66,6 +68,17 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, externalFe
   const [isPasswordFocused, setIsPasswordFocused] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
+  const [rememberMe, setRememberMe] = useState<boolean>(() =>
+    resolveInitialRememberMe({
+      isInstalledPwa: isRunningAsInstalledPwa(),
+      storedPreference: safeStorage.getItem(REMEMBER_ME_PREF_KEY),
+    })
+  );
+
+  const persistRememberMeChoice = (keep: boolean) => {
+    safeStorage.setItem(REMEMBER_ME_PREF_KEY, String(keep));
+    safeStorage.setSessionPersistence(keep);
+  };
 
   // Estados do formulário de cadastro de empresa/RH
   const [regEmpresaNome, setRegEmpresaNome] = useState('');
@@ -238,6 +251,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, externalFe
                 identificador: cleanInput,
                 ...(cleanInput.includes('@') ? { email: cleanInput.toLowerCase() } : {}),
                 senha: passNorm,
+                rememberMe,
               }),
               signal: controller.signal,
             });
@@ -296,6 +310,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, externalFe
                   }
                 } catch {}
 
+                persistRememberMeChoice(rememberMe);
                 safeStorage.setItem('pontual_auth_token', json.token);
                 safeStorage.setItem('pontual_role', systemRoleServer);
                 safeStorage.setItem('pontual_active_user', JSON.stringify({
@@ -429,6 +444,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, externalFe
       // 4. Sucesso!
       setIsSuccess(true);
       showFeedback(`Bem-vindo(a), ${matchedUser.Nme_Colaborador}! Redirecionando...`, 'success');
+      persistRememberMeChoice(rememberMe);
 
       // Se houver sessão remanescente do Google OAuth de outra conta no Supabase, desloga para não conflitar no F5
       try {
@@ -462,7 +478,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, externalFe
                 method: 'POST',
                 credentials: 'include',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ email: employeeObj.email, senha: passNorm }),
+                body: JSON.stringify({ email: employeeObj.email, senha: passNorm, rememberMe }),
                 signal: controller.signal,
               });
               clearTimeout(timer);
@@ -795,7 +811,8 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, externalFe
         ? `${window.location.origin}${window.location.pathname}`
         : 'http://localhost:3000';
 
-      // Marca o início explícito do fluxo OAuth para evitar que retornos sejam bloqueados após F5/redirect
+      // Marca o início explícito do fluxo OAuth e garante a persistência escolhida pelo usuário
+      persistRememberMeChoice(rememberMe);
       safeStorage.setItem('pontual_oauth_in_progress', 'true');
 
       const { data, error } = await supabase.auth.signInWithOAuth({
@@ -1285,15 +1302,36 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, externalFe
                         )}
                       </button>
                     </div>
-                    <div className="flex justify-end mt-1.5 mb-2">
-                      <button
-                        type="button"
-                        onClick={() => setViewMode('reset-password')}
-                        className="text-xs text-[#f89847] hover:underline bg-transparent border-0 p-0 cursor-pointer"
-                      >
-                        Esqueceu ou deseja redefinir sua senha?
-                      </button>
-                    </div>
+                  </div>
+
+                  {/* MANTER CONECTADO & REDEFINIR SENHA */}
+                  <div className="login-options-row">
+                    <label
+                      htmlFor="rememberMe"
+                      className="remember-me-label"
+                      title="Mantém sua sessão ativa neste dispositivo por até 30 dias"
+                    >
+                      <input
+                        type="checkbox"
+                        id="rememberMe"
+                        className="remember-me-checkbox"
+                        checked={rememberMe}
+                        onChange={(e) => {
+                          const next = e.target.checked;
+                          setRememberMe(next);
+                          safeStorage.setItem(REMEMBER_ME_PREF_KEY, String(next));
+                        }}
+                      />
+                      <span>Manter conectado</span>
+                    </label>
+
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('reset-password')}
+                      className="text-xs text-[#f89847] hover:underline bg-transparent border-0 p-0 cursor-pointer"
+                    >
+                      Esqueceu ou deseja redefinir sua senha?
+                    </button>
                   </div>
 
                   {/* BOTÃO ENTRAR */}
