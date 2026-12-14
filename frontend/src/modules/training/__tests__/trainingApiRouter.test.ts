@@ -79,6 +79,10 @@ describe('Vercel Hobby Limit & Router Único (/api/training/*)', () => {
     ).toBe('sync-meet-attendance');
     expect(resolveTrainingAction({ url: '/api/training/acknowledge/' })).toBe('acknowledge');
     expect(resolveTrainingAction({ url: '/api/training/router' })).toBe('');
+    expect(resolveTrainingAction({ url: '/api/push/public-key' })).toBe('push-public-key');
+    expect(resolveTrainingAction({ url: '/api/push/subscribe' })).toBe('push-subscribe');
+    expect(resolveTrainingAction({ url: '/api/push/unsubscribe' })).toBe('push-unsubscribe');
+    expect(resolveTrainingAction({ url: '/api/push/test' })).toBe('push-test');
   });
 
   it('retorna 200 para OPTIONS e 404 para ações desconhecidas ou propriedades de prototype', async () => {

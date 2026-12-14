@@ -1,6 +1,7 @@
 import nodemailer, { Transporter } from 'nodemailer';
 import { supabaseAdmin } from '../../../shared/supabase.js';
 import { escapeHtml, isUuid, isValidEmail, maskEmail } from '../../../shared/authSecurity.js';
+import { sendWebPushToEmployees } from '../../push/services/webPushDeliveryService.js';
 
 export type DispatchChannel = 'chat' | 'email' | 'push';
 
@@ -687,6 +688,18 @@ export async function insertNotificationsBatch(params: {
     console.warn('[TrainingNotifications] Erro ao inserir TAB_Notificacao:', error.message);
     return 0;
   }
+
+  void sendWebPushToEmployees({
+    employeeIds: uniqueIds,
+    payload: {
+      title: params.title,
+      body: params.message,
+      url: '/',
+      tag: 'pontual-training',
+      requireInteraction: Boolean(params.actionRequired),
+    },
+  }).catch(() => undefined);
+
   return rows.length;
 }
 

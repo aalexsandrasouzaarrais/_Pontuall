@@ -4,6 +4,10 @@ import dispatchHandler from './_dispatch.js';
 import notifyHandler from './_notify.js';
 import acknowledgeHandler from './_acknowledge.js';
 import executiveSummaryHandler from './_executiveSummary.js';
+import pushPublicKeyHandler from '../push/_publicKey.js';
+import pushSubscribeHandler from '../push/_subscribe.js';
+import pushUnsubscribeHandler from '../push/_unsubscribe.js';
+import pushTestHandler from '../push/_test.js';
 
 const ACTION_HANDLERS = {
   'sync-meet-attendance': syncMeetAttendanceHandler,
@@ -11,6 +15,10 @@ const ACTION_HANDLERS = {
   notify: notifyHandler,
   acknowledge: acknowledgeHandler,
   'executive-summary': executiveSummaryHandler,
+  'push-public-key': pushPublicKeyHandler,
+  'push-subscribe': pushSubscribeHandler,
+  'push-unsubscribe': pushUnsubscribeHandler,
+  'push-test': pushTestHandler,
 };
 
 export function resolveTrainingAction(req) {
@@ -40,6 +48,18 @@ export function resolveTrainingAction(req) {
           .toLowerCase();
         if (segment && segment !== 'router') {
           return segment;
+        }
+      }
+      const pushPrefix = '/api/push/';
+      const pushIdx = parsed.pathname.indexOf(pushPrefix);
+      if (pushIdx >= 0) {
+        const segment = parsed.pathname
+          .slice(pushIdx + pushPrefix.length)
+          .split('/')[0]
+          ?.trim()
+          .toLowerCase();
+        if (segment) {
+          return `push-${segment}`;
         }
       }
     } catch {}

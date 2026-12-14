@@ -2,18 +2,14 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   sanitizeNotificationTargetUrl,
   showPwaNotificationOrFallback,
+  subscribeToWebPush,
+  unsubscribeFromWebPush,
   urlBase64ToUint8Array,
 } from '@/shared/services/webPushService';
 
 describe('Web Push PWA Service', () => {
-  const originalNotification = globalThis.Notification;
-
   afterEach(() => {
-    if (originalNotification === undefined) {
-      delete (globalThis as any).Notification;
-    } else {
-      (globalThis as any).Notification = originalNotification;
-    }
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -37,9 +33,10 @@ describe('Web Push PWA Service', () => {
 
   it('aciona fallback automático para TAB_Notificacao quando permissão não foi concedida', async () => {
     const onFallback = vi.fn();
-    (globalThis as any).Notification = {
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('Notification', {
       permission: 'denied',
-    };
+    });
 
     const mode = await showPwaNotificationOrFallback({
       title: 'Nova inscrição',
@@ -53,7 +50,7 @@ describe('Web Push PWA Service', () => {
 
   it('aciona fallback quando Notification API não está disponível no ambiente', async () => {
     const onFallback = vi.fn();
-    delete (globalThis as any).Notification;
+    vi.stubGlobal('Notification', undefined);
 
     const mode = await showPwaNotificationOrFallback({
       title: 'Alerta',
@@ -63,5 +60,137 @@ describe('Web Push PWA Service', () => {
 
     expect(mode).toBe('fallback_in_app');
     expect(onFallback).toHaveBeenCalledTimes(1);
+  });
+
+  it('retorna ios_requires_install no Safari iOS fora do modo standalone', async () => {
+    vi.stubGlobal('window', {
+      matchMedia: () => ({ matches: false }),
+    });
+    vi.stubGlobal('document', { referrer: '' });
+    vi.stubGlobal('navigator', {
+      userAgent:
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Version/17.4 Mobile/15E148 Safari/604.1',
+      standalone: false,
+    });
+
+    const res = await subscribeToWebPush({ vapidPublicKey: 'SGVsbG8' });
+    expect(res.ok).toBe(false);
+    expect(res.errorCode).toBe('ios_requires_install');
+  });
+
+  it('retorna unsupported quando PushManager ou Notification não existem no navegador', async () => {
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Windows NT 10.0)' });
+    vi.stubGlobal('Notification', undefined);
+
+    const res = await subscribeToWebPush({ vapidPublicKey: 'SGVsbG8' });
+    expect(res.ok).toBe(false);
+    expect(res.errorCode).toBe('unsupported');
+  });
+
+  it('retorna permission_denied quando usuário ou navegador bloqueou notificações', async () => {
+    vi.stubGlobal('window', { PushManager: function PushManager() {} });
+    vi.stubGlobal('navigator', {
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0)',
+      serviceWorker: {},
+    });
+    vi.stubGlobal('Notification', {
+      permission: 'denied',
+      requestPermission: vi.fn().mockResolvedValue('denied'),
+    });
+
+    const res = await subscribeToWebPush({ vapidPublicKey: 'SGVsbG8' });
+    expect(res.ok).toBe(false);
+    expect(res.errorCode).toBe('permission_denied');
+  });
+
+  it('assina com PushManager usando userVisibleOnly e Uint8Array e salva no backend', async () => {
+    const sampleSubJson = {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/sample-token-123',
+      keys: {
+        p256dh: 'B'.repeat(80),
+        auth: 'A'.repeat(22),
+      },
+    };
+    const subscribeMock = vi.fn().mockResolvedValue({
+      endpoint: sampleSubJson.endpoint,
+      toJSON: () => sampleSubJson,
+    });
+    const registrationMock = {
+      pushManager: {
+        getSubscription: vi.fn().mockResolvedValue(null),
+        subscribe: subscribeMock,
+      },
+    };
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, subscribed: true }),
+    });
+
+    vi.stubGlobal('window', { PushManager: function PushManager() {} });
+    vi.stubGlobal('navigator', {
+      userAgent: 'VitestBrowser/1.0',
+      serviceWorker: {
+        getRegistration: vi.fn().mockResolvedValue(registrationMock),
+        ready: Promise.resolve(registrationMock),
+      },
+    });
+    vi.stubGlobal('Notification', {
+      permission: 'default',
+      requestPermission: vi.fn().mockResolvedValue('granted'),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await subscribeToWebPush({ vapidPublicKey: 'SGVsbG8' });
+
+    expect(res.ok).toBe(true);
+    expect(res.subscription).toEqual(sampleSubJson);
+    expect(subscribeMock).toHaveBeenCalledTimes(1);
+    const subscribeArg = subscribeMock.mock.calls[0][0];
+    expect(subscribeArg.userVisibleOnly).toBe(true);
+    expect(subscribeArg.applicationServerKey).toBeInstanceOf(Uint8Array);
+    expect(Array.from(subscribeArg.applicationServerKey)).toEqual([72, 101, 108, 108, 111]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/push/subscribe');
+    expect(fetchMock.mock.calls[0][1].method).toBe('POST');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      subscription: sampleSubJson,
+      userAgent: 'VitestBrowser/1.0',
+    });
+  });
+
+  it('remove inscrição do backend e cancela assinatura no navegador em unsubscribeFromWebPush', async () => {
+    const unsubscribeMock = vi.fn().mockResolvedValue(true);
+    const registrationMock = {
+      pushManager: {
+        getSubscription: vi.fn().mockResolvedValue({
+          endpoint: 'https://fcm.googleapis.com/fcm/send/sample-token-123',
+          unsubscribe: unsubscribeMock,
+        }),
+      },
+    };
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, unsubscribed: true }),
+    });
+
+    vi.stubGlobal('navigator', {
+      serviceWorker: {
+        getRegistration: vi.fn().mockResolvedValue(registrationMock),
+      },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await unsubscribeFromWebPush();
+    expect(res.ok).toBe(true);
+    expect(unsubscribeMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/push/unsubscribe');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      endpoint: 'https://fcm.googleapis.com/fcm/send/sample-token-123',
+    });
   });
 });
