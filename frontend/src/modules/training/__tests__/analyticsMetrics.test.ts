@@ -11,6 +11,9 @@ import type { ManagerEmployeeLink } from '../types/trainingDispatchAnalytics';
 import {
   buildTrainingDispatchCopy,
   evaluateDispatchEligibility,
+  getTrainingExpirationMs,
+  hasTrainingTimePassed,
+  isPendingAcknowledgmentVisible,
   matchesRequiredRole,
 } from '../domain/dispatchRules';
 import {
@@ -522,5 +525,116 @@ describe('People Analytics — Treinamentos Ao Vivo (Diretoria)', () => {
     expect(csv).toContain('"\'=CMD(""calc"")"');
     expect(csv).toContain('"\'@FilialMaliciosa"');
     expect(csv).toContain('"\'+SUM(1,1)"');
+  });
+});
+
+describe('Expiração do aviso de Confirmar Ciência (dispatchRules)', () => {
+  const baseTraining: Training = {
+    id: 'trn-ack-1',
+    companyId: 'cmp-1',
+    title: 'teste 5 daily',
+    program: 'MoveOn',
+    modality: 'meet_ao_vivo',
+    meetUrl: 'https://meet.google.com/abc-defg-hij',
+    startAt: '2026-12-03T19:50:00.000Z',
+    endAt: '2026-12-03T21:00:00.000Z',
+    enrollmentStartAt: '2026-11-18T19:50:00.000Z',
+    enrollmentEndAt: '2026-12-03T19:50:00.000Z',
+    maxSeats: 10,
+    minAttendancePercent: 80,
+    isMandatory: false,
+    mandatoryRoles: [],
+    status: 'aberto',
+    active: true,
+  };
+
+  const pendingEnrollment: TrainingEnrollment = {
+    id: 'enr-ack-1',
+    companyId: 'cmp-1',
+    trainingId: 'trn-ack-1',
+    employeeId: 'emp-1',
+    status: 'confirmado',
+    watchedMinutes: 0,
+    watchedPercent: 0,
+    employeeAcknowledged: false,
+    enrolledAt: '2026-12-01T10:00:00.000Z',
+  };
+
+  it('mantém aviso visível antes do início e durante a aula para turmas abertas ou lotadas', () => {
+    const beforeStart = new Date('2026-12-03T18:00:00.000Z');
+    const duringClass = new Date('2026-12-03T20:15:00.000Z');
+
+    expect(hasTrainingTimePassed(baseTraining, beforeStart)).toBe(false);
+    expect(hasTrainingTimePassed(baseTraining, duringClass)).toBe(false);
+    expect(isPendingAcknowledgmentVisible(baseTraining, pendingEnrollment, beforeStart)).toBe(true);
+    expect(isPendingAcknowledgmentVisible(baseTraining, pendingEnrollment, duringClass)).toBe(true);
+    expect(
+      isPendingAcknowledgmentVisible({ ...baseTraining, status: 'lotado' }, pendingEnrollment, beforeStart)
+    ).toBe(true);
+  });
+
+  it('oculta aviso exatamente ao atingir endAt e após o horário do treinamento passar', () => {
+    const exactEnd = new Date('2026-12-03T21:00:00.000Z');
+    const daysAfter = new Date('2026-12-14T14:35:00.000Z');
+
+    expect(hasTrainingTimePassed(baseTraining, exactEnd)).toBe(true);
+    expect(hasTrainingTimePassed(baseTraining, daysAfter)).toBe(true);
+    expect(isPendingAcknowledgmentVisible(baseTraining, pendingEnrollment, exactEnd)).toBe(false);
+    expect(isPendingAcknowledgmentVisible(baseTraining, pendingEnrollment, daysAfter)).toBe(false);
+  });
+
+  it('oculta aviso quando turma está encerrada, cancelada ou inativa mesmo com horário futuro', () => {
+    const beforeStart = new Date('2026-12-03T18:00:00.000Z');
+
+    expect(
+      isPendingAcknowledgmentVisible({ ...baseTraining, status: 'encerrado' }, pendingEnrollment, beforeStart)
+    ).toBe(false);
+    expect(
+      isPendingAcknowledgmentVisible({ ...baseTraining, status: 'cancelado' }, pendingEnrollment, beforeStart)
+    ).toBe(false);
+    expect(
+      isPendingAcknowledgmentVisible({ ...baseTraining, active: false }, pendingEnrollment, beforeStart)
+    ).toBe(false);
+  });
+
+  it('usa startAt como fallback quando endAt está ausente ou inválido', () => {
+    const noEndTraining = { ...baseTraining, endAt: '' };
+    const invalidEndTraining = { ...baseTraining, endAt: 'invalid-date' };
+    const expectedStartMs = new Date(baseTraining.startAt).getTime();
+
+    expect(getTrainingExpirationMs(noEndTraining)).toBe(expectedStartMs);
+    expect(getTrainingExpirationMs(invalidEndTraining)).toBe(expectedStartMs);
+    expect(getTrainingExpirationMs({ startAt: 'invalid', endAt: 'invalid' })).toBeNull();
+
+    expect(
+      isPendingAcknowledgmentVisible(noEndTraining, pendingEnrollment, new Date('2026-12-03T19:49:59.000Z'))
+    ).toBe(true);
+    expect(
+      isPendingAcknowledgmentVisible(noEndTraining, pendingEnrollment, new Date('2026-12-03T19:50:00.000Z'))
+    ).toBe(false);
+  });
+
+  it('oculta aviso quando colaborador já confirmou ciência ou status não é confirmado', () => {
+    const beforeStart = new Date('2026-12-03T18:00:00.000Z');
+
+    expect(
+      isPendingAcknowledgmentVisible(
+        baseTraining,
+        { ...pendingEnrollment, employeeAcknowledged: true },
+        beforeStart
+      )
+    ).toBe(false);
+
+    for (const status of [
+      'presente',
+      'noshow',
+      'pendente_lider',
+      'reprovado',
+      'cancelado_antecipado',
+    ] as const) {
+      expect(
+        isPendingAcknowledgmentVisible(baseTraining, { ...pendingEnrollment, status }, beforeStart)
+      ).toBe(false);
+    }
   });
 });

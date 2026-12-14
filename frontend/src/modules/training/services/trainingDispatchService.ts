@@ -17,7 +17,11 @@ import type {
   TrainingEmailStats,
   TrainingNotificationResponse,
 } from '../types/trainingDispatchAnalytics';
-import { buildTrainingDispatchCopy, evaluateDispatchEligibility } from '../domain/dispatchRules';
+import {
+  buildTrainingDispatchCopy,
+  evaluateDispatchEligibility,
+  isPendingAcknowledgmentVisible,
+} from '../domain/dispatchRules';
 
 function isUuid(value?: string | null): boolean {
   if (!value) return false;
@@ -336,7 +340,8 @@ export interface PendingAcknowledgmentItem {
 
 export async function getPendingAcknowledgmentsForEmployeeSupabase(
   employeeId?: string | null,
-  companyId?: string | null
+  companyId?: string | null,
+  now: Date = new Date()
 ): Promise<{ tablesReady: boolean; items: PendingAcknowledgmentItem[] }> {
   if (!employeeId || !isUuid(employeeId)) {
     return { tablesReady: false, items: [] };
@@ -348,7 +353,7 @@ export async function getPendingAcknowledgmentsForEmployeeSupabase(
       .select('*')
       .eq('Idf_Colaborador', employeeId)
       .eq('Flg_Ciente_Colaborador', false)
-      .in('Tpo_Status', ['confirmado', 'presente'])
+      .eq('Tpo_Status', 'confirmado')
       .order('Dta_Inscricao', { ascending: false });
 
     if (companyId && isUuid(companyId)) {
@@ -400,9 +405,10 @@ export async function getPendingAcknowledgmentsForEmployeeSupabase(
     const items: PendingAcknowledgmentItem[] = [];
     for (const row of enrollRows) {
       const training = trainingMap.get(row.Idf_Treinamento);
-      if (!training || !training.active || training.status === 'cancelado') continue;
+      const enrollment = mapRowToEnrollment(row);
+      if (!training || !isPendingAcknowledgmentVisible(training, enrollment, now)) continue;
       items.push({
-        enrollment: mapRowToEnrollment(row),
+        enrollment,
         training,
         enrolledByName: row.Idf_Inscrito_Por ? enrollerNameMap.get(row.Idf_Inscrito_Por) : undefined,
       });
