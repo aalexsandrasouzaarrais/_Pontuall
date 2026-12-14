@@ -7,8 +7,10 @@ import {
   Clock,
   ExternalLink,
   GraduationCap,
+  History,
   MapPin,
   Plus,
+  Search,
   ShieldAlert,
   Sparkles,
   UserPlus,
@@ -17,7 +19,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { Employee, Shift } from '@/types';
+import { Employee, Shift, WorkplaceLocation } from '@/types';
 import { sanitizeSafeUrl } from '@/shared/utils/security';
 import { getTodayDateString } from '@/shared/utils/dateUtils';
 import {
@@ -33,6 +35,7 @@ import {
   extractGoogleMeetCode,
   isRoleMandatoryForTraining,
   OCCUPIED_SEAT_STATUSES,
+  partitionTrainingsForMainAndHistory,
 } from '../domain/enrollmentRules';
 import {
   createTraining,
@@ -47,6 +50,7 @@ import {
   notifyEnrollmentDecision,
 } from '../services/trainingDispatchService';
 import { AttendanceReconciliationModal } from './AttendanceReconciliationModal';
+import { TrainingLocationPicker } from './TrainingLocationPicker';
 
 export interface ManagerTrainingAnalyticsContext {
   trainings: Training[];
@@ -56,6 +60,7 @@ export interface ManagerTrainingAnalyticsContext {
 
 interface ManagerTrainingViewProps {
   employees: Employee[];
+  shifts?: Shift[];
   activeEmployee?: Employee;
   isDark: boolean;
   isRh?: boolean;
@@ -67,7 +72,7 @@ interface ManagerTrainingViewProps {
   renderAnalyticsTab?: (ctx: ManagerTrainingAnalyticsContext) => React.ReactNode;
 }
 
-type ManagerSubTab = 'courses' | 'approvals' | 'penalties' | 'analytics';
+type ManagerSubTab = 'courses' | 'approvals' | 'penalties' | 'analytics' | 'history';
 
 function formatDateTimeBR(iso: string): string {
   const dt = new Date(iso);
@@ -82,6 +87,7 @@ function formatDateTimeBR(iso: string): string {
 
 export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
   employees,
+  shifts,
   activeEmployee,
   isDark,
   onShiftCreated,
@@ -97,6 +103,7 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
   const [tablesMissing, setTablesMissing] = useState(false);
 
   const [subTab, setSubTab] = useState<ManagerSubTab>('courses');
+  const [historySearch, setHistorySearch] = useState('');
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Modal de criação de turma
@@ -108,6 +115,7 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
   const [meetUrl, setMeetUrl] = useState('');
   const [locationPlace, setLocationPlace] = useState('');
   const [locationAddress, setLocationAddress] = useState('');
+  const [selectedWorkplaceId, setSelectedWorkplaceId] = useState('');
   const [classDate, setClassDate] = useState(getTodayDateString());
   const [startTime, setStartTime] = useState('14:00');
   const [endTime, setEndTime] = useState('16:00');
@@ -171,7 +179,33 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
     [latestPenaltyByEmployee]
   );
 
+  const partitionedTrainings = useMemo(
+    () => partitionTrainingsForMainAndHistory(trainings),
+    [trainings]
+  );
+
+  const filteredHistoryTrainings = useMemo(() => {
+    const q = historySearch.trim().toLowerCase();
+    if (!q) return partitionedTrainings.past;
+    return partitionedTrainings.past.filter((t) => {
+      const hitTitle = t.title.toLowerCase().includes(q);
+      const hitDesc = (t.description || '').toLowerCase().includes(q);
+      const hitLoc = (t.location || '').toLowerCase().includes(q);
+      return hitTitle || hitDesc || hitLoc;
+    });
+  }, [partitionedTrainings.past, historySearch]);
+
   const extractedPreviewCode = useMemo(() => extractGoogleMeetCode(meetUrl), [meetUrl]);
+
+  const handleSelectTrainingWorkplace = useCallback((wp: WorkplaceLocation | null) => {
+    if (!wp) {
+      setSelectedWorkplaceId('');
+      return;
+    }
+    setSelectedWorkplaceId(wp.id);
+    setLocationPlace(wp.name || '');
+    setLocationAddress(wp.address || '');
+  }, []);
 
   const handleCreateTrainingSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -219,6 +253,7 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
       setMeetUrl('');
       setLocationPlace('');
       setLocationAddress('');
+      setSelectedWorkplaceId('');
       await loadWorkspace();
     } finally {
       setCreating(false);
@@ -402,6 +437,179 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
     ? 'bg-[#12131a] border-white/10 text-slate-100'
     : 'bg-white border-slate-200 text-slate-800 shadow-sm';
 
+  const renderTrainingCard = (training: Training) => {
+    const trEnrollments = enrollments.filter((e) => e.trainingId === training.id);
+    const activeEnrollments = trEnrollments.filter((e) => OCCUPIED_SEAT_STATUSES.has(e.status));
+    const seats = computeRemainingSeats(training, trEnrollments);
+    const safeMeet = sanitizeSafeUrl(training.meetUrl, { fallback: '' });
+    const eligibleMandatoryCount = training.isMandatory
+      ? employees.filter(
+          (emp) =>
+            isRoleMandatoryForTraining(emp.role, training) &&
+            !activeEnrollments.some((e) => e.employeeId === emp.id)
+        ).length
+      : 0;
+
+    return (
+      <div key={training.id} className={`rounded-2xl border p-5 space-y-4 flex flex-col justify-between ${cardBg}`}>
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span
+                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                  training.modality === 'meet_ao_vivo'
+                    ? 'bg-sky-500/15 text-sky-400 border-sky-500/30'
+                    : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                }`}
+              >
+                {training.modality === 'meet_ao_vivo' ? <Video className="w-3 h-3" /> : <MapPin className="w-3 h-3" />}
+                <span>{training.modality === 'meet_ao_vivo' ? 'Google Meet' : 'Presencial'}</span>
+              </span>
+              {training.isMandatory && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-400 border border-amber-500/35">
+                  <Sparkles className="w-3 h-3" />
+                  <span>Obrigatório ({training.mandatoryRoles.join(', ') || 'Geral'})</span>
+                </span>
+              )}
+            </div>
+
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase ${
+                training.status === 'aberto'
+                  ? 'bg-emerald-500/20 text-emerald-400'
+                  : training.status === 'lotado'
+                  ? 'bg-amber-500/20 text-amber-400'
+                  : 'bg-slate-500/20 text-slate-400'
+              }`}
+            >
+              {training.status}
+            </span>
+          </div>
+
+          <div>
+            <h2 className="text-base font-extrabold">{training.title}</h2>
+            {training.description && <p className="text-xs opacity-75 mt-1">{training.description}</p>}
+          </div>
+
+          <div className={`grid grid-cols-2 gap-2 text-xs p-3 rounded-xl border ${
+            isDark ? 'bg-white/[0.03] border-white/10' : 'bg-slate-50 border-slate-200'
+          }`}>
+            <div className="flex items-center gap-2">
+              <Clock className="w-4 h-4 text-[#F89847] shrink-0" />
+              <span>{formatDateTimeBR(training.startAt)}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Users className="w-4 h-4 text-sky-400 shrink-0" />
+              <span>
+                <strong>{seats.occupiedSeats}/{seats.maxSeats}</strong> vagas ({seats.remainingSeats} livre(s))
+              </span>
+            </div>
+            {training.modality === 'presencial' && training.location && (
+              <div
+                className={`flex items-start gap-2 col-span-2 pt-2 border-t ${
+                  isDark ? 'border-white/10' : 'border-slate-200'
+                }`}
+              >
+                <MapPin className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                <div>
+                  <span className="block text-[10px] uppercase opacity-60">Endereço / Local</span>
+                  <span className="font-semibold">{training.location}</span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Lista de Inscritos */}
+          <div className={`rounded-xl border p-3 space-y-1.5 ${
+            isDark ? 'bg-white/[0.02] border-white/10' : 'bg-slate-50/70 border-slate-200'
+          }`}>
+            <p className="text-[11px] font-bold uppercase opacity-70">
+              Inscritos na Turma ({activeEnrollments.length})
+            </p>
+            {activeEnrollments.length === 0 ? (
+              <p className="text-xs opacity-60">Nenhum colaborador inscrito ainda.</p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                {activeEnrollments.map((enr) => (
+                  <span
+                    key={enr.id}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-medium ${
+                      isDark ? 'bg-white/5 border-white/10' : 'bg-white border-slate-200'
+                    }`}
+                  >
+                    <span>{enr.employeeName}</span>
+                    <span className="opacity-60">({enr.status})</span>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Ações da Turma */}
+        <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-white/10">
+          {safeMeet && safeMeet !== '#' && (
+            <a
+              href={safeMeet}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600/90 hover:bg-emerald-500 text-white"
+            >
+              <Video className="w-3.5 h-3.5" />
+              <span>Meet</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          )}
+
+          <button
+            type="button"
+            disabled={seats.isFull || training.status === 'cancelado' || training.status === 'encerrado'}
+            onClick={() => {
+              setDirectEnrollTraining(training);
+              setDirectEmployeeId(employees[0]?.id || '');
+            }}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-500 disabled:opacity-45 text-white cursor-pointer"
+          >
+            <UserPlus className="w-3.5 h-3.5" />
+            <span>Inscrever</span>
+          </button>
+
+          {eligibleMandatoryCount > 0 && (
+            <button
+              type="button"
+              onClick={() => handleBatchMandatoryEnroll(training)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-500 text-white cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Convocar Obrigatórios ({eligibleMandatoryCount})</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setReconcileTraining(training)}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-[#96183C] hover:bg-[#7d1331] text-white cursor-pointer"
+          >
+            <ClipboardCheck className="w-3.5 h-3.5" />
+            <span>Apurar Presença</span>
+          </button>
+
+          {renderDispatchActions?.(training, seats.remainingSeats)}
+
+          {training.status !== 'cancelado' && training.status !== 'encerrado' && (
+            <button
+              type="button"
+              onClick={() => handleCancelTraining(training)}
+              className="ml-auto px-2.5 py-1.5 rounded-xl text-[11px] font-bold text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+            >
+              Cancelar Turma
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className={`w-full space-y-5 animate-in fade-in duration-200 relative ${isDark ? 'text-white' : 'text-slate-900'}`}>
       {/* Glow Ambiente */}
@@ -545,7 +753,7 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
           }`}
         >
           <GraduationCap className="w-3.5 h-3.5" />
-          <span>Turmas & Vagas ({trainings.filter((t) => t.status !== 'cancelado').length})</span>
+          <span>Turmas & Vagas ({partitionedTrainings.main.length})</span>
         </button>
 
         <button
@@ -602,195 +810,88 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
           <BarChart3 className="w-3.5 h-3.5" />
           <span>People Analytics</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setSubTab('history')}
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+            subTab === 'history'
+              ? 'bg-[#9F243C] text-white shadow-md shadow-[#9F243C]/25'
+              : isDark
+              ? 'text-slate-400 hover:text-white'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <History className="w-3.5 h-3.5" />
+          <span>Histórico</span>
+          {partitionedTrainings.past.length > 0 && (
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+                subTab === 'history'
+                  ? 'bg-white/20 text-white'
+                  : isDark
+                  ? 'bg-white/10 text-slate-300'
+                  : 'bg-slate-200 text-slate-700'
+              }`}
+            >
+              {partitionedTrainings.past.length}
+            </span>
+          )}
+        </button>
       </div>
 
       {/* Tab Content */}
       {loading ? (
         <div className={`rounded-2xl border p-10 text-center text-sm ${cardBg}`}>Carregando dados de treinamento...</div>
       ) : subTab === 'courses' ? (
-        trainings.length === 0 ? (
-          <div className={`rounded-2xl border p-10 text-center space-y-2 ${cardBg}`}>
-            <GraduationCap className="w-10 h-10 mx-auto opacity-40" />
-            <p className="font-bold text-sm">Nenhum treinamento cadastrado ainda.</p>
-            <p className="text-xs opacity-70">
-              Clique em <strong>Novo Treinamento Ao Vivo</strong> ou crie diretamente uma escala do tipo{' '}
-              <strong>Treinamento</strong> na Grade de Escalas.
-            </p>
-          </div>
+        partitionedTrainings.main.length === 0 ? (
+          partitionedTrainings.past.length > 0 ? (
+            <div className={`rounded-2xl border p-10 text-center space-y-3 ${cardBg}`}>
+              <History className="w-10 h-10 mx-auto opacity-40" />
+              <p className="font-bold text-sm">Nenhum treinamento ativo ou recente no momento.</p>
+              <button
+                type="button"
+                onClick={() => setSubTab('history')}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-[#9F243C] hover:bg-[#881d32] text-white cursor-pointer"
+              >
+                <History className="w-3.5 h-3.5" />
+                <span>Abrir Histórico ({partitionedTrainings.past.length})</span>
+              </button>
+            </div>
+          ) : (
+            <div className={`rounded-2xl border p-10 text-center space-y-2 ${cardBg}`}>
+              <GraduationCap className="w-10 h-10 mx-auto opacity-40" />
+              <p className="font-bold text-sm">Nenhum treinamento cadastrado ainda.</p>
+              <p className="text-xs opacity-70">
+                Clique em <strong>Novo Treinamento Ao Vivo</strong> ou crie diretamente uma escala do tipo{' '}
+                <strong>Treinamento</strong> na Grade de Escalas.
+              </p>
+            </div>
+          )
         ) : (
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-            {trainings.map((training) => {
-              const trEnrollments = enrollments.filter((e) => e.trainingId === training.id);
-              const activeEnrollments = trEnrollments.filter((e) => OCCUPIED_SEAT_STATUSES.has(e.status));
-              const seats = computeRemainingSeats(training, trEnrollments);
-              const safeMeet = sanitizeSafeUrl(training.meetUrl, { fallback: '' });
-              const eligibleMandatoryCount = training.isMandatory
-                ? employees.filter(
-                    (emp) =>
-                      isRoleMandatoryForTraining(emp.role, training) &&
-                      !activeEnrollments.some((e) => e.employeeId === emp.id)
-                  ).length
-                : 0;
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+              {partitionedTrainings.main.map(renderTrainingCard)}
+            </div>
 
-              return (
-                <div key={training.id} className={`rounded-2xl border p-5 space-y-4 flex flex-col justify-between ${cardBg}`}>
-                  <div className="space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                            training.modality === 'meet_ao_vivo'
-                              ? 'bg-sky-500/15 text-sky-400 border-sky-500/30'
-                              : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                          }`}
-                        >
-                          {training.modality === 'meet_ao_vivo' ? <Video className="w-3 h-3" /> : <MapPin className="w-3 h-3" />}
-                          <span>{training.modality === 'meet_ao_vivo' ? 'Google Meet' : 'Presencial'}</span>
-                        </span>
-                        {training.isMandatory && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-400 border border-amber-500/35">
-                            <Sparkles className="w-3 h-3" />
-                            <span>Obrigatório ({training.mandatoryRoles.join(', ') || 'Geral'})</span>
-                          </span>
-                        )}
-                      </div>
-
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase ${
-                          training.status === 'aberto'
-                            ? 'bg-emerald-500/20 text-emerald-400'
-                            : training.status === 'lotado'
-                            ? 'bg-amber-500/20 text-amber-400'
-                            : 'bg-slate-500/20 text-slate-400'
-                        }`}
-                      >
-                        {training.status}
-                      </span>
-                    </div>
-
-                    <div>
-                      <h2 className="text-base font-extrabold">{training.title}</h2>
-                      {training.description && <p className="text-xs opacity-75 mt-1">{training.description}</p>}
-                    </div>
-
-                    <div className={`grid grid-cols-2 gap-2 text-xs p-3 rounded-xl border ${
-                      isDark ? 'bg-white/[0.03] border-white/10' : 'bg-slate-50 border-slate-200'
-                    }`}>
-                      <div className="flex items-center gap-2">
-                        <Clock className="w-4 h-4 text-[#F89847] shrink-0" />
-                        <span>{formatDateTimeBR(training.startAt)}</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Users className="w-4 h-4 text-sky-400 shrink-0" />
-                        <span>
-                          <strong>{seats.occupiedSeats}/{seats.maxSeats}</strong> vagas ({seats.remainingSeats} livre(s))
-                        </span>
-                      </div>
-                      {training.modality === 'presencial' && training.location && (
-                        <div
-                          className={`flex items-start gap-2 col-span-2 pt-2 border-t ${
-                            isDark ? 'border-white/10' : 'border-slate-200'
-                          }`}
-                        >
-                          <MapPin className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                          <div>
-                            <span className="block text-[10px] uppercase opacity-60">Endereço / Local</span>
-                            <span className="font-semibold">{training.location}</span>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Lista de Inscritos */}
-                    <div className={`rounded-xl border p-3 space-y-1.5 ${
-                      isDark ? 'bg-white/[0.02] border-white/10' : 'bg-slate-50/70 border-slate-200'
-                    }`}>
-                      <p className="text-[11px] font-bold uppercase opacity-70">
-                        Inscritos na Turma ({activeEnrollments.length})
-                      </p>
-                      {activeEnrollments.length === 0 ? (
-                        <p className="text-xs opacity-60">Nenhum colaborador inscrito ainda.</p>
-                      ) : (
-                        <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
-                          {activeEnrollments.map((enr) => (
-                            <span
-                              key={enr.id}
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-medium ${
-                                isDark ? 'bg-white/5 border-white/10' : 'bg-white border-slate-200'
-                              }`}
-                            >
-                              <span>{enr.employeeName}</span>
-                              <span className="opacity-60">({enr.status})</span>
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Ações da Turma */}
-                  <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-white/10">
-                    {safeMeet && safeMeet !== '#' && (
-                      <a
-                        href={safeMeet}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600/90 hover:bg-emerald-500 text-white"
-                      >
-                        <Video className="w-3.5 h-3.5" />
-                        <span>Meet</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
-                    )}
-
-                    <button
-                      type="button"
-                      disabled={seats.isFull || training.status === 'cancelado' || training.status === 'encerrado'}
-                      onClick={() => {
-                        setDirectEnrollTraining(training);
-                        setDirectEmployeeId(employees[0]?.id || '');
-                      }}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-500 disabled:opacity-45 text-white cursor-pointer"
-                    >
-                      <UserPlus className="w-3.5 h-3.5" />
-                      <span>Inscrever</span>
-                    </button>
-
-                    {eligibleMandatoryCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => handleBatchMandatoryEnroll(training)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-500 text-white cursor-pointer"
-                      >
-                        <Sparkles className="w-3.5 h-3.5" />
-                        <span>Convocar Obrigatórios ({eligibleMandatoryCount})</span>
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => setReconcileTraining(training)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-[#96183C] hover:bg-[#7d1331] text-white cursor-pointer"
-                    >
-                      <ClipboardCheck className="w-3.5 h-3.5" />
-                      <span>Apurar Presença</span>
-                    </button>
-
-                    {renderDispatchActions?.(training, seats.remainingSeats)}
-
-                    {training.status !== 'cancelado' && training.status !== 'encerrado' && (
-                      <button
-                        type="button"
-                        onClick={() => handleCancelTraining(training)}
-                        className="ml-auto px-2.5 py-1.5 rounded-xl text-[11px] font-bold text-rose-400 hover:bg-rose-500/15 cursor-pointer"
-                      >
-                        Cancelar Turma
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+            {partitionedTrainings.archivedPastCount > 0 && (
+              <div
+                className={`rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs ${cardBg}`}
+              >
+                <span className="opacity-80">
+                  Exibindo os treinamentos no prazo e os 2 encerrados mais recentes.{' '}
+                  <strong>Mais {partitionedTrainings.archivedPastCount} treinamento(s) anterior(es)</strong> disponíveis no Histórico.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('history')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-[#9F243C] hover:bg-[#881d32] text-white cursor-pointer"
+                >
+                  <History className="w-3.5 h-3.5" />
+                  <span>Abrir Histórico</span>
+                </button>
+              </div>
+            )}
           </div>
         )
       ) : subTab === 'approvals' ? (
@@ -902,6 +1003,47 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
             </table>
           </div>
         )
+      ) : subTab === 'history' ? (
+        partitionedTrainings.past.length === 0 ? (
+          <div className={`rounded-2xl border p-10 text-center space-y-2 ${cardBg}`}>
+            <History className="w-10 h-10 mx-auto opacity-40" />
+            <p className="font-bold text-sm">Nenhum treinamento passado no histórico ainda.</p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className={`rounded-2xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${cardBg}`}>
+              <div className="flex items-center gap-2 font-bold text-xs sm:text-sm">
+                <History className="w-4 h-4 text-[#F89847]" />
+                <span>Histórico de Treinamentos ({partitionedTrainings.past.length})</span>
+              </div>
+              <div className="relative w-full sm:w-72">
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 opacity-50" />
+                <input
+                  type="text"
+                  value={historySearch}
+                  onChange={(e) => setHistorySearch(e.target.value)}
+                  placeholder="Buscar no histórico por título ou local..."
+                  className={`w-full pl-9 pr-3 py-2 rounded-xl border text-xs outline-none ${
+                    isDark
+                      ? 'bg-white/5 border-white/10 text-white placeholder:text-slate-500'
+                      : 'bg-slate-50 border-slate-200 text-slate-800 placeholder:text-slate-400'
+                  }`}
+                />
+              </div>
+            </div>
+
+            {filteredHistoryTrainings.length === 0 ? (
+              <div className={`rounded-2xl border p-10 text-center space-y-2 ${cardBg}`}>
+                <History className="w-10 h-10 mx-auto opacity-40" />
+                <p className="font-bold text-sm">Nenhum treinamento encontrado no histórico para essa busca.</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                {filteredHistoryTrainings.map(renderTrainingCard)}
+              </div>
+            )}
+          </div>
+        )
       ) : renderAnalyticsTab ? (
         <>{renderAnalyticsTab({ trainings, enrollments, penalties })}</>
       ) : (
@@ -1008,48 +1150,17 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
                   />
                 </div>
               ) : (
-                <div
-                  className={`rounded-2xl border p-3.5 space-y-3 ${
-                    isDark ? 'bg-white/[0.03] border-white/10' : 'bg-slate-50 border-slate-200'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 font-bold">
-                    <MapPin className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>Endereço / Local do Curso (opcional)</span>
-                  </div>
-                  <div className="space-y-2.5">
-                    <div>
-                      <label className="block text-[11px] font-semibold opacity-80 mb-1">
-                        Local / Sala (opcional)
-                      </label>
-                      <input
-                        type="text"
-                        maxLength={80}
-                        value={locationPlace}
-                        onChange={(e) => setLocationPlace(e.target.value)}
-                        placeholder="Ex.: Auditório Matriz — 3º andar, Sala 2"
-                        className={`w-full rounded-xl border px-3 py-2.5 outline-none ${
-                          isDark ? 'bg-white/5 border-white/15 text-white' : 'bg-white border-slate-200 text-slate-900'
-                        }`}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold opacity-80 mb-1">
-                        Endereço (opcional)
-                      </label>
-                      <input
-                        type="text"
-                        maxLength={115}
-                        value={locationAddress}
-                        onChange={(e) => setLocationAddress(e.target.value)}
-                        placeholder="Ex.: Rua Exemplo, 123 — Centro, Curitiba/PR"
-                        className={`w-full rounded-xl border px-3 py-2.5 outline-none ${
-                          isDark ? 'bg-white/5 border-white/15 text-white' : 'bg-white border-slate-200 text-slate-900'
-                        }`}
-                      />
-                    </div>
-                  </div>
-                </div>
+                <TrainingLocationPicker
+                  isOpen={isCreateOpen}
+                  isDark={isDark}
+                  shifts={shifts}
+                  locationPlace={locationPlace}
+                  locationAddress={locationAddress}
+                  selectedWorkplaceId={selectedWorkplaceId}
+                  onSelectWorkplace={handleSelectTrainingWorkplace}
+                  onChangePlace={setLocationPlace}
+                  onChangeAddress={setLocationAddress}
+                />
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

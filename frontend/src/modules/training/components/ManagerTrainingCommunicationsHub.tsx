@@ -18,6 +18,7 @@ import { TrainingAnalyticsView } from './TrainingAnalyticsView';
 
 interface ManagerTrainingCommunicationsHubProps {
   employees: Employee[];
+  shifts?: Shift[];
   activeEmployee?: Employee;
   isDark: boolean;
   isRh?: boolean;
@@ -36,6 +37,7 @@ export const ManagerTrainingCommunicationsHub: React.FC<
   ManagerTrainingCommunicationsHubProps
 > = ({
   employees,
+  shifts,
   activeEmployee,
   isDark,
   isRh,
@@ -119,6 +121,7 @@ export const ManagerTrainingCommunicationsHub: React.FC<
     <>
       <ManagerTrainingView
         employees={employees}
+        shifts={shifts}
         activeEmployee={activeEmployee}
         isDark={isDark}
         isRh={isRh}
