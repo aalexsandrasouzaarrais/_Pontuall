@@ -28,6 +28,7 @@ import {
   isRoleMandatoryForTraining,
   VISIBLE_PARTICIPANT_STATUSES,
 } from '../domain/enrollmentRules';
+import { isPendingAcknowledgmentVisible } from '../domain/dispatchRules';
 import { canCancelWithoutPenalty, getActiveSuspensionSummary } from '../domain/noShowPolicy';
 import {
   cancelEnrollmentWithJustification,
@@ -747,7 +748,7 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
                       </a>
                     )}
 
-                    {myEnr?.status === 'confirmado' && !myEnr.employeeAcknowledged && (
+                    {myEnr && isPendingAcknowledgmentVisible(training, myEnr) && (
                       <button
                         type="button"
                         disabled={acknowledgingId === myEnr.id}

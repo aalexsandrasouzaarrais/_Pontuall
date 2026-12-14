@@ -300,3 +300,61 @@ export function buildTrainingDispatchCopy(
     seatsSummary,
   };
 }
+
+/**
+ * Resolve o timestamp (ms) de término do treinamento para expiração de avisos de ciência,
+ * usando startAt como fallback caso endAt esteja ausente ou inválido.
+ */
+export function getTrainingExpirationMs(
+  training: Pick<Training, 'startAt' | 'endAt'>
+): number | null {
+  const endMs = new Date(training.endAt).getTime();
+  if (Number.isFinite(endMs)) {
+    return endMs;
+  }
+  const startMs = new Date(training.startAt).getTime();
+  if (Number.isFinite(startMs)) {
+    return startMs;
+  }
+  return null;
+}
+
+/**
+ * Indica se o treinamento já ultrapassou seu horário programado ou foi encerrado/cancelado.
+ */
+export function hasTrainingTimePassed(
+  training: Pick<Training, 'status' | 'active' | 'startAt' | 'endAt'>,
+  now: Date = new Date()
+): boolean {
+  if (!training.active || training.status === 'cancelado' || training.status === 'encerrado') {
+    return true;
+  }
+
+  const nowMs = now.getTime();
+  if (!Number.isFinite(nowMs)) {
+    return false;
+  }
+
+  const expirationMs = getTrainingExpirationMs(training);
+  return expirationMs !== null && nowMs >= expirationMs;
+}
+
+/**
+ * Regra única que determina se o aviso/botão "Confirmar ciência" deve ser exibido ao colaborador.
+ */
+export function isPendingAcknowledgmentVisible(
+  training: Pick<Training, 'status' | 'active' | 'startAt' | 'endAt'> | null | undefined,
+  enrollment: Pick<TrainingEnrollment, 'status' | 'employeeAcknowledged'> | null | undefined,
+  now: Date = new Date()
+): boolean {
+  if (!training || !enrollment) {
+    return false;
+  }
+  if (enrollment.employeeAcknowledged) {
+    return false;
+  }
+  if (enrollment.status !== 'confirmado') {
+    return false;
+  }
+  return !hasTrainingTimePassed(training, now);
+}
