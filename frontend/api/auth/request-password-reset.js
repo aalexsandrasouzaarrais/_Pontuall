@@ -11,6 +11,7 @@ import {
   maskEmail,
   quotePostgrestValue,
   createPasswordResetToken,
+  resetMailTransporter,
   safeParseJsonBody,
 } from './_security.js';
 
@@ -44,34 +45,82 @@ export default async function handler(req, res) {
       'Se o e-mail estiver cadastrado, enviaremos um link seguro de redefinição de senha válido por 30 minutos.';
 
     const supabaseAdmin = getSupabaseAdmin();
+    if (!supabaseAdmin) {
+      console.error('[PasswordReset Vercel] SUPABASE_URL ou SUPABASE_SERVICE_ROLE_KEY não configurada.');
+      return res.status(503).json({
+        success: false,
+        errorCode: 'SUPABASE_ADMIN_NOT_CONFIGURED',
+        message: 'Serviço de redefinição temporariamente indisponível no servidor.',
+      });
+    }
+
     const transporter = getMailTransporter();
     const senderEmail = getSmtpUser();
-    const appUrl = getTrustedAppUrl();
+    if (!transporter || !senderEmail) {
+      console.error('[PasswordReset Vercel] SMTP não configurado (EMAIL_USER / EMAIL_PASS ausentes).');
+      return res.status(503).json({
+        success: false,
+        errorCode: 'SMTP_NOT_CONFIGURED',
+        message: 'Serviço de envio de e-mail não configurado no servidor. Contate o administrador.',
+      });
+    }
 
-    if (supabaseAdmin && transporter && senderEmail && appUrl) {
-      const cleanEmail = email.trim().toLowerCase();
-      const quotedEmail = quotePostgrestValue(escapeLikePattern(cleanEmail));
+    const appUrl = getTrustedAppUrl(req);
+    if (!appUrl) {
+      console.error('[PasswordReset Vercel] APP_URL / VERCEL_URL não configurada ou inválida.');
+      return res.status(503).json({
+        success: false,
+        errorCode: 'APP_URL_NOT_CONFIGURED',
+        message: 'URL pública da aplicação não configurada no servidor para gerar o link de redefinição.',
+      });
+    }
 
-      const { data: candidateUsers } = await supabaseAdmin
-        .from('TAB_Colaborador')
-        .select('Idf_Colaborador, Nme_Colaborador, Cod_Matricula, Eml_Corporativo, Eml_Secundario')
-        .or(`Eml_Corporativo.ilike.${quotedEmail},Eml_Secundario.ilike.${quotedEmail}`)
-        .eq('Flg_Ativo', true)
-        .limit(5);
+    const cleanEmail = email.trim().toLowerCase();
+    const quotedEmail = quotePostgrestValue(escapeLikePattern(cleanEmail));
 
-      const user = (candidateUsers || []).find(
-        (u) =>
-          String(u.Eml_Corporativo || '').trim().toLowerCase() === cleanEmail ||
-          String(u.Eml_Secundario || '').trim().toLowerCase() === cleanEmail
-      );
+    const { data: candidateUsers, error: queryErr } = await supabaseAdmin
+      .from('TAB_Colaborador')
+      .select('Idf_Colaborador, Nme_Colaborador, Cod_Matricula, Eml_Corporativo, Eml_Secundario')
+      .or(`Eml_Corporativo.ilike.${quotedEmail},Eml_Secundario.ilike.${quotedEmail}`)
+      .eq('Flg_Ativo', true)
+      .limit(5);
 
-      if (user) {
-        const rawToken = await createPasswordResetToken(user.Idf_Colaborador, user.Cod_Matricula || '');
-        const resetLink = `${appUrl}/redefinir-senha?token=${encodeURIComponent(rawToken)}`;
-        const nome = String(user.Nme_Colaborador || 'Colaborador').trim().slice(0, 100);
-        const safeNome = escapeHtml(nome);
-        const safeLink = escapeHtml(resetLink);
-        const targetEmail = (user.Eml_Corporativo || cleanEmail).trim().toLowerCase();
+    if (queryErr) {
+      console.error('[PasswordReset Vercel] Erro ao consultar TAB_Colaborador:', queryErr.message);
+      return res.status(500).json({
+        success: false,
+        errorCode: 'DB_QUERY_ERROR',
+        message: 'Erro ao consultar o cadastro para redefinição de senha. Tente novamente em instantes.',
+      });
+    }
+
+    const user = (candidateUsers || []).find(
+      (u) =>
+        String(u.Eml_Corporativo || '').trim().toLowerCase() === cleanEmail ||
+        String(u.Eml_Secundario || '').trim().toLowerCase() === cleanEmail
+    );
+
+    if (user) {
+      const corpEmail = String(user.Eml_Corporativo || '').trim().toLowerCase();
+      const secEmail = String(user.Eml_Secundario || '').trim().toLowerCase();
+      const emailCandidates = [
+        ...(secEmail && secEmail === cleanEmail ? [secEmail] : []),
+        corpEmail,
+        secEmail,
+        cleanEmail,
+      ];
+      const targetEmail = emailCandidates.find((addr) => addr && isValidEmail(addr)) || '';
+
+      if (!targetEmail) {
+        console.warn(`[PasswordReset Vercel] Nenhum e-mail de destino válido para colaborador ${user.Idf_Colaborador}.`);
+        return res.status(200).json({ success: true, message: genericMessage });
+      }
+
+      const rawToken = await createPasswordResetToken(user.Idf_Colaborador, user.Cod_Matricula || '');
+      const resetLink = `${appUrl}/redefinir-senha?token=${encodeURIComponent(rawToken)}`;
+      const nome = String(user.Nme_Colaborador || 'Colaborador').trim().slice(0, 100);
+      const safeNome = escapeHtml(nome);
+      const safeLink = escapeHtml(resetLink);
 
         const plainText = [
           `Olá, ${nome}!`,
@@ -114,19 +163,28 @@ export default async function handler(req, res) {
           </html>
         `;
 
-        try {
-          await transporter.sendMail({
-            from: `"Pontual Gestão de Pessoas" <${senderEmail}>`,
-            replyTo: `"Suporte Pontual" <${senderEmail}>`,
-            to: targetEmail,
-            subject: 'Redefinição de Senha - Pontual',
-            text: plainText,
-            html,
-          });
-          console.log(`[SMTP Vercel] Link de redefinição enviado para ${maskEmail(targetEmail)}.`);
-        } catch (mailErr) {
-          console.error('[SMTP Vercel] Erro ao enviar link de redefinição:', String(mailErr?.code || mailErr?.message || 'Erro interno').slice(0, 160));
-        }
+      try {
+        await transporter.sendMail({
+          from: `"Pontual Gestão de Pessoas" <${senderEmail}>`,
+          replyTo: `"Suporte Pontual" <${senderEmail}>`,
+          to: targetEmail,
+          subject: 'Redefinição de Senha - Pontual',
+          text: plainText,
+          html,
+        });
+        console.log(`[SMTP Vercel] Link de redefinição enviado para ${maskEmail(targetEmail)}.`);
+      } catch (mailErr) {
+        resetMailTransporter();
+        console.error(
+          '[SMTP Vercel] Erro ao enviar link de redefinição:',
+          String(mailErr?.code || mailErr?.message || 'Erro interno').slice(0, 160)
+        );
+        return res.status(502).json({
+          success: false,
+          errorCode: 'SMTP_SEND_FAILED',
+          message:
+            'Não foi possível enviar o e-mail de redefinição no momento. Tente novamente em alguns instantes ou contate o suporte.',
+        });
       }
     }
 

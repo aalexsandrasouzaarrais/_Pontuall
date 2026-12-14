@@ -27,27 +27,42 @@ import {
 
 export const authRoutes = Router();
 
-const EMAIL_USER = process.env.EMAIL_USER?.trim() || '';
-const EMAIL_PASS = process.env.EMAIL_PASS?.trim() || '';
-const SMTP_HOST = process.env.SMTP_HOST || 'smtp.gmail.com';
-const SMTP_PORT = Number(process.env.SMTP_PORT) || 465;
-const SMTP_SECURE = process.env.SMTP_SECURE !== undefined ? process.env.SMTP_SECURE === 'true' : true;
-
 let cachedTransporter: Transporter | null = null;
 
+function stripWrappingQuotes(value?: string): string {
+  return String(value || '').trim().replace(/^["']+|["']+$/g, '').trim();
+}
+
+function getSmtpUser(): string {
+  return stripWrappingQuotes(process.env.EMAIL_USER);
+}
+
+function resetMailTransporter(): void {
+  cachedTransporter = null;
+}
+
 function getMailTransporter(): Transporter | null {
-  if (!EMAIL_USER || !EMAIL_PASS) {
+  const emailUser = getSmtpUser();
+  const emailPass = stripWrappingQuotes(process.env.EMAIL_PASS);
+
+  if (!emailUser || !emailPass) {
     return null;
   }
   if (!cachedTransporter) {
+    const smtpHost = stripWrappingQuotes(process.env.SMTP_HOST) || 'smtp.gmail.com';
+    const smtpPort = Number(process.env.SMTP_PORT) || 465;
+    const smtpSecure = process.env.SMTP_SECURE !== undefined ? process.env.SMTP_SECURE === 'true' : true;
     cachedTransporter = nodemailer.createTransport({
-      host: SMTP_HOST,
-      port: SMTP_PORT,
-      secure: SMTP_SECURE,
+      host: smtpHost,
+      port: smtpPort,
+      secure: smtpSecure,
       auth: {
-        user: EMAIL_USER,
-        pass: EMAIL_PASS,
+        user: emailUser,
+        pass: emailPass,
       },
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000,
       tls: {
         rejectUnauthorized: true,
         minVersion: 'TLSv1.2',
@@ -640,12 +655,13 @@ authRoutes.post('/send-welcome-email', requireRole('gestor', 'rh', 'admin'), wel
     }
 
     const transporter = getMailTransporter();
-    if (!transporter) {
+    const senderEmail = getSmtpUser();
+    if (!transporter || !senderEmail) {
       res.status(503).json({ success: false, message: 'Serviço de envio de e-mail temporariamente indisponível.' });
       return;
     }
 
-    const appUrl = getTrustedAppUrl();
+    const appUrl = getTrustedAppUrl(req);
     if (!appUrl) {
       res.status(500).json({ success: false, message: 'Serviço de envio de e-mail temporariamente indisponível.' });
       return;
@@ -806,8 +822,8 @@ authRoutes.post('/send-welcome-email', requireRole('gestor', 'rh', 'admin'), wel
     `;
 
     const info = await transporter.sendMail({
-      from: `"Pontual Gestão de Pessoas" <${EMAIL_USER}>`,
-      replyTo: `"Suporte Pontual" <${EMAIL_USER}>`,
+      from: `"Pontual Gestão de Pessoas" <${senderEmail}>`,
+      replyTo: `"Suporte Pontual" <${senderEmail}>`,
       to: cleanEmail,
       subject: `Ativação de Acesso - Pontual Gestão de Pessoas`,
       text: plainText,
@@ -844,12 +860,45 @@ authRoutes.post('/request-password-reset', resetRequestLimiter, async (req: Requ
     const quotedEmail = quotePostgrestValue(escapeLikePattern(cleanEmail));
     const genericMessage = 'Se o e-mail estiver cadastrado, enviaremos um link seguro de redefinição de senha válido por 30 minutos.';
 
-    const { data: candidateUsers } = await supabaseAdmin
+    const transporter = getMailTransporter();
+    const senderEmail = getSmtpUser();
+    if (!transporter || !senderEmail) {
+      console.error('[PasswordReset] SMTP não configurado (EMAIL_USER / EMAIL_PASS ausentes).');
+      res.status(503).json({
+        success: false,
+        errorCode: 'SMTP_NOT_CONFIGURED',
+        message: 'Serviço de envio de e-mail não configurado no servidor. Contate o administrador.',
+      });
+      return;
+    }
+
+    const appUrl = getTrustedAppUrl(req);
+    if (!appUrl) {
+      console.error('[PasswordReset] APP_URL / FRONTEND_URL não configurada ou inválida.');
+      res.status(503).json({
+        success: false,
+        errorCode: 'APP_URL_NOT_CONFIGURED',
+        message: 'URL pública da aplicação não configurada no servidor para gerar o link de redefinição.',
+      });
+      return;
+    }
+
+    const { data: candidateUsers, error: queryErr } = await supabaseAdmin
       .from('TAB_Colaborador')
       .select('Idf_Colaborador, Nme_Colaborador, Cod_Matricula, Eml_Corporativo, Eml_Secundario')
       .or(`Eml_Corporativo.ilike.${quotedEmail},Eml_Secundario.ilike.${quotedEmail}`)
       .eq('Flg_Ativo', true)
       .limit(5);
+
+    if (queryErr) {
+      console.error('[PasswordReset] Erro ao consultar TAB_Colaborador:', queryErr.message);
+      res.status(500).json({
+        success: false,
+        errorCode: 'DB_QUERY_ERROR',
+        message: 'Erro ao consultar o cadastro para redefinição de senha. Tente novamente em instantes.',
+      });
+      return;
+    }
 
     const user = (candidateUsers || []).find(
       (u: any) =>
@@ -857,16 +906,28 @@ authRoutes.post('/request-password-reset', resetRequestLimiter, async (req: Requ
         String(u.Eml_Secundario || '').trim().toLowerCase() === cleanEmail
     );
 
-    const transporter = getMailTransporter();
-    const appUrl = getTrustedAppUrl();
+    if (user) {
+      const corpEmail = String(user.Eml_Corporativo || '').trim().toLowerCase();
+      const secEmail = String(user.Eml_Secundario || '').trim().toLowerCase();
+      const emailCandidates = [
+        ...(secEmail && secEmail === cleanEmail ? [secEmail] : []),
+        corpEmail,
+        secEmail,
+        cleanEmail,
+      ];
+      const targetEmail = emailCandidates.find((addr) => addr && isValidEmail(addr)) || '';
 
-    if (user && transporter && appUrl) {
+      if (!targetEmail) {
+        console.warn(`[PasswordReset] Nenhum e-mail de destino válido para colaborador ${user.Idf_Colaborador}.`);
+        res.status(200).json({ success: true, message: genericMessage });
+        return;
+      }
+
       const rawToken = await createPasswordResetToken(user.Idf_Colaborador, user.Cod_Matricula || '');
       const resetLink = `${appUrl}/redefinir-senha?token=${encodeURIComponent(rawToken)}`;
       const nome = String(user.Nme_Colaborador || 'Colaborador').trim().slice(0, 100);
       const safeNome = escapeHtml(nome);
       const safeLink = escapeHtml(resetLink);
-      const targetEmail = (user.Eml_Corporativo || cleanEmail).trim().toLowerCase();
 
       const plainText = [
         `Olá, ${nome}!`,
@@ -911,8 +972,8 @@ authRoutes.post('/request-password-reset', resetRequestLimiter, async (req: Requ
 
       try {
         await transporter.sendMail({
-          from: `"Pontual Gestão de Pessoas" <${EMAIL_USER}>`,
-          replyTo: `"Suporte Pontual" <${EMAIL_USER}>`,
+          from: `"Pontual Gestão de Pessoas" <${senderEmail}>`,
+          replyTo: `"Suporte Pontual" <${senderEmail}>`,
           to: targetEmail,
           subject: 'Redefinição de Senha - Pontual',
           text: plainText,
@@ -920,7 +981,15 @@ authRoutes.post('/request-password-reset', resetRequestLimiter, async (req: Requ
         });
         console.log(`[SMTP] Link de redefinição enviado para ${maskEmail(targetEmail)}.`);
       } catch (mailErr: any) {
+        resetMailTransporter();
         console.error('[SMTP] Erro ao enviar link de redefinição:', String(mailErr?.code || mailErr?.message || 'Erro interno').slice(0, 160));
+        res.status(502).json({
+          success: false,
+          errorCode: 'SMTP_SEND_FAILED',
+          message:
+            'Não foi possível enviar o e-mail de redefinição no momento. Tente novamente em alguns instantes ou contate o suporte.',
+        });
+        return;
       }
     }
 

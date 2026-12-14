@@ -2,6 +2,7 @@ import { supabase } from '@/shared/services/supabase';
 import { Employee, ContractType } from '@/types';
 import { safeStorage } from '@/shared/utils/safeStorage';
 import { quotePostgrestValue } from '@/shared/utils/security';
+import { isValidJsonApiSuccess, resolvePasswordResetEndpoints } from '../domain/passwordReset';
 import bcrypt from 'bcryptjs';
 
 export const SAFE_COLABORADOR_COLUMNS =
@@ -997,12 +998,16 @@ export function hasUserChangedPasswordLocal(user: any): boolean {
 }
 
 function getBackendAuthEndpoints(path: string): string[] {
-  const backendBase = (import.meta.env.VITE_BACKEND_URL || import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
-  return [
-    ...(backendBase ? [`${backendBase}/api/auth${path}`] : []),
-    `/api/auth${path}`,
-    ...(import.meta.env.DEV ? [`http://localhost:5000/api/auth${path}`] : []),
-  ];
+  const backendBase = (import.meta.env.VITE_BACKEND_URL || import.meta.env.VITE_API_URL || '').trim();
+  const isLocalHost =
+    typeof window !== 'undefined' && ['localhost', '127.0.0.1'].includes(window.location.hostname);
+
+  return resolvePasswordResetEndpoints({
+    path,
+    backendBase,
+    isDev: Boolean(import.meta.env.DEV),
+    isLocalHost,
+  });
 }
 
 // Solicita link seguro de redefinição de senha com token criptográfico enviado por e-mail
@@ -1012,16 +1017,22 @@ export async function requestPasswordResetToken(email: string): Promise<{ succes
     return { success: false, message: 'Informe um e-mail corporativo válido.' };
   }
 
+  let lastServerErrorMessage: string | null = null;
+
   for (const endpoint of getBackendAuthEndpoints('/request-password-reset')) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 15000) : null;
+
     try {
       const response = await fetch(endpoint, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: cleanEmail }),
+        ...(controller ? { signal: controller.signal } : {}),
       });
       const json = await response.json().catch(() => null);
-      if (response.ok) {
+      if (isValidJsonApiSuccess(response.ok, json)) {
         return {
           success: true,
           message:
@@ -1035,14 +1046,21 @@ export async function requestPasswordResetToken(email: string): Promise<{ succes
           message: json?.message || json?.error || 'Não foi possível solicitar a redefinição de senha.',
         };
       }
+      if (response.status >= 500 && (json?.message || json?.error)) {
+        lastServerErrorMessage = String(json.message || json.error);
+      }
     } catch {
       // tenta próximo endpoint
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
     }
   }
 
   return {
     success: false,
-    message: 'Serviço de redefinição de senha indisponível no momento. Tente novamente ou contate o RH.',
+    message:
+      lastServerErrorMessage ||
+      'Serviço de redefinição de senha indisponível no momento. Tente novamente ou contate o RH.',
   };
 }
 
@@ -1061,16 +1079,22 @@ export async function confirmPasswordResetWithToken(
     return { success: false, message: 'A nova senha deve ter no mínimo 6 caracteres.' };
   }
 
+  let lastServerErrorMessage: string | null = null;
+
   for (const endpoint of getBackendAuthEndpoints('/reset-password')) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 12000) : null;
+
     try {
       const response = await fetch(endpoint, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token: cleanToken, novaSenha: cleanPass }),
+        ...(controller ? { signal: controller.signal } : {}),
       });
       const json = await response.json().catch(() => null);
-      if (response.ok) {
+      if (isValidJsonApiSuccess(response.ok, json)) {
         return {
           success: true,
           message: json?.message || 'Senha redefinida com sucesso! Faça login com sua nova senha.',
@@ -1082,14 +1106,20 @@ export async function confirmPasswordResetWithToken(
           message: json?.message || json?.error || 'Link de redefinição inválido ou expirado.',
         };
       }
+      if (response.status >= 500 && (json?.message || json?.error)) {
+        lastServerErrorMessage = String(json.message || json.error);
+      }
     } catch {
       // tenta próximo endpoint
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
     }
   }
 
   return {
     success: false,
-    message: 'Não foi possível conectar ao servidor para concluir a redefinição de senha.',
+    message:
+      lastServerErrorMessage || 'Não foi possível conectar ao servidor para concluir a redefinição de senha.',
   };
 }
 

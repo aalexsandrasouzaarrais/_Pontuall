@@ -400,24 +400,106 @@ export function maskEmail(email: string): string {
   return `${prefix}***@${domain}`;
 }
 
-export function getTrustedAppUrl(): string | null {
-  const raw =
-    process.env.APP_URL ||
-    process.env.FRONTEND_URL ||
-    process.env.VITE_APP_URL ||
-    (process.env.NODE_ENV !== 'production' ? 'http://localhost:3000' : '');
+function normalizeTrustedUrl(raw?: string | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
 
-  if (!raw) return null;
+  const cleaned = raw.trim().replace(/^["']+|["']+$/g, '').trim();
+  if (!cleaned) return null;
+
+  if (/[\s\u0000-\u001f\u007f@]/.test(cleaned) || cleaned.startsWith('//')) {
+    return null;
+  }
+
+  let candidate = cleaned;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(candidate)) {
+    if (candidate.includes('://')) return null;
+
+    const isLocalHost = /^(localhost|127\.0\.0\.1)(:\d+)?([/?#].*)?$/i.test(candidate);
+    const isBareDomain = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+(:\d+)?([/?#].*)?$/i.test(
+      candidate
+    );
+
+    if (isLocalHost) {
+      candidate = `http://${candidate}`;
+    } else if (isBareDomain) {
+      candidate = `https://${candidate}`;
+    } else {
+      return null;
+    }
+  }
 
   try {
-    const parsed = new URL(raw.trim());
+    const parsed = new URL(candidate);
     if (!['http:', 'https:'].includes(parsed.protocol)) {
+      return null;
+    }
+    if (parsed.username || parsed.password || !parsed.hostname) {
       return null;
     }
     return parsed.toString().replace(/\/+$/, '');
   } catch {
     return null;
   }
+}
+
+function isAllowedOriginCandidate(reqOrigin: unknown): string | null {
+  if (!reqOrigin || typeof reqOrigin !== 'string') return null;
+
+  const normalizedOrigin = normalizeTrustedUrl(reqOrigin);
+  if (!normalizedOrigin) return null;
+
+  const dynamicVercel = [
+    process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL.trim().replace(/^https?:\/\//i, '')}`
+      : '',
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL.trim().replace(/^https?:\/\//i, '')}` : '',
+  ]
+    .filter(Boolean)
+    .join(',');
+
+  const allowlist = [
+    process.env.ALLOWED_ORIGINS || '',
+    process.env.APP_URL || '',
+    process.env.FRONTEND_URL || '',
+    process.env.VITE_APP_URL || '',
+    dynamicVercel,
+  ]
+    .join(',')
+    .split(',')
+    .map((o) => normalizeTrustedUrl(o))
+    .filter((o): o is string => Boolean(o));
+
+  if (allowlist.includes(normalizedOrigin)) return normalizedOrigin;
+
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(normalizedOrigin)
+  ) {
+    return normalizedOrigin;
+  }
+
+  return null;
+}
+
+export function getTrustedAppUrl(req?: Request): string | null {
+  const candidates = [
+    process.env.APP_URL,
+    process.env.FRONTEND_URL,
+    process.env.VITE_APP_URL,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL,
+    process.env.VERCEL_URL,
+    ...(req?.headers?.origin ? [isAllowedOriginCandidate(req.headers.origin)] : []),
+    ...(process.env.NODE_ENV !== 'production' ? ['http://localhost:3000'] : []),
+  ];
+
+  for (const candidate of candidates) {
+    const normalized = normalizeTrustedUrl(candidate);
+    if (normalized) {
+      return normalized;
+    }
+  }
+
+  return null;
 }
 
 function hashToken(rawToken: string): string {
@@ -452,6 +534,7 @@ export async function createPasswordResetToken(colaboradorId: string, matricula 
     if (!error) {
       return rawToken;
     }
+    console.error('[PasswordReset] Falha ao gravar token em TAB_Password_Reset_Token:', error.message);
   } catch {
     // Fallback em memória caso a tabela ainda não tenha sido criada no banco
   }

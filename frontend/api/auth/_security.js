@@ -185,25 +185,60 @@ export function safeTimingEqual(a, b) {
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
-export function getTrustedAppUrl() {
-  const vercelProdHost = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
-  const vercelHost = process.env.VERCEL_URL?.trim();
-  const raw =
-    process.env.APP_URL ||
-    process.env.FRONTEND_URL ||
-    process.env.VITE_APP_URL ||
-    (vercelProdHost ? `https://${vercelProdHost}` : '') ||
-    (vercelHost ? `https://${vercelHost}` : '') ||
-    (process.env.NODE_ENV !== 'production' ? 'http://localhost:3000' : '');
+export function normalizeTrustedUrl(raw) {
+  if (!raw || typeof raw !== 'string') return null;
 
-  if (!raw) return null;
+  const cleaned = raw.trim().replace(/^["']+|["']+$/g, '').trim();
+  if (!cleaned) return null;
+
+  if (/[\s\u0000-\u001f\u007f@]/.test(cleaned) || cleaned.startsWith('//')) {
+    return null;
+  }
+
+  let candidate = cleaned;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(candidate)) {
+    if (candidate.includes('://')) return null;
+
+    const isLocalHost = /^(localhost|127\.0\.0\.1)(:\d+)?([/?#].*)?$/i.test(candidate);
+    const isBareDomain = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+(:\d+)?([/?#].*)?$/i.test(
+      candidate
+    );
+
+    if (isLocalHost) {
+      candidate = `http://${candidate}`;
+    } else if (isBareDomain) {
+      candidate = `https://${candidate}`;
+    } else {
+      return null;
+    }
+  }
+
   try {
-    const parsed = new URL(raw.trim());
+    const parsed = new URL(candidate);
     if (!['http:', 'https:'].includes(parsed.protocol)) return null;
+    if (parsed.username || parsed.password || !parsed.hostname) return null;
     return parsed.toString().replace(/\/+$/, '');
   } catch {
     return null;
   }
+}
+
+export function getTrustedAppUrl(req = null) {
+  const candidates = [
+    process.env.APP_URL,
+    process.env.FRONTEND_URL,
+    process.env.VITE_APP_URL,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL,
+    process.env.VERCEL_URL,
+    ...(req?.headers?.origin ? [getAllowedCorsOrigin(req.headers.origin)] : []),
+    ...(process.env.NODE_ENV !== 'production' ? ['http://localhost:3000'] : []),
+  ];
+
+  for (const candidate of candidates) {
+    const normalized = normalizeTrustedUrl(candidate);
+    if (normalized) return normalized;
+  }
+  return null;
 }
 
 export function getAllowedCorsOrigin(reqOrigin) {
@@ -279,16 +314,20 @@ export function getSupabaseAdmin() {
 }
 
 export function getSmtpUser() {
-  return (process.env.EMAIL_USER || '').trim();
+  return (process.env.EMAIL_USER || '').trim().replace(/^["']+|["']+$/g, '').trim();
+}
+
+export function resetMailTransporter() {
+  cachedTransporter = null;
 }
 
 export function getMailTransporter() {
   const user = getSmtpUser();
-  const pass = (process.env.EMAIL_PASS || '').trim();
+  const pass = (process.env.EMAIL_PASS || '').trim().replace(/^["']+|["']+$/g, '').trim();
   if (!user || !pass) return null;
 
   if (!cachedTransporter) {
-    const host = process.env.SMTP_HOST || 'smtp.gmail.com';
+    const host = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
     const port = Number(process.env.SMTP_PORT) || 465;
     const secure = process.env.SMTP_SECURE !== undefined ? process.env.SMTP_SECURE === 'true' : true;
     cachedTransporter = nodemailer.createTransport({
@@ -296,6 +335,9 @@ export function getMailTransporter() {
       port,
       secure,
       auth: { user, pass },
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000,
       tls: {
         rejectUnauthorized: true,
         minVersion: 'TLSv1.2',
@@ -507,6 +549,7 @@ export async function createPasswordResetToken(colaboradorId, matricula = '') {
           Flg_Utilizado: false,
         });
       if (!error) return rawToken;
+      console.error('[PasswordReset Vercel] Falha ao gravar token em TAB_Password_Reset_Token:', error.message);
     } catch {
       // Fallback para memória se a tabela ainda não tiver sido aplicada
     }

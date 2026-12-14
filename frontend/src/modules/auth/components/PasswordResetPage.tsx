@@ -241,13 +241,17 @@ export const PasswordResetPage: React.FC<PasswordResetPageProps> = ({
               {feedback && (
                 <div className={`p-3.5 rounded-2xl flex items-center gap-3 text-xs leading-relaxed animate-in fade-in duration-150 ${
                   feedback.type === 'success'
-                    ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/25'
-                    : 'bg-rose-500/10 text-rose-400 border border-rose-500/25'
+                    ? isDark
+                      ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/25'
+                      : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                    : isDark
+                      ? 'bg-rose-500/10 text-rose-400 border border-rose-500/25'
+                      : 'bg-rose-50 text-rose-800 border border-rose-200'
                 }`}>
                   {feedback.type === 'success' ? (
-                    <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+                    <CheckCircle2 className={`w-4 h-4 shrink-0 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
                   ) : (
-                    <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                    <AlertCircle className={`w-4 h-4 shrink-0 ${isDark ? 'text-rose-400' : 'text-rose-600'}`} />
                   )}
                   <span>{feedback.message}</span>
                 </div>
