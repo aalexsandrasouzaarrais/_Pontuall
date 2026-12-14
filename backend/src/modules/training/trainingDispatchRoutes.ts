@@ -413,7 +413,7 @@ trainingDispatchRoutes.post(
         const empName = empRow?.Nme_Colaborador || actorRow?.Nme_Colaborador || 'Colaborador(a)';
         const whenStr = formatDateTimePtBr(training.Dta_Inicio);
         const title = `📋 Aprovação de Treinamento: ${empName}`;
-        const message = `${empName} solicitou inscrição em "${training.Nme_Titulo}" (${training.Tpo_Programa}) para ${whenStr}. Acesse para aprovar ou reprovar com justificativa.`;
+        const message = `${empName} solicitou inscrição em "${training.Nme_Titulo}" para ${whenStr}. Acesse para aprovar ou reprovar com justificativa.`;
 
         await insertNotificationsBatch({
           recipientIds: leaders.map((l) => l.Idf_Colaborador),
@@ -534,7 +534,7 @@ trainingDispatchRoutes.post(
                   badge: isApproved ? 'Inscrição Confirmada' : 'Decisão do Líder',
                   bodyParagraphs: isApproved
                     ? [
-                        `${leaderName} aprovou sua participação no treinamento ao vivo "${training.Nme_Titulo}" (${training.Tpo_Programa}).`,
+                        `${leaderName} aprovou sua participação no treinamento "${training.Nme_Titulo}".`,
                         training.Tpo_Modalidade === 'meet_ao_vivo'
                           ? `O turno de treinamento já aparece na sua escala do calendário com o link de acesso ao Google Meet${meetSafe ? ` (${meetSafe})` : ''}.`
                           : `O compromisso presencial já está na sua escala do calendário (${training.Des_Local || 'local a confirmar'}).`,
@@ -626,7 +626,7 @@ trainingDispatchRoutes.post(
             : `Local presencial: ${training.Des_Local || 'A confirmar'}`;
 
         const pushTitle = `📌 Você foi inscrito(a): ${training.Nme_Titulo}`;
-        const pushMessage = `${actorName} inscreveu você no treinamento [${training.Tpo_Programa}] em ${whenStr}. ${locationOrMeet}. Acesse o Pontuall e clique em "Confirmar ciência".`;
+        const pushMessage = `${actorName} inscreveu você no treinamento "${training.Nme_Titulo}" em ${whenStr}. ${locationOrMeet}. Acesse o Pontuall e clique em "Confirmar ciência".`;
 
         await insertNotificationsBatch({
           recipientIds: targets.map((t) => t.Idf_Colaborador),
@@ -645,7 +645,7 @@ trainingDispatchRoutes.post(
         await Promise.allSettled(
           targets.map(async (target) => {
             const directText = [
-              `📌 Olá, ${target.Nme_Colaborador}! ${actorName} realizou sua inscrição no treinamento ao vivo "${training.Nme_Titulo}" (${training.Tpo_Programa}).`,
+              `📌 Olá, ${target.Nme_Colaborador}! ${actorName} realizou sua inscrição no treinamento "${training.Nme_Titulo}".`,
               `🗓️ Data/Hora: ${whenStr}`,
               `📍 ${locationOrMeet}`,
               `✅ Acesse o Pontuall e clique em "Confirmar ciência" (a turma já está no seu calendário de escalas).`,
@@ -668,7 +668,7 @@ trainingDispatchRoutes.post(
                 headline: `${actorName} inscreveu você em um treinamento ao vivo`,
                 badge: 'Inscrição Realizada • Confirmar Ciência',
                 bodyParagraphs: [
-                  `Você foi inscrito(a) por ${actorName} na turma "${training.Nme_Titulo}" (${training.Tpo_Programa}).`,
+                  `Você foi inscrito(a) por ${actorName} na turma "${training.Nme_Titulo}".`,
                   `O compromisso já foi adicionado à sua escala no calendário. Acesse o Pontuall e clique em "Confirmar ciência" para confirmar que recebeu o aviso.`,
                 ],
                 training,

@@ -1489,7 +1489,7 @@ export const OrbitShiftModal: React.FC<OrbitShiftModalProps> = ({
               />
             </div>
 
-            {/* Publicacao opcional como Turma de Treinamento (MoveOn / Vagas) */}
+            {/* Publicacao opcional como Turma de Treinamento (Controle de Vagas) */}
             {shiftType.includes('Treinamento') && !editingShift?.id && onPublishTrainingFromShift && (
               <div
                 className="rounded-xl p-3.5 space-y-3"

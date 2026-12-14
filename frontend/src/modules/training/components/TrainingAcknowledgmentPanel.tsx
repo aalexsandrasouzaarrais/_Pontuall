@@ -63,6 +63,10 @@ export const EmployeeAcknowledgmentCard: React.FC<EmployeeAcknowledgmentCardProp
     [training.modality, training.meetUrl]
   );
 
+  if (!isPendingAcknowledgmentVisible(training, enrollment)) {
+    return null;
+  }
+
   const handleConfirm = async () => {
     if (submitting) return;
     setSubmitting(true);
@@ -107,9 +111,6 @@ export const EmployeeAcknowledgmentCard: React.FC<EmployeeAcknowledgmentCardProp
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-[#96183C] text-white">
             <BellRing className="w-3 h-3" />
             <span>Inscrição pelo Líder / RH • Confirmar Ciência</span>
-          </span>
-          <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#F59242]/20 text-[#F59242]">
-            {training.program}
           </span>
           {training.isMandatory && (
             <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/20 text-rose-400">
@@ -408,7 +409,7 @@ export const ManagerAcknowledgmentTracker: React.FC<ManagerAcknowledgmentTracker
           <option value="all">Todas as turmas ({trackedEnrollments.length})</option>
           {trainings.map((t) => (
             <option key={t.id} value={t.id}>
-              [{t.program}] {t.title}
+              {t.title}
             </option>
           ))}
         </select>

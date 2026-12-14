@@ -916,7 +916,7 @@ export function buildTrainingAnalyticsCsv(
     [
       'Seção',
       'Turma / Filial',
-      'Programa / Cargo',
+      'Categoria / Cargo',
       'Modalidade',
       'Status / Compliance',
       'Vagas Ofertadas / Elegíveis',
@@ -937,7 +937,7 @@ export function buildTrainingAnalyticsCsv(
       [
         'Turma',
         row.title,
-        row.program,
+        'Treinamento',
         row.modality === 'meet_ao_vivo' ? 'Google Meet (Ao Vivo)' : 'Presencial',
         row.status,
         row.maxSeats,

@@ -351,7 +351,7 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
               }`}
             >
               <span className="w-3.5 h-0.5 rounded-full bg-[#9F243C]" />
-              <span>MOVEON & CONECTA · TREINAMENTOS AO VIVO</span>
+              <span>TREINAMENTOS · GOOGLE MEET & PRESENCIAL</span>
             </div>
 
             <h1
@@ -539,7 +539,7 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
           <GraduationCap className="w-10 h-10 mx-auto opacity-40" />
           <p className="font-bold text-sm">Nenhum treinamento encontrado para os filtros selecionados.</p>
           <p className="text-xs opacity-70">
-            Quando o gestor ou RH publicar uma turma ao vivo no MoveOn/Conecta, ela aparecerá aqui.
+            Quando o gestor ou RH publicar uma nova turma de treinamento, ela aparecerá aqui.
           </p>
         </div>
       ) : (

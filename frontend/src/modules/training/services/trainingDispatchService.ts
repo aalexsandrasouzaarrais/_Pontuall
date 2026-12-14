@@ -697,7 +697,7 @@ export async function notifyEnrollmentRequested(params: {
       targetLeaders.map((leaderId) => ({
         Idf_Colaborador_Destino: leaderId,
         Titulo_Notificacao: `📋 Aprovação de Treinamento: ${params.employee.name}`.slice(0, 150),
-        Des_Mensagem: `${params.employee.name} solicitou inscrição em "${params.training.title}" (${params.training.program}). Acesse para aprovar ou reprovar com justificativa.`,
+        Des_Mensagem: `${params.employee.name} solicitou inscrição em "${params.training.title}". Acesse para aprovar ou reprovar com justificativa.`,
         Tpo_Notificacao: 'training',
         Flg_Lida: false,
         Flg_Acao_Requerida: true,
@@ -861,7 +861,7 @@ export async function notifyDirectEnrollment(params: {
         validIds.map((empId) => ({
           Idf_Colaborador_Destino: empId,
           Titulo_Notificacao: `📌 Você foi inscrito(a): ${params.training.title}`.slice(0, 150),
-          Des_Mensagem: `${actorName} inscreveu você em "${params.training.title}" (${params.training.program}). ${whereInfo}. Clique em "Confirmar ciência".`,
+          Des_Mensagem: `${actorName} inscreveu você em "${params.training.title}". ${whereInfo}. Clique em "Confirmar ciência".`,
           Tpo_Notificacao: 'training',
           Flg_Lida: false,
           Flg_Acao_Requerida: true,
@@ -885,7 +885,7 @@ export async function notifyDirectEnrollment(params: {
                 sender_name: actorName,
                 sender_role: params.actor!.role || 'Gestor',
                 sender_avatar: params.actor!.avatar || '',
-                text: `📌 Olá, ${target.name}! ${actorName} inscreveu você em "${params.training.title}" (${params.training.program}). ${whereInfo}. Acesse o Pontuall para confirmar ciência.`,
+                text: `📌 Olá, ${target.name}! ${actorName} inscreveu você em "${params.training.title}". ${whereInfo}. Acesse o Pontuall para confirmar ciência.`,
                 channel: directChannel,
                 recipient_id: target.id,
               });

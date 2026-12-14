@@ -663,7 +663,7 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
                 isDark ? 'text-white' : 'text-slate-900'
               }`}
             >
-              Central{' '}
+              Central de{' '}
               <span
                 className="inline-block"
                 style={{
@@ -676,7 +676,7 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
                   color: 'transparent',
                 }}
               >
-                MoveOn & Conecta
+                Treinamentos
               </span>
             </h1>
 
