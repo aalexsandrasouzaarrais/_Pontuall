@@ -7,6 +7,7 @@ import {
   isValidEmail,
   maskEmail,
 } from '../auth/_security.js';
+import { sendWebPushToEmployees } from '../push/_webPush.js';
 
 export const SEAT_OCCUPYING_STATUSES = new Set([
   'pendente_lider',
@@ -586,7 +587,21 @@ export async function insertNotificationsBatch({
   }));
 
   const { error } = await supabaseAdmin.from('TAB_Notificacao').insert(rows);
-  return error ? 0 : rows.length;
+  if (error) return 0;
+
+  void sendWebPushToEmployees({
+    supabaseAdmin,
+    employeeIds: uniqueIds,
+    payload: {
+      title,
+      body: message,
+      url: '/',
+      tag: 'pontual-training',
+      requireInteraction: Boolean(actionRequired),
+    },
+  }).catch(() => undefined);
+
+  return rows.length;
 }
 
 export async function resolveDirectLeaderIds({ supabaseAdmin, employeeId, companyId }) {
