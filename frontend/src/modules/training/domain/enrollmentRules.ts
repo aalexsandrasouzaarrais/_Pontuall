@@ -297,3 +297,190 @@ export function composeTrainingLocation(
 
   return combined.slice(0, maxLength).trim() || undefined;
 }
+
+export interface WorkplaceIdentityLike {
+  id?: string;
+  name?: string | null;
+  isRemote?: boolean | null;
+}
+
+/**
+ * Indica se um local/posto representa um endereço físico elegível para treinamentos presenciais,
+ * excluindo entradas remotas ou de Home Office.
+ */
+export function isPhysicalWorkplace(
+  workplace: WorkplaceIdentityLike | null | undefined
+): boolean {
+  if (!workplace) return false;
+  if (workplace.isRemote || workplace.id === 'wp-home-office') return false;
+
+  const normName = normalizeRoleText(workplace.name);
+  if (!normName) return false;
+  if (normName.includes('home office') || normName.includes('remoto')) {
+    return false;
+  }
+
+  return true;
+}
+
+/**
+ * Filtra apenas locais físicos e remove duplicidades por ID ou nome normalizado, preservando a ordem.
+ */
+export function filterPhysicalWorkplaces<T extends WorkplaceIdentityLike>(
+  workplaces: ReadonlyArray<T>
+): T[] {
+  const seenIds = new Set<string>();
+  const seenNames = new Set<string>();
+  const result: T[] = [];
+
+  for (const wp of workplaces) {
+    if (!isPhysicalWorkplace(wp)) continue;
+    const cleanId = wp.id ? String(wp.id).trim() : '';
+    const normName = normalizeRoleText(wp.name);
+
+    if ((cleanId && seenIds.has(cleanId)) || seenNames.has(normName)) {
+      continue;
+    }
+
+    if (cleanId) seenIds.add(cleanId);
+    seenNames.add(normName);
+    result.push(wp);
+  }
+
+  return result;
+}
+
+export const DEFAULT_RECENT_PAST_TRAININGS_LIMIT = 2;
+
+export interface PartitionedTrainings<T> {
+  inTime: T[];
+  past: T[];
+  recentPast: T[];
+  main: T[];
+  archivedPastCount: number;
+}
+
+function parseTimestampMs(iso?: string | null): number | null {
+  if (!iso) return null;
+  const ms = new Date(iso).getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Determina se um treinamento já ultrapassou seu horário programado ou foi encerrado/cancelado/inativado.
+ */
+export function isTrainingPast(
+  training: Pick<Training, 'status' | 'active' | 'startAt' | 'endAt'>,
+  now: Date = new Date()
+): boolean {
+  if (!training.active || training.status === 'encerrado' || training.status === 'cancelado') {
+    return true;
+  }
+
+  const nowMs = now.getTime();
+  if (!Number.isFinite(nowMs)) {
+    return false;
+  }
+
+  const endMs = parseTimestampMs(training.endAt);
+  if (endMs !== null) {
+    return nowMs >= endMs;
+  }
+
+  const startMs = parseTimestampMs(training.startAt);
+  if (startMs !== null) {
+    return nowMs >= startMs;
+  }
+
+  return false;
+}
+
+function resolvePastRecencyMs(
+  training: Pick<Training, 'status' | 'startAt' | 'endAt' | 'createdAt' | 'updatedAt'>,
+  nowMs: number
+): number {
+  const endMs = parseTimestampMs(training.endAt);
+  if (
+    training.status === 'cancelado' &&
+    endMs !== null &&
+    Number.isFinite(nowMs) &&
+    endMs > nowMs
+  ) {
+    return (
+      parseTimestampMs(training.updatedAt) ??
+      parseTimestampMs(training.createdAt) ??
+      parseTimestampMs(training.startAt) ??
+      0
+    );
+  }
+
+  return (
+    endMs ??
+    parseTimestampMs(training.startAt) ??
+    parseTimestampMs(training.createdAt) ??
+    0
+  );
+}
+
+/**
+ * Separa os treinamentos entre os que ainda estão no prazo e o histórico,
+ * mantendo na visão principal todos os no prazo + os `recentPastLimit` (padrão 2) passados mais recentes.
+ */
+export function partitionTrainingsForMainAndHistory<
+  T extends Pick<Training, 'status' | 'active' | 'startAt' | 'endAt' | 'createdAt' | 'updatedAt'>
+>(
+  trainings: ReadonlyArray<T>,
+  now: Date = new Date(),
+  recentPastLimit: number = DEFAULT_RECENT_PAST_TRAININGS_LIMIT
+): PartitionedTrainings<T> {
+  const inTime: T[] = [];
+  const past: T[] = [];
+
+  for (const training of trainings) {
+    if (isTrainingPast(training, now)) {
+      past.push(training);
+    } else {
+      inTime.push(training);
+    }
+  }
+
+  inTime.sort((a, b) => {
+    const startDiff =
+      (parseTimestampMs(a.startAt) ?? Number.MAX_SAFE_INTEGER) -
+      (parseTimestampMs(b.startAt) ?? Number.MAX_SAFE_INTEGER);
+    if (startDiff !== 0) return startDiff;
+    return (
+      (parseTimestampMs(a.endAt) ?? Number.MAX_SAFE_INTEGER) -
+      (parseTimestampMs(b.endAt) ?? Number.MAX_SAFE_INTEGER)
+    );
+  });
+
+  const nowMs = now.getTime();
+  past.sort((a, b) => {
+    const recencyDiff = resolvePastRecencyMs(b, nowMs) - resolvePastRecencyMs(a, nowMs);
+    if (recencyDiff !== 0) return recencyDiff;
+
+    const startDiff =
+      (parseTimestampMs(b.startAt) ?? 0) - (parseTimestampMs(a.startAt) ?? 0);
+    if (startDiff !== 0) return startDiff;
+
+    return (
+      (parseTimestampMs(b.createdAt) ?? 0) - (parseTimestampMs(a.createdAt) ?? 0)
+    );
+  });
+
+  const safeLimit = Math.max(0, Math.floor(Number(recentPastLimit) || 0));
+  const recentPast = past
+    .filter((t) => t.active && t.status !== 'cancelado')
+    .slice(0, safeLimit);
+  const main = [...inTime, ...recentPast];
+  const archivedPastCount = Math.max(0, past.length - recentPast.length);
+
+  return {
+    inTime,
+    past,
+    recentPast,
+    main,
+    archivedPastCount,
+  };
+}

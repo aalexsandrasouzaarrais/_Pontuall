@@ -3,6 +3,7 @@ import { safeStorage } from '@/shared/utils/safeStorage';
 import { toLocalDateString } from '@/shared/utils/dateUtils';
 import { sanitizeSafeUrl } from '@/shared/utils/security';
 import { createShiftSupabase, deleteShiftSupabase } from '@/modules/shifts/services/shiftService';
+import { findWorkplaceByName } from '@/shared/services/workplaceService';
 import { Employee, Shift } from '@/types';
 import {
   AttendanceOrigin,
@@ -22,6 +23,7 @@ import {
   computeRemainingSeats,
   deriveTrainingStatus,
   extractGoogleMeetCode,
+  isPhysicalWorkplace,
   isRoleMandatoryForTraining,
   validateLeaderDecision,
   VISIBLE_PARTICIPANT_STATUSES,
@@ -237,6 +239,12 @@ async function createLinkedCalendarShiftForEnrollment(params: {
   const startTime = extractTimeHHMM(params.training.startAt, '09:00');
   const endTime = extractTimeHHMM(params.training.endAt, '11:00');
   const safeMeet = sanitizeTrainingMeetUrl(params.training.meetUrl);
+  const matchedWorkplace =
+    params.training.modality === 'presencial' && params.training.location
+      ? findWorkplaceByName(params.training.location)
+      : undefined;
+  const resolvedWorkplaceLocation =
+    matchedWorkplace && isPhysicalWorkplace(matchedWorkplace) ? matchedWorkplace : undefined;
 
   const candidate: Partial<Shift> = {
     employeeId: params.employee.id,
@@ -253,6 +261,7 @@ async function createLinkedCalendarShiftForEnrollment(params: {
       params.training.modality === 'presencial'
         ? params.training.location || 'Presencial'
         : 'Online — Google Meet',
+    workplaceLocation: resolvedWorkplaceLocation,
     projectTag: params.training.program,
     notes: `${params.training.program} • ${
       params.training.modality === 'meet_ao_vivo' ? 'Ao vivo via Google Meet' : 'Presencial'
@@ -285,6 +294,7 @@ async function createLinkedCalendarShiftForEnrollment(params: {
       title: candidate.title,
       meetingLink: candidate.meetingLink,
       workplace: candidate.workplace,
+      workplaceLocation: resolvedWorkplaceLocation,
       projectTag: candidate.projectTag,
       notes: candidate.notes,
       color: candidate.color,

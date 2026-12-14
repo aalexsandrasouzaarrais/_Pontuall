@@ -337,6 +337,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
           <ErrorBoundary fallbackTitle="Treinamentos & Meet" fallbackMessage="Ocorreu uma instabilidade ao carregar o módulo de treinamentos.">
             <ManagerTrainingCommunicationsHub
               employees={employees}
+              shifts={shifts}
               activeEmployee={activeEmployee}
               isDark={isDark}
               isRh={activeEmployee?.isRh || activeEmployee?.roleType === 'rh' || activeEmployee?.isMasterManager}
