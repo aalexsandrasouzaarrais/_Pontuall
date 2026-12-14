@@ -24,18 +24,21 @@ import { Employee, Shift, ManagerReminder, AbsenceJustification } from '@/types'
 import { sanitizeSafeUrl } from '@/shared/utils/security';
 import { getWeekDates, 
   calculateShiftDurationHours, 
-  getTodayDateString,
   formatMinutesToHoursString,
   hoursToMinutes,
   calculatePunchDurationMinutes,
   evaluatePunchTolerance,
   isShiftPast24hWithoutPunch, formatDateBR, addDaysLocal, toLocalDateString, normalizeDateToISO } from '@/shared/utils/dateUtils';
 import { ReminderDetailModal } from './ReminderDetailModal';
-import { selectActiveTodayShift, isDirectionalForgetfulnessMatch } from '@/shared/utils/attendanceUtils';
+import { isDirectionalForgetfulnessMatch } from '@/shared/utils/attendanceUtils';
 import { getCurrentCoordinates, reverseGeocode, validateGeofence, calculateHaversineDistance } from '@/shared/utils/geolocation';
 import { findWorkplaceByName, getStoredWorkplaces } from '@/shared/services/workplaceService';
-import { supabase } from '@/shared/services/supabase';
 import { getPunchesSupabase } from '@/modules/shifts/services/shiftService';
+import {
+  resolveEmployeeScheduleSnapshot,
+  resolveTodayShiftDisplay,
+  resolveTodayWorkplaceMapsUrl,
+} from '../domain/todayScheduleDomain';
 import { PjTimesheetTracker } from './PjTimesheetTracker';
 import { PjNotepadSection } from './PjNotepadSection';
 import { showPolishedToast } from '@/components/ui/halo-toast';
@@ -126,25 +129,35 @@ export const EmployeeMainView: React.FC<EmployeeMainViewProps> = ({
 
   // Ponto Rápido: Sem bloqueio na batida. Registro em 1 clique com sinalização de status; justificativa posterior em Minhas Ocorrências
 
-  const todayStr = getTodayDateString();
-  const weekDays = getWeekDates(new Date());
+  const todayStr = toLocalDateString(currentTime);
+  const weekDays = getWeekDates(currentTime);
   const currentWeekDateStrings = weekDays.map(d => d.dateString);
 
-  const empShifts = shifts.filter(
-    s => s.employeeId === employee.id && s.status === 'published'
-  );
-
-  const todayShifts = React.useMemo(
+  const scheduleSnapshot = React.useMemo(
     () =>
-      empShifts
-        .filter(s => s.date === todayStr)
-        .sort((a, b) => (a.startTime || '').localeCompare(b.startTime || '')),
-    [empShifts, todayStr]
+      resolveEmployeeScheduleSnapshot({
+        shifts,
+        employeeId: employee.id,
+        todayIso: todayStr,
+        selectedTodayShiftId,
+      }),
+    [shifts, employee.id, todayStr, selectedTodayShiftId]
   );
-  const todayShift = selectActiveTodayShift(todayShifts, selectedTodayShiftId);
 
-  const weeklyShifts = empShifts.filter(
-    s => currentWeekDateStrings.includes(s.date)
+  const {
+    publishedShifts: empShifts,
+    todayShifts,
+    todayShift,
+    hasTodayShift,
+    nextUpcomingShift,
+    punchState,
+    statusLabel,
+  } = scheduleSnapshot;
+
+  const todayShiftDisplay = resolveTodayShiftDisplay(todayShift);
+
+  const weeklyShifts = empShifts.filter(s =>
+    currentWeekDateStrings.includes(normalizeDateToISO(s.date))
   );
 
   // 1. Atestados homologados: considera tanto os turnos marcados como 'justified' quanto justificativas homologadas da semana
@@ -337,7 +350,7 @@ export const EmployeeMainView: React.FC<EmployeeMainViewProps> = ({
     // Mapeamento auxiliar dos turnos por data e por id
     const shiftByDate = new Map<string, Shift>();
     empShifts.forEach(s => {
-      shiftByDate.set(s.date, s);
+      shiftByDate.set(normalizeDateToISO(s.date), s);
     });
 
     // A) Batidas reais do banco de dados (dbPunches)
@@ -636,7 +649,7 @@ export const EmployeeMainView: React.FC<EmployeeMainViewProps> = ({
     }
 
     // Se possui apenas entrada hoje (turno em andamento): calcula tempo decorrido até agora
-    if (s.checkInTime && !s.checkOutTime && s.date === todayStr) {
+    if (s.checkInTime && !s.checkOutTime && normalizeDateToISO(s.date) === todayStr) {
       const [inH, inM] = s.checkInTime.split(':').map(Number);
       const inMinutes = inH * 60 + inM;
       const currentMin = currentTime.getHours() * 60 + currentTime.getMinutes();
@@ -686,42 +699,49 @@ export const EmployeeMainView: React.FC<EmployeeMainViewProps> = ({
     todayShift?.workplace?.toLowerCase().includes('temporario') ||
     todayShift?.workplace?.toLowerCase().includes('externo');
 
-  const rawWorkplace =
-    todayShift?.workplaceLocation ||
-    findWorkplaceByName(todayShift?.workplace) ||
-    findWorkplaceByName(employee.department) ||
-    findWorkplaceByName(employee.workplace);
+  const rawWorkplace = todayShift
+    ? todayShift.workplaceLocation ||
+      findWorkplaceByName(todayShift.workplace) ||
+      findWorkplaceByName(employee.department) ||
+      findWorkplaceByName(employee.workplace)
+    : undefined;
 
-  const currentShiftWorkplace = rawWorkplace || (getStoredWorkplaces()[0]?.latitude ? getStoredWorkplaces()[0] : {
-    id: 'wp-padrao',
-    name: todayShift?.workplace || employee.workplace || 'Posto Presencial',
-    address: 'Endereço definido pelo gestor',
-    latitude: 0,
-    longitude: 0,
-    radiusMeters: 200,
-    isRemote: false,
-  });
+  const currentShiftWorkplace = todayShift
+    ? rawWorkplace ||
+      (getStoredWorkplaces()[0]?.latitude
+        ? getStoredWorkplaces()[0]
+        : {
+            id: 'wp-padrao',
+            name: todayShift.workplace || employee.workplace || 'Posto Presencial',
+            address: 'Endereço definido pelo gestor',
+            latitude: 0,
+            longitude: 0,
+            radiusMeters: 200,
+            isRemote: false,
+          })
+    : null;
 
   const hasCheckedIn = Boolean(todayShift?.checkInTime);
   const hasCheckedOut = Boolean(todayShift?.checkOutTime);
 
   const isRemoteShiftOrWorkplace = Boolean(
-    currentShiftWorkplace?.isRemote ||
-    (currentShiftWorkplace?.name || '').toLowerCase().includes('home office') ||
-    (currentShiftWorkplace?.name || '').toLowerCase().includes('remoto') ||
-    (currentShiftWorkplace?.address || '').toLowerCase().includes('remoto') ||
-    (currentShiftWorkplace?.address || '').toLowerCase().includes('domiciliar') ||
-    (todayShift?.workplace || '').toLowerCase().includes('home office') ||
-    (todayShift?.workplace || '').toLowerCase().includes('remoto')
+    hasTodayShift &&
+      (currentShiftWorkplace?.isRemote ||
+        (currentShiftWorkplace?.name || '').toLowerCase().includes('home office') ||
+        (currentShiftWorkplace?.name || '').toLowerCase().includes('remoto') ||
+        (currentShiftWorkplace?.address || '').toLowerCase().includes('remoto') ||
+        (currentShiftWorkplace?.address || '').toLowerCase().includes('domiciliar') ||
+        (todayShift?.workplace || '').toLowerCase().includes('home office') ||
+        (todayShift?.workplace || '').toLowerCase().includes('remoto'))
   );
 
-  const workplaceMapsUrl = isRemoteShiftOrWorkplace
-    ? null
-    : currentShiftWorkplace?.latitude && currentShiftWorkplace?.longitude
-    ? `https://www.google.com/maps/dir/?api=1&destination=${currentShiftWorkplace.latitude},${currentShiftWorkplace.longitude}`
-    : currentShiftWorkplace?.address
-    ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(currentShiftWorkplace.address)}`
-    : null;
+  const workplaceMapsUrl = resolveTodayWorkplaceMapsUrl({
+    hasTodayShift,
+    isRemote: isRemoteShiftOrWorkplace,
+    latitude: currentShiftWorkplace?.latitude,
+    longitude: currentShiftWorkplace?.longitude,
+    address: currentShiftWorkplace?.address,
+  });
 
   const punchLat = todayShift?.checkInLocation?.latitude;
   const punchLng = todayShift?.checkInLocation?.longitude;
@@ -1009,264 +1029,335 @@ export const EmployeeMainView: React.FC<EmployeeMainViewProps> = ({
 
               {/* Status Badge / Pill nas cores da marca */}
               <div className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border self-start sm:self-auto text-xs font-bold transition-all shadow-xs ${
-                isLightTheme
+                punchState === 'no_shift'
+                  ? isLightTheme
+                    ? 'bg-slate-100 border-slate-200 text-slate-600'
+                    : 'bg-white/5 border-white/15 text-slate-300'
+                  : isLightTheme
                   ? 'bg-amber-50 border-amber-300 text-[#96183c]'
                   : 'bg-[#2a131a]/90 border-[#F89847]/40 text-[#F9DE97]'
               }`}>
-                <div className="w-5 h-5 rounded-full bg-[#F89847]/20 border border-[#F89847]/40 flex items-center justify-center shrink-0">
-                  <Clock className="w-3 h-3 text-[#F89847]" />
+                <div className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
+                  punchState === 'no_shift'
+                    ? isLightTheme
+                      ? 'bg-slate-200/80 border-slate-300 text-slate-600'
+                      : 'bg-white/10 border-white/15 text-slate-300'
+                    : 'bg-[#F89847]/20 border-[#F89847]/40'
+                }`}>
+                  {punchState === 'no_shift' ? (
+                    <CalendarDays className="w-3 h-3" />
+                  ) : (
+                    <Clock className="w-3 h-3 text-[#F89847]" />
+                  )}
                 </div>
-                <span>
-                  {hasCheckedIn && hasCheckedOut
-                    ? 'Jornada concluída'
-                    : hasCheckedIn
-                    ? 'Expediente em andamento'
-                    : 'Aguardando início'}
-                </span>
+                <span>{statusLabel}</span>
               </div>
             </div>
 
             {/* Linha do Meio: Linha do Tempo / Stepper totalmente responsiva sem estouro no mobile */}
-            <div className="w-full px-0.5 sm:px-1 py-1">
-              <div className="flex items-center justify-between relative w-full">
-                {/* Etapa 1: Entrada */}
-                <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-                  <div className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full flex items-center justify-center shrink-0 transition-all ${
+            {hasTodayShift && (
+              <div className="w-full px-0.5 sm:px-1 py-1">
+                <div className="flex items-center justify-between relative w-full">
+                  {/* Etapa 1: Entrada */}
+                  <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+                    <div className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full flex items-center justify-center shrink-0 transition-all ${
+                      hasCheckedIn
+                        ? 'bg-[#F89847]/20 border-2 border-[#F89847] shadow-[0_0_10px_rgba(248,152,71,0.3)]'
+                        : isLightTheme ? 'bg-slate-100 border border-slate-300' : 'bg-white/5 border border-white/15'
+                    }`}>
+                      {hasCheckedIn ? (
+                        <div className="w-2 sm:w-2.5 h-2 sm:h-2.5 rounded-full bg-[#96183c] dark:bg-[#F89847]" />
+                      ) : (
+                        <div className={`w-1.5 sm:w-2 h-1.5 sm:h-2 rounded-full ${isLightTheme ? 'bg-slate-300' : 'bg-white/20'}`} />
+                      )}
+                    </div>
+                    <div className="leading-tight">
+                      <span className={`block text-[11px] sm:text-xs font-bold whitespace-nowrap ${
+                        hasCheckedIn
+                          ? isLightTheme ? 'text-[#96183c]' : 'text-[#F9DE97]'
+                          : isLightTheme ? 'text-slate-500' : 'text-slate-400'
+                      }`}>
+                        Entrada
+                      </span>
+                      <span className={`block text-[11px] sm:text-xs font-mono font-black ${
+                        hasCheckedIn
+                          ? isLightTheme ? 'text-slate-900' : 'text-white'
+                          : isLightTheme ? 'text-slate-400' : 'text-slate-500'
+                      }`}>
+                        {todayShift?.checkInTime || '--:--'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Linha Conectora 1 */}
+                  <div className={`flex-1 min-w-[6px] h-[2px] mx-1 sm:mx-3 transition-colors ${
                     hasCheckedIn
-                      ? 'bg-[#F89847]/20 border-2 border-[#F89847] shadow-[0_0_10px_rgba(248,152,71,0.3)]'
-                      : isLightTheme ? 'bg-slate-100 border border-slate-300' : 'bg-white/5 border border-white/15'
-                  }`}>
-                    {hasCheckedIn ? (
-                      <div className="w-2 sm:w-2.5 h-2 sm:h-2.5 rounded-full bg-[#96183c] dark:bg-[#F89847]" />
-                    ) : (
-                      <div className={`w-1.5 sm:w-2 h-1.5 sm:h-2 rounded-full ${isLightTheme ? 'bg-slate-300' : 'bg-white/20'}`} />
-                    )}
-                  </div>
-                  <div className="leading-tight">
-                    <span className={`block text-[11px] sm:text-xs font-bold whitespace-nowrap ${
-                      hasCheckedIn
-                        ? isLightTheme ? 'text-[#96183c]' : 'text-[#F9DE97]'
-                        : isLightTheme ? 'text-slate-500' : 'text-slate-400'
-                    }`}>
-                      Entrada
-                    </span>
-                    <span className={`block text-[11px] sm:text-xs font-mono font-black ${
-                      hasCheckedIn
-                        ? isLightTheme ? 'text-slate-900' : 'text-white'
-                        : isLightTheme ? 'text-slate-400' : 'text-slate-500'
-                    }`}>
-                      {todayShift?.checkInTime || '--:--'}
-                    </span>
-                  </div>
-                </div>
+                      ? 'bg-gradient-to-r from-[#F89847] to-[#96183c]'
+                      : isLightTheme ? 'bg-slate-200' : 'bg-white/10'
+                  }`} />
 
-                {/* Linha Conectora 1 */}
-                <div className={`flex-1 min-w-[6px] h-[2px] mx-1 sm:mx-3 transition-colors ${
-                  hasCheckedIn
-                    ? 'bg-gradient-to-r from-[#F89847] to-[#96183c]'
-                    : isLightTheme ? 'bg-slate-200' : 'bg-white/10'
-                }`} />
-
-                {/* Etapa 2: Em andamento */}
-                <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-                  <div className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full flex items-center justify-center shrink-0 transition-all ${
-                    hasCheckedIn && !hasCheckedOut
-                      ? 'bg-[#96183c]/30 border-2 border-[#F89847] shadow-[0_0_10px_rgba(248,152,71,0.3)]'
-                      : hasCheckedOut
-                      ? 'bg-[#96183c]/40 border-2 border-[#96183c]'
-                      : isLightTheme ? 'bg-slate-100 border border-slate-300' : 'bg-white/5 border border-white/15'
-                  }`}>
-                    <div className={`w-2 sm:w-2.5 h-2 sm:h-2.5 rounded-full ${
-                      hasCheckedOut
-                        ? 'bg-[#F9DE97]'
-                        : hasCheckedIn
-                        ? 'bg-[#F89847] animate-pulse'
-                        : isLightTheme ? 'bg-slate-300' : 'bg-white/20'
-                    }`} />
-                  </div>
-                  <div className="leading-tight">
-                    <span className={`block text-[11px] sm:text-xs font-semibold whitespace-nowrap ${
+                  {/* Etapa 2: Em andamento */}
+                  <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+                    <div className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full flex items-center justify-center shrink-0 transition-all ${
                       hasCheckedIn && !hasCheckedOut
-                        ? isLightTheme ? 'text-[#96183c]' : 'text-[#F9DE97]'
-                        : isLightTheme ? 'text-slate-600' : 'text-slate-400'
+                        ? 'bg-[#96183c]/30 border-2 border-[#F89847] shadow-[0_0_10px_rgba(248,152,71,0.3)]'
+                        : hasCheckedOut
+                        ? 'bg-[#96183c]/40 border-2 border-[#96183c]'
+                        : isLightTheme ? 'bg-slate-100 border border-slate-300' : 'bg-white/5 border border-white/15'
                     }`}>
-                      Em andamento
-                    </span>
-                    <span className={`block text-[11px] sm:text-xs font-bold font-mono ${
-                      hasCheckedIn && !hasCheckedOut
-                        ? isLightTheme ? 'text-[#96183c]' : 'text-[#F9DE97]'
-                        : isLightTheme ? 'text-slate-800' : 'text-slate-300'
-                    }`}>
-                      {hasCheckedIn && hasCheckedOut
-                        ? calculateTodayWorkedHours() || '8h'
-                        : hasCheckedIn
-                        ? `${calculateShiftDurationHours(todayShift?.startTime || '08:00', todayShift?.endTime || '17:00', todayShift?.breakMinutes)}h`
-                        : '0h'}
-                    </span>
+                      <div className={`w-2 sm:w-2.5 h-2 sm:h-2.5 rounded-full ${
+                        hasCheckedOut
+                          ? 'bg-[#F9DE97]'
+                          : hasCheckedIn
+                          ? 'bg-[#F89847] animate-pulse'
+                          : isLightTheme ? 'bg-slate-300' : 'bg-white/20'
+                      }`} />
+                    </div>
+                    <div className="leading-tight">
+                      <span className={`block text-[11px] sm:text-xs font-semibold whitespace-nowrap ${
+                        hasCheckedIn && !hasCheckedOut
+                          ? isLightTheme ? 'text-[#96183c]' : 'text-[#F9DE97]'
+                          : isLightTheme ? 'text-slate-600' : 'text-slate-400'
+                      }`}>
+                        Em andamento
+                      </span>
+                      <span className={`block text-[11px] sm:text-xs font-bold font-mono ${
+                        hasCheckedIn && !hasCheckedOut
+                          ? isLightTheme ? 'text-[#96183c]' : 'text-[#F9DE97]'
+                          : isLightTheme ? 'text-slate-800' : 'text-slate-300'
+                      }`}>
+                        {hasCheckedIn && hasCheckedOut
+                          ? calculateTodayWorkedHours() || '8h'
+                          : hasCheckedIn
+                          ? `${todayShiftDisplay?.durationHours ?? 0}h`
+                          : '0h'}
+                      </span>
+                    </div>
                   </div>
-                </div>
 
-                {/* Linha Conectora 2 */}
-                <div className={`flex-1 min-w-[6px] h-[2px] mx-1 sm:mx-3 transition-colors ${
-                  hasCheckedIn && hasCheckedOut
-                    ? 'bg-gradient-to-r from-[#96183c] to-[#F89847]'
-                    : isLightTheme ? 'bg-slate-200' : 'bg-white/10'
-                }`} />
+                  {/* Linha Conectora 2 */}
+                  <div className={`flex-1 min-w-[6px] h-[2px] mx-1 sm:mx-3 transition-colors ${
+                    hasCheckedIn && hasCheckedOut
+                      ? 'bg-gradient-to-r from-[#96183c] to-[#F89847]'
+                      : isLightTheme ? 'bg-slate-200' : 'bg-white/10'
+                  }`} />
 
-                {/* Etapa 3: Saída */}
-                <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-                  <div className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full flex items-center justify-center shrink-0 transition-all ${
-                    hasCheckedOut
-                      ? 'bg-[#96183c]/30 border-2 border-[#96183c] dark:border-[#F89847] shadow-[0_0_10px_rgba(248,152,71,0.3)]'
-                      : isLightTheme ? 'bg-slate-100 border border-slate-300' : 'bg-white/5 border border-white/15'
-                  }`}>
-                    {hasCheckedOut ? (
-                      <div className="w-2 sm:w-2.5 h-2 sm:h-2.5 rounded-full bg-[#96183c] dark:bg-[#F89847]" />
-                    ) : (
-                      <div className={`w-1.5 sm:w-2 h-1.5 sm:h-2 rounded-full ${isLightTheme ? 'bg-slate-300' : 'bg-white/20'}`} />
-                    )}
-                  </div>
-                  <div className="leading-tight text-right sm:text-left">
-                    <span className={`block text-[11px] sm:text-xs font-semibold whitespace-nowrap ${
+                  {/* Etapa 3: Saída */}
+                  <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+                    <div className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full flex items-center justify-center shrink-0 transition-all ${
                       hasCheckedOut
-                        ? isLightTheme ? 'text-[#96183c]' : 'text-[#F9DE97]'
-                        : isLightTheme ? 'text-slate-500' : 'text-slate-400'
+                        ? 'bg-[#96183c]/30 border-2 border-[#96183c] dark:border-[#F89847] shadow-[0_0_10px_rgba(248,152,71,0.3)]'
+                        : isLightTheme ? 'bg-slate-100 border border-slate-300' : 'bg-white/5 border border-white/15'
                     }`}>
-                      Saída
-                    </span>
-                    <span className={`block text-[11px] sm:text-xs font-mono font-black ${
-                      hasCheckedOut
-                        ? isLightTheme ? 'text-slate-900' : 'text-white'
-                        : isLightTheme ? 'text-slate-400' : 'text-slate-500'
-                    }`}>
-                      {todayShift?.checkOutTime || '--:--'}
-                    </span>
+                      {hasCheckedOut ? (
+                        <div className="w-2 sm:w-2.5 h-2 sm:h-2.5 rounded-full bg-[#96183c] dark:bg-[#F89847]" />
+                      ) : (
+                        <div className={`w-1.5 sm:w-2 h-1.5 sm:h-2 rounded-full ${isLightTheme ? 'bg-slate-300' : 'bg-white/20'}`} />
+                      )}
+                    </div>
+                    <div className="leading-tight text-right sm:text-left">
+                      <span className={`block text-[11px] sm:text-xs font-semibold whitespace-nowrap ${
+                        hasCheckedOut
+                          ? isLightTheme ? 'text-[#96183c]' : 'text-[#F9DE97]'
+                          : isLightTheme ? 'text-slate-500' : 'text-slate-400'
+                      }`}>
+                        Saída
+                      </span>
+                      <span className={`block text-[11px] sm:text-xs font-mono font-black ${
+                        hasCheckedOut
+                          ? isLightTheme ? 'text-slate-900' : 'text-white'
+                          : isLightTheme ? 'text-slate-400' : 'text-slate-500'
+                      }`}>
+                        {todayShift?.checkOutTime || '--:--'}
+                      </span>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
+            )}
 
             {/* Card Unificado com as cores da marca (risquinho lateral & badges harmonizados) */}
-            <div className={`rounded-2xl border border-l-4 p-4 transition-all ${
-              isLightTheme
-                ? 'bg-slate-50/90 border-slate-200 border-l-[#e85d45] shadow-sm'
-                : 'bg-[#14161f]/90 border-white/10 border-l-[#F89847] shadow-md'
-            }`}>
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                {/* Lado Esquerdo: Turno de hoje */}
-                <div className="flex items-center gap-3.5 md:flex-1">
-                  <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 border ${
-                    isLightTheme
-                      ? 'bg-amber-100 border-amber-200 text-[#96183c]'
-                      : 'bg-[#2a1b1b] border-[#F89847]/30 text-[#F89847]'
-                  }`}>
-                    <Clock className="w-4 h-4 stroke-[2.5]" />
-                  </div>
-                  <div>
-                    <span className={`block text-[11px] font-bold ${
-                      isLightTheme ? 'text-slate-500' : 'text-slate-400'
-                    }`}>
-                      Turno de hoje
-                    </span>
-                    <div className="flex items-center gap-2 mt-0.5">
-                      <span className={`text-xs sm:text-sm font-black font-mono ${
-                        isLightTheme ? 'text-slate-900' : 'text-white'
-                      }`}>
-                        {todayShift?.startTime || '08:00'} – {todayShift?.endTime || '17:00'} ({calculateShiftDurationHours(todayShift?.startTime || '08:00', todayShift?.endTime || '17:00', todayShift?.breakMinutes)}h)
-                      </span>
-                    </div>
-                    <span className={`inline-block mt-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
-                      isLightTheme
-                        ? 'bg-white border-slate-200 text-[#96183c]'
-                        : 'bg-[#96183c]/15 border-[#F89847]/25 text-[#F9DE97]'
-                    }`}>
-                      {todayShift?.title || 'Comercial (5x2)'}
-                    </span>
-                    {todayShifts.length > 1 && (
-                      <div className="flex items-center gap-1.5 flex-wrap mt-2">
-                        {todayShifts.map((s, idx) => {
-                          const isActive = s.id === todayShift?.id;
-                          const isCompleted = Boolean(s.checkInTime && s.checkOutTime);
-                          return (
-                            <button
-                              key={s.id}
-                              type="button"
-                              onClick={() => setSelectedTodayShiftId(s.id)}
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all cursor-pointer ${
-                                isActive
-                                  ? 'bg-[#96183c] border-[#96183c] text-white shadow-xs'
-                                  : isLightTheme
-                                    ? 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
-                                    : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
-                              }`}
-                              title={s.title || `Turno ${idx + 1}`}
-                            >
-                              {isCompleted && <Check className="w-2.5 h-2.5" />}
-                              <span>Turno {idx + 1} • {s.startTime}–{s.endTime}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Separador vertical em telas médias/grandes */}
-                <div className={`hidden md:block w-px h-12 ${isLightTheme ? 'bg-slate-200' : 'bg-white/10'}`} />
-
-                {/* Lado Direito: Meu local atual */}
-                <div className="flex items-center justify-between gap-3 md:flex-1">
-                  <div className="flex items-center gap-3 min-w-0">
+            {!hasTodayShift || !todayShiftDisplay ? (
+              <div className={`rounded-2xl border border-l-4 p-4 transition-all ${
+                isLightTheme
+                  ? 'bg-slate-50/90 border-slate-200 border-l-slate-300 shadow-sm'
+                  : 'bg-[#14161f]/90 border-white/10 border-l-white/25 shadow-md'
+              }`}>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-center gap-3.5 min-w-0">
                     <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 border ${
                       isLightTheme
-                        ? 'bg-rose-100 border-rose-200 text-[#96183c]'
-                        : 'bg-[#2a1b1b] border-[#F89847]/30 text-[#F89847]'
+                        ? 'bg-slate-100 border-slate-200 text-slate-600'
+                        : 'bg-white/5 border-white/10 text-slate-300'
                     }`}>
-                      <MapPin className="w-4 h-4" />
+                      <CalendarDays className="w-4 h-4 stroke-[2.2]" />
                     </div>
                     <div className="min-w-0">
                       <span className={`block text-[11px] font-bold ${
                         isLightTheme ? 'text-slate-500' : 'text-slate-400'
                       }`}>
-                        Meu local atual
+                        Turno de hoje
                       </span>
-                      <p className={`text-xs sm:text-sm font-black truncate leading-tight mt-0.5 ${
+                      <p className={`text-xs sm:text-sm font-black mt-0.5 ${
                         isLightTheme ? 'text-slate-900' : 'text-white'
                       }`}>
-                        {currentShiftWorkplace?.name || todayShift?.workplace || 'Home Office / Remoto'}
+                        Sem escala agendada para hoje
                       </p>
-                      <p className={`text-[10.5px] truncate font-medium mt-0.5 ${
-                        isLightTheme ? 'text-slate-500' : 'text-slate-400'
+                      <p className={`text-[11px] font-medium mt-0.5 ${
+                        isLightTheme ? 'text-slate-600' : 'text-slate-400'
                       }`}>
-                        {currentShiftWorkplace?.address || 'Trabalho Remoto / Domiciliar'}
+                        {nextUpcomingShift
+                          ? `Próximo turno: ${formatDateBR(nextUpcomingShift.date)} • ${nextUpcomingShift.startTime} – ${nextUpcomingShift.endTime}`
+                          : 'Você não possui turnos publicados para hoje ou próximos dias. Em caso de dúvida, fale com seu gestor.'}
                       </p>
                     </div>
                   </div>
 
-                  {workplaceMapsUrl && sanitizeSafeUrl(workplaceMapsUrl, { fallback: '' }) && (
-                    <a
-                      href={sanitizeSafeUrl(workplaceMapsUrl)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition-all cursor-pointer hover:scale-105 active:scale-95 shadow-xs ${
-                        isLightTheme
-                          ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50'
-                          : 'bg-[#1e171a] border-[#F89847]/40 text-[#F9DE97] hover:border-[#F89847] hover:bg-[#282024]'
-                      }`}
-                      title="Abrir rota no Google Maps"
-                    >
-                      <MapPin className="w-3.5 h-3.5 text-[#F89847]" />
-                      <span>Como chegar</span>
-                    </a>
-                  )}
+                  <button
+                    type="button"
+                    onClick={onNavigateToCalendar}
+                    className={`shrink-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold border transition-all cursor-pointer active:scale-95 ${
+                      isLightTheme
+                        ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                        : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+                    }`}
+                  >
+                    <CalendarDays className="w-3.5 h-3.5" />
+                    <span>Ver minha escala</span>
+                  </button>
                 </div>
               </div>
-            </div>
+            ) : (
+              <div className={`rounded-2xl border border-l-4 p-4 transition-all ${
+                isLightTheme
+                  ? 'bg-slate-50/90 border-slate-200 border-l-[#e85d45] shadow-sm'
+                  : 'bg-[#14161f]/90 border-white/10 border-l-[#F89847] shadow-md'
+              }`}>
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  {/* Lado Esquerdo: Turno de hoje */}
+                  <div className="flex items-center gap-3.5 md:flex-1">
+                    <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 border ${
+                      isLightTheme
+                        ? 'bg-amber-100 border-amber-200 text-[#96183c]'
+                        : 'bg-[#2a1b1b] border-[#F89847]/30 text-[#F89847]'
+                    }`}>
+                      <Clock className="w-4 h-4 stroke-[2.5]" />
+                    </div>
+                    <div>
+                      <span className={`block text-[11px] font-bold ${
+                        isLightTheme ? 'text-slate-500' : 'text-slate-400'
+                      }`}>
+                        Turno de hoje
+                      </span>
+                      <div className="flex items-center gap-2 mt-0.5">
+                        <span className={`text-xs sm:text-sm font-black font-mono ${
+                          isLightTheme ? 'text-slate-900' : 'text-white'
+                        }`}>
+                          {todayShiftDisplay.startTime} – {todayShiftDisplay.endTime} ({todayShiftDisplay.durationHours}h)
+                        </span>
+                      </div>
+                      <span className={`inline-block mt-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                        isLightTheme
+                          ? 'bg-white border-slate-200 text-[#96183c]'
+                          : 'bg-[#96183c]/15 border-[#F89847]/25 text-[#F9DE97]'
+                      }`}>
+                        {todayShiftDisplay.title}
+                      </span>
+                      {todayShifts.length > 1 && (
+                        <div className="flex items-center gap-1.5 flex-wrap mt-2">
+                          {todayShifts.map((s, idx) => {
+                            const isActive = s.id === todayShift?.id;
+                            const isCompleted = Boolean(s.checkInTime && s.checkOutTime);
+                            return (
+                              <button
+                                key={s.id}
+                                type="button"
+                                onClick={() => setSelectedTodayShiftId(s.id)}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all cursor-pointer ${
+                                  isActive
+                                    ? 'bg-[#96183c] border-[#96183c] text-white shadow-xs'
+                                    : isLightTheme
+                                      ? 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                                      : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                                }`}
+                                title={s.title || `Turno ${idx + 1}`}
+                              >
+                                {isCompleted && <Check className="w-2.5 h-2.5" />}
+                                <span>Turno {idx + 1} • {s.startTime}–{s.endTime}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Separador vertical em telas médias/grandes */}
+                  <div className={`hidden md:block w-px h-12 ${isLightTheme ? 'bg-slate-200' : 'bg-white/10'}`} />
+
+                  {/* Lado Direito: Meu local atual */}
+                  <div className="flex items-center justify-between gap-3 md:flex-1">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 border ${
+                        isLightTheme
+                          ? 'bg-rose-100 border-rose-200 text-[#96183c]'
+                          : 'bg-[#2a1b1b] border-[#F89847]/30 text-[#F89847]'
+                      }`}>
+                        <MapPin className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <span className={`block text-[11px] font-bold ${
+                          isLightTheme ? 'text-slate-500' : 'text-slate-400'
+                        }`}>
+                          Meu local atual
+                        </span>
+                        <p className={`text-xs sm:text-sm font-black truncate leading-tight mt-0.5 ${
+                          isLightTheme ? 'text-slate-900' : 'text-white'
+                        }`}>
+                          {currentShiftWorkplace?.name || todayShift?.workplace || 'Home Office / Remoto'}
+                        </p>
+                        <p className={`text-[10.5px] truncate font-medium mt-0.5 ${
+                          isLightTheme ? 'text-slate-500' : 'text-slate-400'
+                        }`}>
+                          {currentShiftWorkplace?.address || 'Trabalho Remoto / Domiciliar'}
+                        </p>
+                      </div>
+                    </div>
+
+                    {workplaceMapsUrl && sanitizeSafeUrl(workplaceMapsUrl, { fallback: '' }) && (
+                      <a
+                        href={sanitizeSafeUrl(workplaceMapsUrl)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition-all cursor-pointer hover:scale-105 active:scale-95 shadow-xs ${
+                          isLightTheme
+                            ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50'
+                            : 'bg-[#1e171a] border-[#F89847]/40 text-[#F9DE97] hover:border-[#F89847] hover:bg-[#282024]'
+                        }`}
+                        title="Abrir rota no Google Maps"
+                      >
+                        <MapPin className="w-3.5 h-3.5 text-[#F89847]" />
+                        <span>Como chegar</span>
+                      </a>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Linha de Ações: Botão Principal (com degradê bordô-laranja) + Meus Registros */}
             <div className="flex flex-col sm:flex-row items-center gap-3">
               {/* Botão de Registro de Ponto */}
-              {hasCheckedIn && hasCheckedOut ? (
+              {!hasTodayShift ? (
+                <div className={`w-full sm:flex-1 py-3.5 px-6 rounded-2xl border text-center font-bold text-xs sm:text-sm flex items-center justify-center gap-2 ${
+                  isLightTheme
+                    ? 'bg-slate-100 border-slate-200 text-slate-500'
+                    : 'bg-white/[0.04] border-white/10 text-slate-400'
+                }`}>
+                  <CalendarDays className="w-4 h-4 opacity-75" />
+                  <span>Sem turno escalado hoje</span>
+                </div>
+              ) : hasCheckedIn && hasCheckedOut ? (
                 <div className={`w-full sm:flex-1 py-3.5 px-6 rounded-2xl border text-center font-bold text-xs sm:text-sm flex items-center justify-center gap-2 ${
                   isLightTheme
                     ? 'bg-rose-50 border-rose-200 text-[#96183c]'
@@ -1327,17 +1418,37 @@ export const EmployeeMainView: React.FC<EmployeeMainViewProps> = ({
             </div>
 
             {/* Barra Inferior: GPS Auditado */}
-            <div className="pt-3 border-t border-dashed border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs">
-              <div className="flex items-center gap-2">
-                <span className={`w-2 h-2 rounded-full ${isGpsValidDynamic ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-                <span className={`text-[11px] font-semibold ${isLightTheme ? 'text-slate-600' : 'text-slate-400'}`}>
-                  GPS: {isGpsValidDynamic ? `No perímetro (${formatDistance(dynamicDistance)})` : `Fora (${formatDistance(dynamicDistance)})`}
-                </span>
-                {gpsError && (
-                  <span className="text-[11px] text-rose-400 ml-1">⚠️ {gpsError}</span>
-                )}
+            {hasTodayShift && (
+              <div className="pt-3 border-t border-dashed border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2">
+                  {hasCheckedIn ? (
+                    <>
+                      <span className={`w-2 h-2 rounded-full ${isGpsValidDynamic ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                      <span className={`text-[11px] font-semibold ${isLightTheme ? 'text-slate-600' : 'text-slate-400'}`}>
+                        GPS: {isGpsValidDynamic ? `No perímetro (${formatDistance(dynamicDistance)})` : `Fora (${formatDistance(dynamicDistance)})`}
+                      </span>
+                    </>
+                  ) : isRemoteShiftOrWorkplace ? (
+                    <>
+                      <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                      <span className={`text-[11px] font-semibold ${isLightTheme ? 'text-slate-600' : 'text-slate-400'}`}>
+                        GPS: Turno remoto (dispensa perímetro)
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="w-2 h-2 rounded-full bg-slate-400" />
+                      <span className={`text-[11px] font-semibold ${isLightTheme ? 'text-slate-600' : 'text-slate-400'}`}>
+                        GPS: Aguardando registro de ponto
+                      </span>
+                    </>
+                  )}
+                  {gpsError && (
+                    <span className="text-[11px] text-rose-400 ml-1">⚠️ {gpsError}</span>
+                  )}
+                </div>
               </div>
-            </div>
+            )}
           </div>
         )}
       </div>
@@ -1660,7 +1771,7 @@ export const EmployeeMainView: React.FC<EmployeeMainViewProps> = ({
         {/* 7 Days Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3">
           {weekDays.map(day => {
-            const dayShift = weeklyShifts.find(s => s.date === day.dateString);
+            const dayShift = weeklyShifts.find(s => normalizeDateToISO(s.date) === day.dateString);
             const isToday = day.isToday;
 
             return (
