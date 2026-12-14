@@ -8,6 +8,7 @@ import { shiftRoutes } from './modules/shifts/shiftRoutes.js';
 import { attendanceRoutes } from './modules/attendance/attendanceRoutes.js';
 import { requestRoutes } from './modules/requests/requestRoutes.js';
 import { storageRoutes } from './modules/storage/storageRoutes.js';
+import { trainingRoutes } from './modules/training/trainingRoutes.js';
 
 dotenv.config();
 
@@ -109,6 +110,7 @@ app.use('/api/shifts', shiftRoutes);
 app.use('/api/attendance', attendanceRoutes);
 app.use('/api/requests', requestRoutes);
 app.use('/api/storage', storageRoutes);
+app.use('/api/training', trainingRoutes);
 
 // Handler global de erros (evita vazamento de stack traces ou detalhes internos)
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
