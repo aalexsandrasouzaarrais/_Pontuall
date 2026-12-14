@@ -38,6 +38,15 @@ import { useUnreadChatCount } from '@/shared/hooks/useUnreadChatCount';
 import { 
   LoginView 
 } from '@/modules/auth/components/LoginView';
+import {
+  shouldRestoreServerSession,
+  shouldAcceptCookieRestore,
+  shouldInvalidateSessionOnMeResponse,
+} from '@/modules/auth/domain/sessionPersistence';
+import {
+  fetchCurrentSessionFromServer,
+  mapServerColaboradorToSession,
+} from '@/modules/auth/services/authSessionService';
 import { LandingView } from '@/modules/auth/components/LandingView';
 import { 
   ProfileEditModal 
@@ -150,6 +159,7 @@ function AppContent() {
 
         if (isResetOrFirstAccess) {
           // Limpa sessão residual para forçar a abertura da tela de definição/redefinição de senha
+          safeStorage.clearSession();
           safeStorage.removeItem('pontual_active_user');
           safeStorage.removeItem('pontual_role');
           safeStorage.removeItem('pontual_google_avatar');
@@ -183,6 +193,7 @@ function AppContent() {
         window.location.pathname.includes('/redefinir-senha');
 
       if (isResetOrFirstAccess) {
+        safeStorage.clearSession();
         safeStorage.removeItem('pontual_active_user');
         safeStorage.removeItem('pontual_role');
         safeStorage.removeItem('pontual_google_avatar');
@@ -571,6 +582,114 @@ function AppContent() {
     activeEmployee,
     isChatOpen: isChatModalOpen || isChatViewActive || (currentRole === 'employee' && employeeTab === 'chat'),
   });
+
+  // Restaura sessão persistida via cookie HttpOnly ("Manter conectado") ou valida sessão ativa no servidor
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let cancelled = false;
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const isResetOrFirstAccess =
+      urlParams.get('primeiro_acesso') === 'true' ||
+      urlParams.get('reset') === 'true' ||
+      urlParams.get('type') === 'recovery' ||
+      Boolean(urlParams.get('token')) ||
+      window.location.pathname.includes('/redefinir-senha');
+    const isFileProtocol =
+      window.location.protocol === 'file:' ||
+      !window.location.origin ||
+      window.location.origin === 'null';
+    const hasLocalUser = Boolean(safeStorage.getItem('pontual_active_user'));
+
+    const plan = shouldRestoreServerSession({
+      isResetOrFirstAccess,
+      isFileProtocol,
+      hasLocalUser,
+    });
+
+    if (!plan.shouldCallMe) return;
+
+    (async () => {
+      let bearerToken = safeStorage.getItem('pontual_auth_token');
+      if (!bearerToken) {
+        try {
+          const { data } = await supabase.auth.getSession();
+          bearerToken = data?.session?.access_token || null;
+        } catch {}
+      }
+
+      const result = await fetchCurrentSessionFromServer(bearerToken);
+      if (cancelled) return;
+
+      if (result.status === 'ok') {
+        if (plan.mode === 'restore_cookie') {
+          if (!shouldAcceptCookieRestore({ serverRememberMe: result.rememberMe })) {
+            return;
+          }
+          safeStorage.setSessionPersistence(true);
+          const { employee, systemRole, storageRecord } = mapServerColaboradorToSession(
+            result.colaborador
+          );
+
+          let enrichedEmployee = employee;
+          try {
+            const detailed = await getColaboradorByIdSupabase(employee.id);
+            if (detailed) {
+              enrichedEmployee = {
+                ...employee,
+                ...detailed,
+                companyCnpj: detailed.companyCnpj || employee.companyCnpj,
+              };
+            }
+          } catch {}
+          if (cancelled) return;
+
+          if (result.token) {
+            safeStorage.setItem('pontual_auth_token', result.token);
+          }
+          safeStorage.setItem('pontual_role', systemRole);
+          safeStorage.setItem(
+            'pontual_active_user',
+            JSON.stringify({ ...storageRecord, ...enrichedEmployee })
+          );
+
+          setActiveEmployee(enrichedEmployee);
+          setCurrentRole(systemRole);
+          setIsAuthenticated(true);
+        } else if (plan.mode === 'verify_existing') {
+          if (result.rememberMe) {
+            safeStorage.setSessionPersistence(true);
+          }
+          if (result.token) {
+            safeStorage.setItem('pontual_auth_token', result.token);
+          }
+        }
+        return;
+      }
+
+      if (
+        result.status === 'unauthorized' &&
+        plan.mode === 'verify_existing' &&
+        shouldInvalidateSessionOnMeResponse({
+          httpStatus: result.httpStatus,
+          hasAuthCredential: Boolean(bearerToken),
+        })
+      ) {
+        safeStorage.clearSession();
+        supabase.auth.signOut().catch(() => {});
+        setIsAuthenticated(false);
+        setShowLogin(true);
+        setAuthFeedback({
+          message: 'Sua sessão expirou. Faça login novamente.',
+          type: 'warning',
+        });
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Monitora autenticação via Google Workspace (OAuth redirect)
   React.useEffect(() => {
@@ -1679,6 +1798,7 @@ function AppContent() {
       console.warn('Erro ao deslogar do Supabase:', err);
     }
     try {
+      safeStorage.clearSession();
       safeStorage.removeItem('pontual_active_user');
       safeStorage.removeItem('pontual_role');
       safeStorage.removeItem('pontual_google_avatar');

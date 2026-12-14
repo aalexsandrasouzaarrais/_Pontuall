@@ -63,6 +63,9 @@ export function safeParseJsonBody(req) {
 }
 
 export const SESSION_COOKIE_NAME = 'pontual_session';
+export const SESSION_DEFAULT_TTL_SECONDS = 8 * 3600;
+export const SESSION_REMEMBER_TTL_SECONDS = 30 * 24 * 3600;
+export const SESSION_RENEW_THRESHOLD_SECONDS = 15 * 24 * 3600;
 const UUID_STRICT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isUuid(value) {
@@ -154,14 +157,19 @@ function appendSetCookie(res, cookieStr) {
   }
 }
 
-export function setSessionCookie(req, res, token, ttlSeconds = 8 * 3600) {
+export function setSessionCookie(req, res, token, ttlSeconds = SESSION_DEFAULT_TTL_SECONDS, options = {}) {
+  const persistent = Boolean(options?.persistent);
   const parts = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'HttpOnly',
     'Path=/',
     'SameSite=Lax',
-    `Max-Age=${Math.max(1, Math.floor(ttlSeconds))}`,
   ];
+  if (persistent) {
+    const safeTtl = Math.max(1, Math.floor(ttlSeconds));
+    parts.push(`Max-Age=${safeTtl}`);
+    parts.push(`Expires=${new Date(Date.now() + safeTtl * 1000).toUTCString()}`);
+  }
   if (isHttpsReq(req)) parts.push('Secure');
   appendSetCookie(res, parts.join('; '));
 }
@@ -327,7 +335,7 @@ function toBase64Url(bufOrStr) {
     .replace(/\//g, '_');
 }
 
-export function signHs256Jwt(payload, ttlSeconds = 8 * 3600) {
+export function signHs256Jwt(payload, ttlSeconds = SESSION_DEFAULT_TTL_SECONDS) {
   const secret = getJwtSecret();
   if (!secret) return null;
   const now = Math.floor(Date.now() / 1000);
@@ -409,6 +417,9 @@ export async function authenticateRequest(req) {
           perfil,
           isMasterManager: isMaster,
           companyId,
+          rememberMe: decoded.rememberMe === true,
+          exp: decoded.exp,
+          authSource: bearerToken ? 'bearer' : 'cookie',
         },
       };
     }
@@ -452,6 +463,8 @@ export async function authenticateRequest(req) {
         perfil,
         isMasterManager: Boolean(colab.Flg_Gestor_Master),
         companyId: colab.Idf_Empresa || null,
+        rememberMe: false,
+        authSource: 'supabase',
       },
     };
   } catch {

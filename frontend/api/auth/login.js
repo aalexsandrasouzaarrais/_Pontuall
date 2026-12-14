@@ -1,5 +1,7 @@
 import bcrypt from 'bcryptjs';
 import {
+  SESSION_DEFAULT_TTL_SECONDS,
+  SESSION_REMEMBER_TTL_SECONDS,
   applyCorsHeaders,
   checkRateLimit,
   escapeLikePattern,
@@ -37,8 +39,10 @@ export default async function handler(req, res) {
     if (!parsedBody.ok) {
       return res.status(400).json({ error: parsedBody.error });
     }
-    const { identificador, email, senha, perfil } = parsedBody.data;
+    const { identificador, email, senha, perfil, rememberMe, manterConectado } = parsedBody.data;
     const rawIdent = String(identificador ?? email ?? '').trim();
+    const keepConnected = rememberMe === true || manterConectado === true;
+    const ttlSeconds = keepConnected ? SESSION_REMEMBER_TTL_SECONDS : SESSION_DEFAULT_TTL_SECONDS;
 
     if (!rawIdent || !senha || typeof senha !== 'string' || !senha.trim()) {
       return res.status(400).json({ error: 'E-mail/matrícula e senha são obrigatórios.' });
@@ -163,23 +167,29 @@ export default async function handler(req, res) {
       }
     }
 
-    const token = signHs256Jwt({
-      sub: usuario.Idf_Colaborador,
-      email: usuario.Eml_Corporativo,
-      perfil: usuario.Tpo_Perfil,
-      isMasterManager: Boolean(usuario.Flg_Gestor_Master),
-      companyId: usuario.Idf_Empresa || null,
-    });
+    const token = signHs256Jwt(
+      {
+        sub: usuario.Idf_Colaborador,
+        email: usuario.Eml_Corporativo,
+        perfil: usuario.Tpo_Perfil,
+        isMasterManager: Boolean(usuario.Flg_Gestor_Master),
+        companyId: usuario.Idf_Empresa || null,
+        rememberMe: keepConnected,
+      },
+      ttlSeconds
+    );
 
     if (!token) {
       return res.status(503).json({ error: 'Serviço de autenticação temporariamente indisponível.' });
     }
 
-    setSessionCookie(req, res, token);
+    setSessionCookie(req, res, token, ttlSeconds, { persistent: keepConnected });
 
     return res.status(200).json({
       success: true,
       token,
+      rememberMe: keepConnected,
+      expiresInSeconds: ttlSeconds,
       colaborador: {
         id: usuario.Idf_Colaborador,
         matricula: usuario.Cod_Matricula,
