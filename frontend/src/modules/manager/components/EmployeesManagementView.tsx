@@ -154,6 +154,14 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
     const isRhRole = editForm.roleType === 'rh';
     const parsedRate = editForm.contractType === 'PJ' ? Number(String(editForm.hourlyRate).replace(',', '.')) || 0 : undefined;
     const parsedQuota = editForm.contractType === 'PJ' ? Number(editForm.monthlyHoursQuota) || 160 : undefined;
+    const originalManagers = editingEmployee.managerIds || [];
+    const originalPrimary = originalManagers[0] || '';
+    const secondaryManagers = originalManagers.filter(
+      id => id !== originalPrimary && id !== editForm.managerId && id !== editingEmployee.id
+    );
+    const nextManagerIds = editForm.managerId
+      ? [editForm.managerId, ...secondaryManagers]
+      : [];
 
     const updated: Employee = {
       ...editingEmployee,
@@ -163,9 +171,14 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
       phone: (editForm.phone || '').trim(),
       standardHoursPerWeek: Number(editForm.standardHoursPerWeek) || 40,
       roleType: editForm.roleType,
-      isRh: isRhRole,
-      isMasterManager: isRhRole ? (editingEmployee.isMasterManager ?? true) : false,
-      managerIds: editForm.managerId ? [editForm.managerId] : [],
+      isRh: isRhRole || (editForm.roleType === 'gestor' && Boolean(editingEmployee.isMasterManager)),
+      isMasterManager:
+        editForm.roleType === 'colaborador'
+          ? false
+          : isRhRole
+            ? (editingEmployee.isMasterManager ?? true)
+            : Boolean(editingEmployee.isMasterManager),
+      managerIds: nextManagerIds,
       contractType: editForm.contractType,
       contractStartDate: editForm.contractStartDate || undefined,
       contractEndDate: editForm.contractType === 'TEMPORARIO' ? (editForm.contractEndDate || undefined) : undefined,
@@ -702,7 +715,11 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
                       <div className="flex items-center justify-end gap-1">
                         <button
                           onClick={() => handleOpenEdit(emp)}
-                          className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white transition-colors cursor-pointer"
+                          className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                            isDark
+                              ? 'hover:bg-white/10 text-slate-400 hover:text-white'
+                              : 'hover:bg-slate-200 text-slate-600 hover:text-slate-900'
+                          }`}
                           title="Editar"
                         >
                           <Edit3 className="w-4 h-4" />
@@ -842,11 +859,13 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
                     }`}
                   >
                     <option value="">Sem gestor direto (Nenhum)</option>
-                    {gestoresList.map(g => (
-                      <option key={g.id} value={g.id}>
-                        {g.name} ({g.role || 'Gestor'})
-                      </option>
-                    ))}
+                    {gestoresList
+                      .filter(g => g.id !== editingEmployee.id)
+                      .map(g => (
+                        <option key={g.id} value={g.id}>
+                          {g.name} ({g.role || 'Gestor'})
+                        </option>
+                      ))}
                   </select>
                 </div>
               </div>

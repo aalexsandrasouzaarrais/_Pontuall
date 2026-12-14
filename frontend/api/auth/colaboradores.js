@@ -26,7 +26,7 @@ export default async function handler(req, res) {
     const { empresaId, gestorId } = req.query || {};
     const isManager = ['gestor', 'rh', 'admin'].includes(String(authUser.perfil || '').toLowerCase()) || Boolean(authUser.isMasterManager);
 
-    if (empresaId && (!isUuid(empresaId) || (authUser.companyId && String(empresaId) !== authUser.companyId))) {
+    if (empresaId && (!isUuid(empresaId) || !authUser.companyId || String(empresaId) !== authUser.companyId)) {
       return res.status(403).json({ error: 'Acesso negado a dados de outra empresa.' });
     }
 

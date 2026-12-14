@@ -41,8 +41,11 @@ BEGIN
         OR COALESCE(qual, '') ILIKE '%documentos%'
         OR COALESCE(with_check, '') ILIKE '%atestados%'
         OR COALESCE(with_check, '') ILIKE '%documentos%'
-        OR 'anon' = ANY(roles)
+      )
+      AND (
+        'anon' = ANY(roles)
         OR 'public' = ANY(roles)
+        OR cmd = 'SELECT'
       )
   LOOP
     EXECUTE format('DROP POLICY IF EXISTS %I ON storage.objects;', pol.policyname);

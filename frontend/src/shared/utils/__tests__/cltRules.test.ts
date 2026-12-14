@@ -4,6 +4,7 @@ import {
   parseDateSortTimestamp,
   normalizeDateToISO,
   formatDateBR,
+  formatDateTimeBR,
   matchesDateSearchQuery,
   isShiftPast24hWithoutPunch,
 } from '@/shared/utils/dateUtils';
@@ -44,6 +45,24 @@ describe('evaluatePunchTolerance (CLT Art. 58 § 1º)', () => {
     const res = evaluatePunchTolerance('17:00', '16:40', 'saida', 10);
     expect(res.isEarlyLeave).toBe(true);
     expect(res.diffMinutes).toBe(20);
+  });
+
+  it('handles overnight midnight wraparound accurately', () => {
+    const onTimeNight = evaluatePunchTolerance('23:55', '00:02', 'entrada', 10);
+    expect(onTimeNight.isOntime).toBe(true);
+    expect(onTimeNight.diffMinutes).toBe(7);
+
+    const lateNight = evaluatePunchTolerance('23:55', '00:15', 'entrada', 10);
+    expect(lateNight.isLate).toBe(true);
+    expect(lateNight.diffMinutes).toBe(20);
+
+    const earlyNight = evaluatePunchTolerance('00:05', '23:50', 'entrada', 10);
+    expect(earlyNight.isEarly).toBe(true);
+    expect(earlyNight.diffMinutes).toBe(15);
+
+    const overtimeNight = evaluatePunchTolerance('23:55', '00:20', 'saida', 10);
+    expect(overtimeNight.isOvertime).toBe(true);
+    expect(overtimeNight.diffMinutes).toBe(25);
   });
 });
 
@@ -111,6 +130,17 @@ describe('isShiftPast24hWithoutPunch', () => {
     expect(isShiftPast24hWithoutPunch({ date: '2026-11-22', startTime: '15:00' }, now)).toBe(true);
     expect(isShiftPast24hWithoutPunch({ date: '2026-11-22', startTime: '15:00', checkInTime: '15:05' }, now)).toBe(false);
     expect(isShiftPast24hWithoutPunch({ date: '2026-11-23', startTime: '08:00' }, now)).toBe(false);
+  });
+
+  it('does not shift 00:00 midnight shifts to 08:00', () => {
+    const now = new Date(2026, 10, 23, 1, 0, 0);
+    expect(isShiftPast24hWithoutPunch({ date: '2026-11-22', startTime: '00:00' }, now)).toBe(true);
+  });
+});
+
+describe('formatDateTimeBR', () => {
+  it('keeps date-only strings free from UTC midnight backward shift', () => {
+    expect(formatDateTimeBR('2026-05-10')).toBe('10/05/2026');
   });
 });
 

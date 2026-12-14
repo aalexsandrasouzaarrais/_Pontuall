@@ -86,14 +86,14 @@ export async function ensureColaboradorUuidSupabase(activeEmp?: Employee): Promi
 
 export async function getJustificativasSupabase(empIds?: string[]): Promise<AbsenceJustification[]> {
   try {
-    let query = supabase.from('TAB_Justificativa_Ausencia').select('*');
+    if (!empIds || empIds.length === 0) return [];
+    const validEmpIds = empIds.filter(id => isValidUuid(id));
+    if (validEmpIds.length === 0) return [];
 
-    if (empIds) {
-      const validEmpIds = empIds.filter(id => isValidUuid(id));
-      // Escopo informado mas sem IDs do banco: não traz atestados de outras empresas
-      if (validEmpIds.length === 0) return [];
-      query = query.in('Idf_Colaborador', validEmpIds);
-    }
+    const query = supabase
+      .from('TAB_Justificativa_Ausencia')
+      .select('*')
+      .in('Idf_Colaborador', validEmpIds);
 
     const { data, error } = await query.order('Dta_Envio', { ascending: false });
 
@@ -280,13 +280,14 @@ export async function updateJustificativaSupabase(
 
 export async function getSolicitacoesSupabase(empIds?: string[]): Promise<TimeOffRequest[]> {
   try {
-    let query = supabase.from('TAB_Solicitacao_Colaborador').select('*');
+    if (!empIds || empIds.length === 0) return [];
+    const validEmpIds = empIds.filter(id => isValidUuid(id));
+    if (validEmpIds.length === 0) return [];
 
-    if (empIds) {
-      const validEmpIds = empIds.filter(id => isValidUuid(id));
-      if (validEmpIds.length === 0) return [];
-      query = query.in('Idf_Colaborador_Solicitante', validEmpIds);
-    }
+    const query = supabase
+      .from('TAB_Solicitacao_Colaborador')
+      .select('*')
+      .in('Idf_Colaborador_Solicitante', validEmpIds);
 
     const { data, error } = await query.order('Dta_Cadastro', { ascending: false });
 
@@ -407,11 +408,31 @@ export async function updateSolicitacaoStatusSupabase(
   try {
     if (!isValidUuid(id)) return false;
 
+    let existingPeerTag = '';
+    try {
+      const { data: currentRow } = await supabase
+        .from('TAB_Solicitacao_Colaborador')
+        .select('Des_Parecer_Gestor')
+        .eq('Idf_Solicitacao', id)
+        .maybeSingle();
+      if (currentRow?.Des_Parecer_Gestor) {
+        const match = String(currentRow.Des_Parecer_Gestor).match(/\[PEER:(pending|accepted|rejected)\]/i);
+        if (match) existingPeerTag = match[0];
+      }
+    } catch {}
+
+    const baseNote = (parecer || (status === 'approved' ? 'Aprovado pelo gestor' : 'Recusado pelo gestor'))
+      .replace(/\[PEER:[a-z]+\]\s*/gi, '')
+      .trim();
+    const finalParecer = existingPeerTag
+      ? `${existingPeerTag}${baseNote ? ` ${baseNote}` : ''}`
+      : baseNote;
+
     const { error } = await supabase
       .from('TAB_Solicitacao_Colaborador')
       .update({
         Tpo_Status_Solicitacao: status,
-        Des_Parecer_Gestor: parecer || (status === 'approved' ? 'Aprovado pelo gestor' : 'Recusado pelo gestor'),
+        Des_Parecer_Gestor: finalParecer,
         Dta_Atualizacao: new Date().toISOString()
       })
       .eq('Idf_Solicitacao', id);
@@ -436,13 +457,14 @@ export async function updateSolicitacaoPeerStatusSupabase(
     if (!isValidUuid(id)) return false;
 
     const peerTag = `[PEER:${peerStatus}]`;
+    const cleanFeedback = String(feedbackNotes || '').replace(/\[PEER:[a-z]+\]\s*/gi, '').trim();
     const payload: any = {
       Dta_Atualizacao: new Date().toISOString()
     };
 
     if (peerStatus === 'rejected') {
       payload.Tpo_Status_Solicitacao = 'rejected';
-      payload.Des_Parecer_Gestor = `${peerTag} ${feedbackNotes || 'Recusado pelo colega substituto'}`;
+      payload.Des_Parecer_Gestor = `${peerTag} ${cleanFeedback || 'Recusado pelo colega substituto'}`;
     } else {
       payload.Des_Parecer_Gestor = peerTag;
     }

@@ -46,7 +46,7 @@ export function verifyClientFallbackPassword(
     ? input.inputPassword
     : String(input.inputPassword ?? '');
   const pass = rawPass.trim();
-  if (!pass) return empty;
+  if (!pass || pass === 'google_oauth_authenticated') return empty;
 
   const hash = typeof input.storedHash === 'string' ? input.storedHash.trim() : '';
   const matTrim = typeof input.matricula === 'string' ? input.matricula.trim() : '';

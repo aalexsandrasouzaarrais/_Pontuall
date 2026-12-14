@@ -34,6 +34,8 @@ import {
   saveChannelMetaToSupabase,
   extractGroupMetaFromMessage,
   isSystemControlMessage,
+  isMessageRelevantForUser,
+  getChatLastReadTimestamp,
   getScopedChatChannel,
   getScopedDirectChannel,
   getDisplayChatChannel
@@ -127,7 +129,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
   const isManager = useMemo(() => {
     const roleUpper = (currentEmployee?.role || '').toUpperCase();
-    return isRhUser || roleUpper.includes('GESTOR') || roleUpper.includes('GERENTE') || currentEmployee?.id === 'mgr-1';
+    return (
+      isRhUser ||
+      currentEmployee?.roleType === 'gestor' ||
+      roleUpper.includes('GESTOR') ||
+      roleUpper.includes('GERENTE') ||
+      currentEmployee?.id === 'mgr-1'
+    );
   }, [currentEmployee, isRhUser]);
 
   const companyKey = useMemo(() => {
@@ -159,14 +167,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     return Object.values(unreadDirectByContact).reduce((acc: number, c: number) => acc + c, 0);
   }, [unreadDirectByContact]);
 
-  const getChatLastReadTimestamp = (companyId?: string, employeeId?: string): string | null => {
-    try {
-      return localStorage.getItem(`chat_last_read_${companyId || 'default'}_${employeeId || 'anon'}`);
-    } catch {
-      return null;
-    }
-  };
-
   // Seleção de colaborador/gestor para conversa direta
   const [selectedDirectEmployeeId, setSelectedDirectEmployeeId] = useState<string>('');
 
@@ -178,7 +178,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         return;
       }
 
-      const managerContact = directContacts.find(e => 
+      const managerContact = directContacts.find(e =>
         (currentEmployee.managerIds && currentEmployee.managerIds.includes(e.id)) ||
         e.roleType === 'gestor' ||
         e.role?.toUpperCase().includes('GESTOR') ||
@@ -195,29 +195,35 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const fetchRecentDirectStats = async () => {
       try {
         const lastReadTs = getChatLastReadTimestamp(currentEmployee.companyId, currentEmployee.id) || new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+        const qSelf = quotePostgrestValue(currentEmployee.id);
+        const qScopedDirectLike = quotePostgrestValue(`cmp_${companyKey}__direct_%${currentEmployee.id}%`);
+        const qLegacyDirectLike = quotePostgrestValue(`direct_%${currentEmployee.id}%`);
         const { data } = await supabase
           .from('messages')
-          .select('sender_id, created_at')
-          .or(`recipient_id.eq.${quotePostgrestValue(currentEmployee.id)},channel.like.${quotePostgrestValue(`%direct_%${currentEmployee.id}%`)}`)
+          .select('channel, sender_id, recipient_id, text, created_at')
+          .or(`recipient_id.eq.${qSelf},channel.like.${qScopedDirectLike},channel.like.${qLegacyDirectLike}`)
           .neq('sender_id', currentEmployee.id)
           .gt('created_at', lastReadTs);
 
         if (data && data.length > 0) {
+          const contactIds = new Set(directContacts.map(c => c.id));
           const counts: Record<string, number> = {};
           let latestSender = '';
           data.forEach((m: any) => {
+            if (!contactIds.has(m.sender_id)) return;
+            if (!isMessageRelevantForUser(m, currentEmployee.id, currentEmployee.companyId)) return;
             counts[m.sender_id] = (counts[m.sender_id] || 0) + 1;
             latestSender = m.sender_id;
           });
           setUnreadDirectByContact(counts);
-          if (latestSender && directContacts.some(c => c.id === latestSender)) {
+          if (latestSender) {
             setSelectedDirectEmployeeId(latestSender);
           }
         }
       } catch {}
     };
     fetchRecentDirectStats();
-  }, [isOpen, currentEmployee?.id, currentEmployee?.companyId, directContacts]);
+  }, [isOpen, currentEmployee?.id, currentEmployee?.companyId, companyKey, directContacts]);
 
   // Limpa o contador de não lidas do contato que está ativo no momento
   useEffect(() => {
@@ -364,7 +370,10 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
     const syncChannels = async () => {
       const deletedIds = new Set<string>();
-      const deletedNames = new Set<string>(['girllssss']);
+      const deletedNames = new Set<string>();
+      const companyPrefix = `cmp_${companyKey}__`;
+      const companyChannelsLike = `${companyPrefix}%`;
+      const systemMetaScoped = getScopedChatChannel(currentEmployee?.companyId, 'system_meta');
       try {
         const savedDeleted = localStorage.getItem(`pontuall_deleted_channels_${companyKey}`);
         if (savedDeleted) {
@@ -372,11 +381,12 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         }
       } catch {}
 
-      // 0. Busca avisos de exclusão de grupos no Supabase para sincronizar entre contas
+      // 0. Busca avisos de exclusão de grupos desta empresa no Supabase para sincronizar entre contas
       try {
         const { data: delMsgs } = await supabase
           .from('messages')
-          .select('recipient_id, text')
+          .select('channel, recipient_id, text')
+          .like('channel', companyChannelsLike)
           .or('recipient_id.like.group_deleted:%,text.like.🗑️ O grupo #%');
 
         if (delMsgs && delMsgs.length > 0) {
@@ -398,14 +408,18 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         }
       } catch {}
 
-      // 1. Tenta tabela chat_channels
+      // 1. Tenta tabela chat_channels escopada por empresa
       let dbChannelIds: Set<string> | null = null;
       const loadedFromDb = new Map<string, ChatChannelItem>();
       try {
-        const { data, error } = await supabase.from('chat_channels').select('*');
+        const { data, error } = await supabase
+          .from('chat_channels')
+          .select('*')
+          .like('id', companyChannelsLike);
         if (!error && data) {
           dbChannelIds = new Set(data.map((d: any) => getDisplayChatChannel(d.id)));
           data.forEach((d: any) => {
+            if (typeof d.id === 'string' && d.id.startsWith('cmp_') && !d.id.startsWith(companyPrefix)) return;
             const cleanId = getDisplayChatChannel(d.id);
             const cleanName = (d.name || '').trim().toLowerCase();
             if (cleanId === 'geral' || cleanId === 'escalas' || cleanId === 'gestao') return;
@@ -423,14 +437,14 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         }
       } catch {}
 
-      // 2. Busca metadados e imagens de grupos gravados na tabela messages (group_meta_id: e group_meta:)
+      // 2. Busca metadados e imagens de grupos desta empresa gravados na tabela messages
       const foundMetaMap = new Map<string, ChatChannelItem>();
       try {
-        const groupPrefix = `cmp_${companyKey}__grupo_%`;
+        const groupPrefix = `${companyPrefix}grupo_%`;
         const { data: groupMsgs } = await supabase
           .from('messages')
           .select('channel, recipient_id, attachment, text')
-          .or(`channel.like.${quotePostgrestValue(groupPrefix)},recipient_id.like.group_meta%`)
+          .or(`channel.eq.${quotePostgrestValue(systemMetaScoped)},and(channel.like.${quotePostgrestValue(groupPrefix)},recipient_id.like.group_meta%)`)
           .order('created_at', { ascending: true });
 
         if (groupMsgs && groupMsgs.length > 0) {
@@ -524,11 +538,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
       if (chatType === 'direct') {
         const pair = [currentEmployee.id, selectedDirectEmployee!.id].sort().join('_');
-        const qDirect = quotePostgrestValue(`direct_${pair}`);
-        const qDirectLike = quotePostgrestValue(`%direct_${pair}`);
+        const scopedDirect = getScopedDirectChannel(currentEmployee?.companyId, currentEmployee.id, selectedDirectEmployee!.id);
+        const legacyDirect = `direct_${pair}`;
+        const qScopedDirect = quotePostgrestValue(scopedDirect);
+        const qLegacyDirect = quotePostgrestValue(legacyDirect);
         const qSelf = quotePostgrestValue(currentEmployee.id);
         const qOther = quotePostgrestValue(selectedDirectEmployee!.id);
-        query = query.or(`channel.eq.${qDirect},channel.like.${qDirectLike},and(sender_id.eq.${qSelf},recipient_id.eq.${qOther}),and(sender_id.eq.${qOther},recipient_id.eq.${qSelf})`);
+        query = query.or(`channel.eq.${qScopedDirect},channel.eq.${qLegacyDirect},and(sender_id.eq.${qSelf},recipient_id.eq.${qOther}),and(sender_id.eq.${qOther},recipient_id.eq.${qSelf})`);
       } else {
         query = query.eq('channel', currentChannel);
       }
@@ -591,9 +607,14 @@ export const ChatModal: React.FC<ChatModalProps> = ({
           }
 
           const newMsg = payload.new as ChatMessage;
+          const expectedPrefix = `cmp_${companyKey}__`;
+          if (newMsg.channel && newMsg.channel.startsWith('cmp_') && !newMsg.channel.startsWith(expectedPrefix)) {
+            return;
+          }
 
-          // Se a mensagem for um aviso de exclusão de grupo
+          // Se a mensagem for um aviso de exclusão de grupo desta empresa
           if (newMsg.recipient_id && newMsg.recipient_id.startsWith('group_deleted:')) {
+            if (!newMsg.channel || !newMsg.channel.startsWith(expectedPrefix)) return;
             const deletedId = getDisplayChatChannel(newMsg.recipient_id.replace('group_deleted:', ''));
             setTeamChannels((prev) => {
               const filtered = prev.filter(c => c.id !== deletedId);
@@ -618,6 +639,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
           // Se a nova mensagem for metadado de grupo (criação ou atualização de foto do grupo)
           const extractedMeta = extractGroupMetaFromMessage(newMsg);
           if (extractedMeta && extractedMeta.id) {
+            if (!newMsg.channel || !newMsg.channel.startsWith(expectedPrefix)) return;
             const rawChannelId = extractedMeta.id;
             const members = extractedMeta.members;
             if (rawChannelId.startsWith('grupo_') && members && members.length > 0 && !members.includes(currentEmployee.id)) {
@@ -739,7 +761,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
   const handleUpdateActiveGroupAvatar = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !activeGroup) return;
+    if (!isManager || !file || !activeGroup) return;
     try {
       const compressed = await compressImageFile(file, 260, 260, 0.78);
       const avatarUrl = compressed.url;
@@ -847,7 +869,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   // Criação de Grupo / Canal de Equipe (Gestão): garante que apenas as pessoas marcadas + quem criou tenham acesso
   const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newGroupName.trim()) return;
+    if (!isManager || !newGroupName.trim()) return;
 
     setIsCreatingGroup(true);
     const channelId = `grupo_${Date.now()}`;
@@ -892,21 +914,27 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     setSelectedGroupId(newChan.id);
   };
 
-  // Exclusão do canal de grupo
+  // Exclusão do canal de grupo (restrita à gestão e estritamente escopada ao tenant)
   const handleDeleteActiveGroup = async () => {
     const targetGroup = groupToDelete || activeGroup;
-    if (!targetGroup) return;
+    if (!isManager || !targetGroup) return;
     setIsDeleting(true);
     const groupId = targetGroup.id;
     const groupName = targetGroup.name;
     const scopedGroupId = getScopedChatChannel(currentEmployee?.companyId, groupId);
+    const systemMetaScoped = getScopedChatChannel(currentEmployee?.companyId, 'system_meta');
 
     try {
-      await supabase.from('messages').delete().or(`channel.eq.${quotePostgrestValue(scopedGroupId)},channel.eq.${quotePostgrestValue(groupId)},recipient_id.eq.${quotePostgrestValue(`group_meta_id:${groupId}`)},recipient_id.like.${quotePostgrestValue(`%${groupId}%`)}`);
+      await supabase.from('messages').delete().eq('channel', scopedGroupId);
+      await supabase
+        .from('messages')
+        .delete()
+        .eq('channel', systemMetaScoped)
+        .eq('recipient_id', `group_meta_id:${groupId}`);
     } catch {}
 
     try {
-      await supabase.from('chat_channels').delete().or(`id.eq.${quotePostgrestValue(scopedGroupId)},id.eq.${quotePostgrestValue(groupId)},name.eq.${quotePostgrestValue(groupName)}`);
+      await supabase.from('chat_channels').delete().eq('id', scopedGroupId);
     } catch {}
 
     try {
@@ -985,16 +1013,18 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                     {visibleGroupChannels.length}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setIsNewGroupModalOpen(true)}
-                  className="px-2.5 py-1 rounded-lg text-[10px] font-bold text-white shadow-xs transition-all hover:scale-105 cursor-pointer flex items-center gap-1"
-                  style={{ background: 'linear-gradient(135deg, #96183C, #F89847)' }}
-                  title="Criar novo canal de equipe"
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>Novo</span>
-                </button>
+                {isManager && (
+                  <button
+                    type="button"
+                    onClick={() => setIsNewGroupModalOpen(true)}
+                    className="px-2.5 py-1 rounded-lg text-[10px] font-bold text-white shadow-xs transition-all hover:scale-105 cursor-pointer flex items-center gap-1"
+                    style={{ background: 'linear-gradient(135deg, #96183C, #F89847)' }}
+                    title="Criar novo canal de equipe"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Novo</span>
+                  </button>
+                )}
               </div>
 
               <div className="space-y-1.5">
@@ -1002,7 +1032,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   <div className={`p-3 text-center text-[10px] italic rounded-xl border border-dashed ${
                     isDark ? 'border-white/10 text-slate-500' : 'border-slate-200 text-slate-400'
                   }`}>
-                    Nenhum grupo criado ainda. Clique em "+ Novo" para criar um grupo.
+                    {isManager
+                      ? 'Nenhum grupo criado ainda. Clique em "+ Novo" para criar um grupo.'
+                      : 'Nenhum grupo disponível no momento.'}
                   </div>
                 )}
                 {visibleGroupChannels.map((chan) => {
@@ -1051,20 +1083,22 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                           }`}>
                             #{chan.name}
                           </p>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setGroupToDelete(chan);
-                                setIsConfirmDeleteOpen(true);
-                              }}
-                              className="p-1 rounded-lg hover:bg-rose-500/25 text-slate-400 hover:text-rose-400 transition-colors opacity-70 hover:opacity-100 cursor-pointer"
-                              title={`Excluir canal #${chan.name}`}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
+                          {isManager && (
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setGroupToDelete(chan);
+                                  setIsConfirmDeleteOpen(true);
+                                }}
+                                className="p-1 rounded-lg hover:bg-rose-500/25 text-slate-400 hover:text-rose-400 transition-colors opacity-70 hover:opacity-100 cursor-pointer"
+                                title={`Excluir canal #${chan.name}`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
                         </div>
                         <p className={`text-[10px] truncate mt-0.5 ${
                           isDark ? 'text-slate-400' : 'text-slate-500'
@@ -1195,22 +1229,35 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-400 border-2 border-[#111216]" />
                 </div>
               ) : activeGroup ? (
-                <button
-                  type="button"
-                  onClick={() => activeGroupAvatarInputRef.current?.click()}
-                  title="Clique para alterar a imagem do grupo"
-                  className="group/av relative w-10 h-10 rounded-xl flex items-center justify-center text-white shadow-md shrink-0 overflow-hidden cursor-pointer"
-                  style={!activeGroup.avatar ? { background: 'linear-gradient(135deg, #640C1E, #F59242)' } : {}}
-                >
-                  {activeGroup.avatar ? (
-                    <img src={activeGroup.avatar} alt={activeGroup.name} className="w-full h-full object-cover" />
-                  ) : (
-                    <MessageSquare className="w-5 h-5" />
-                  )}
-                  <span className="absolute inset-0 bg-black/55 opacity-0 group-hover/av:opacity-100 transition-opacity flex items-center justify-center">
-                    <ImageIcon className="w-4 h-4 text-white" />
-                  </span>
-                </button>
+                isManager ? (
+                  <button
+                    type="button"
+                    onClick={() => activeGroupAvatarInputRef.current?.click()}
+                    title="Clique para alterar a imagem do grupo"
+                    className="group/av relative w-10 h-10 rounded-xl flex items-center justify-center text-white shadow-md shrink-0 overflow-hidden cursor-pointer"
+                    style={!activeGroup.avatar ? { background: 'linear-gradient(135deg, #640C1E, #F59242)' } : {}}
+                  >
+                    {activeGroup.avatar ? (
+                      <img src={activeGroup.avatar} alt={activeGroup.name} className="w-full h-full object-cover" />
+                    ) : (
+                      <MessageSquare className="w-5 h-5" />
+                    )}
+                    <span className="absolute inset-0 bg-black/55 opacity-0 group-hover/av:opacity-100 transition-opacity flex items-center justify-center">
+                      <ImageIcon className="w-4 h-4 text-white" />
+                    </span>
+                  </button>
+                ) : (
+                  <div
+                    className="w-10 h-10 rounded-xl flex items-center justify-center text-white shadow-md shrink-0 overflow-hidden"
+                    style={!activeGroup.avatar ? { background: 'linear-gradient(135deg, #640C1E, #F59242)' } : {}}
+                  >
+                    {activeGroup.avatar ? (
+                      <img src={activeGroup.avatar} alt={activeGroup.name} className="w-full h-full object-cover" />
+                    ) : (
+                      <MessageSquare className="w-5 h-5" />
+                    )}
+                  </div>
+                )
               ) : (
                 <div
                   className="w-10 h-10 rounded-xl flex items-center justify-center text-white shadow-md shrink-0"
@@ -1253,31 +1300,35 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                     <Users className="w-3.5 h-3.5 text-[#F59242]" />
                     <span className="hidden sm:inline">{groupMembersList.length} membros</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => activeGroupAvatarInputRef.current?.click()}
-                    className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                      isDark
-                        ? 'border-white/15 text-slate-300 hover:bg-white/10 hover:text-white'
-                        : 'border-slate-300 text-slate-700 hover:bg-slate-100'
-                    }`}
-                    title={`Alterar imagem do canal #${activeGroup.name}`}
-                  >
-                    <ImageIcon className="w-3.5 h-3.5 text-[#F59242]" />
-                    <span className="hidden sm:inline">Foto do Grupo</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setGroupToDelete(activeGroup);
-                      setIsConfirmDeleteOpen(true);
-                    }}
-                    className="px-2.5 py-1.5 rounded-xl border border-rose-500/30 text-[11px] font-bold text-rose-400 hover:bg-rose-500/15 hover:text-rose-300 transition-all flex items-center gap-1.5 cursor-pointer"
-                    title={`Excluir canal #${activeGroup.name}`}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Excluir Grupo</span>
-                  </button>
+                  {isManager && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => activeGroupAvatarInputRef.current?.click()}
+                        className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                          isDark
+                            ? 'border-white/15 text-slate-300 hover:bg-white/10 hover:text-white'
+                            : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                        }`}
+                        title={`Alterar imagem do canal #${activeGroup.name}`}
+                      >
+                        <ImageIcon className="w-3.5 h-3.5 text-[#F59242]" />
+                        <span className="hidden sm:inline">Foto do Grupo</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGroupToDelete(activeGroup);
+                          setIsConfirmDeleteOpen(true);
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl border border-rose-500/30 text-[11px] font-bold text-rose-400 hover:bg-rose-500/15 hover:text-rose-300 transition-all flex items-center gap-1.5 cursor-pointer"
+                        title={`Excluir canal #${activeGroup.name}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">Excluir Grupo</span>
+                      </button>
+                    </>
+                  )}
                 </>
               )}
               {!embedded && (
@@ -1357,14 +1408,16 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                     </button>
                   );
                 })}
-                <button
-                  type="button"
-                  onClick={() => setIsNewGroupModalOpen(true)}
-                  className="shrink-0 px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1 cursor-pointer border border-dashed border-[#F59242]/50 text-[#F59242] bg-[#F59242]/5"
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>Novo</span>
-                </button>
+                {isManager && (
+                  <button
+                    type="button"
+                    onClick={() => setIsNewGroupModalOpen(true)}
+                    className="shrink-0 px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1 cursor-pointer border border-dashed border-[#F59242]/50 text-[#F59242] bg-[#F59242]/5"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Novo</span>
+                  </button>
+                )}
               </div>
             ) : (
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
@@ -1441,7 +1494,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                     ? `Envie uma mensagem direta para ${selectedDirectEmployee?.name || 'um contato'}.`
                     : activeGroup
                       ? `Envie a primeira mensagem no canal #${activeGroup.name}!`
-                      : 'Clique em "+ Novo" na barra lateral para criar seu primeiro grupo com a equipe.'}
+                      : isManager
+                        ? 'Clique em "+ Novo" na barra lateral para criar seu primeiro grupo com a equipe.'
+                        : 'Aguarde o gestor incluir você em um grupo da equipe.'}
                 </p>
               </div>
             ) : (
@@ -1959,7 +2014,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
             <div className={`p-3 border-t flex items-center justify-between shrink-0 ${
               isLightTheme ? 'border-slate-200 bg-slate-50' : 'border-white/10 bg-[#12131A]'
             }`}>
-              {activeGroup.id.startsWith('grupo_') ? (
+              {isManager && activeGroup.id.startsWith('grupo_') ? (
                 <button
                   type="button"
                   onClick={() => {

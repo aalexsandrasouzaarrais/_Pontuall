@@ -45,6 +45,23 @@ export function quotePostgrestValue(value) {
   return `"${escaped}"`;
 }
 
+export function escapeLikePattern(value) {
+  return String(value ?? '').replace(/[\\%_]/g, '\\$&');
+}
+
+export function safeParseJsonBody(req) {
+  if (typeof req?.body === 'string') {
+    if (!req.body.trim()) return { ok: true, data: {} };
+    try {
+      const parsed = JSON.parse(req.body);
+      return { ok: true, data: parsed && typeof parsed === 'object' ? parsed : {} };
+    } catch {
+      return { ok: false, error: 'Payload JSON inválido ou malformado.' };
+    }
+  }
+  return { ok: true, data: req?.body && typeof req.body === 'object' ? req.body : {} };
+}
+
 export const SESSION_COOKIE_NAME = 'pontual_session';
 const UUID_STRICT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -97,8 +114,10 @@ export function evaluateServerEntryTolerance(scheduledStart, serverTimeHHMM, tol
   const schedMins = parseMins(scheduledStart);
   const actualMins = parseMins(serverTimeHHMM);
   if (schedMins === null || actualMins === null) return 'present';
-  const diff = actualMins - schedMins;
-  return diff > toleranceMinutes && diff < 720 ? 'late' : 'present';
+  let diff = actualMins - schedMins;
+  if (diff > 720) diff -= 1440;
+  else if (diff < -720) diff += 1440;
+  return diff > toleranceMinutes ? 'late' : 'present';
 }
 
 export function parseCookies(cookieHeader) {
@@ -296,6 +315,10 @@ function getJwtSecret() {
   return cachedDevJwtSecret;
 }
 
+export function hasJwtSecretConfigured() {
+  return Boolean(getJwtSecret());
+}
+
 function toBase64Url(bufOrStr) {
   return Buffer.from(bufOrStr)
     .toString('base64')
@@ -340,71 +363,83 @@ export function verifyHs256Jwt(token) {
 }
 
 export async function authenticateRequest(req) {
-  const authHeader = req.headers.authorization;
-  const match = typeof authHeader === 'string' ? authHeader.match(/^Bearer\s+(.+)$/i) : null;
-  const bearerToken = match?.[1]?.trim();
-  const cookies = parseCookies(req.headers.cookie);
-  const cookieToken = cookies[SESSION_COOKIE_NAME]?.trim();
-  const token = bearerToken || cookieToken;
-  if (!token) return { status: 401, error: 'Autenticação obrigatória.' };
+  try {
+    const authHeader = req.headers.authorization;
+    const match = typeof authHeader === 'string' ? authHeader.match(/^Bearer\s+(.+)$/i) : null;
+    const bearerToken = match?.[1]?.trim();
+    const cookies = parseCookies(req.headers.cookie);
+    const cookieToken = cookies[SESSION_COOKIE_NAME]?.trim();
+    const token = bearerToken || cookieToken;
+    if (!token) return { status: 401, error: 'Autenticação obrigatória.' };
 
-  const supabaseAdmin = getSupabaseAdmin();
+    const supabaseAdmin = getSupabaseAdmin();
 
-  const decoded = verifyHs256Jwt(token);
-  if (decoded) {
-    let perfil = String(decoded.perfil || '').toLowerCase();
-    let isMaster = decoded.isMasterManager === true;
-    let companyId = decoded.companyId || null;
-    let email = decoded.email || '';
+    const decoded = verifyHs256Jwt(token);
+    if (decoded && isUuid(decoded.sub)) {
+      let perfil = String(decoded.perfil || '').toLowerCase();
+      let isMaster = decoded.isMasterManager === true;
+      let companyId = decoded.companyId || null;
+      let email = decoded.email || '';
 
-    if (supabaseAdmin && decoded.sub) {
-      const { data: activeColab } = await supabaseAdmin
-        .from('TAB_Colaborador')
-        .select('Idf_Colaborador, Eml_Corporativo, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa, Flg_Ativo')
-        .eq('Idf_Colaborador', decoded.sub)
-        .eq('Flg_Ativo', true)
-        .maybeSingle();
+      if (supabaseAdmin) {
+        const { data: activeColab, error: dbErr } = await supabaseAdmin
+          .from('TAB_Colaborador')
+          .select('Idf_Colaborador, Eml_Corporativo, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa, Flg_Ativo')
+          .eq('Idf_Colaborador', decoded.sub)
+          .eq('Flg_Ativo', true)
+          .maybeSingle();
 
-      if (!activeColab) {
-        return { status: 401, error: 'Usuário não autorizado ou inativo.' };
+        if (dbErr) {
+          return { status: 500, error: 'Erro interno ao validar sessão.' };
+        }
+        if (!activeColab) {
+          return { status: 401, error: 'Usuário não autorizado ou inativo.' };
+        }
+        perfil = String(activeColab.Tpo_Perfil || '').toLowerCase();
+        isMaster = activeColab.Flg_Gestor_Master === true;
+        companyId = activeColab.Idf_Empresa || null;
+        email = activeColab.Eml_Corporativo || email;
       }
-      perfil = String(activeColab.Tpo_Perfil || '').toLowerCase();
-      isMaster = activeColab.Flg_Gestor_Master === true;
-      companyId = activeColab.Idf_Empresa || null;
-      email = activeColab.Eml_Corporativo || email;
+
+      return {
+        status: 200,
+        user: {
+          sub: decoded.sub,
+          email,
+          perfil,
+          isMasterManager: isMaster,
+          companyId,
+        },
+      };
     }
 
-    return {
-      status: 200,
-      user: {
-        sub: decoded.sub,
-        email,
-        perfil,
-        isMasterManager: isMaster,
-        companyId,
-      },
-    };
-  }
+    if (!supabaseAdmin) {
+      return { status: 401, error: 'Sessão inválida ou servidor sem verificação configurada.' };
+    }
 
-  if (!supabaseAdmin) {
-    return { status: 401, error: 'Sessão inválida ou servidor sem verificação configurada.' };
-  }
-
-  try {
     const { data, error } = await supabaseAdmin.auth.getUser(token);
     const userEmail = data?.user?.email?.trim().toLowerCase();
     if (error || !userEmail || !isValidEmail(userEmail)) {
       return { status: 401, error: 'Sessão inválida ou expirada.' };
     }
 
-    const quotedEmail = quotePostgrestValue(userEmail);
-    const { data: colab } = await supabaseAdmin
+    const quotedEmail = quotePostgrestValue(escapeLikePattern(userEmail));
+    const { data: colabRows, error: colabErr } = await supabaseAdmin
       .from('TAB_Colaborador')
-      .select('Idf_Colaborador, Eml_Corporativo, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa')
+      .select('Idf_Colaborador, Eml_Corporativo, Eml_Secundario, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa')
       .or(`Eml_Corporativo.ilike.${quotedEmail},Eml_Secundario.ilike.${quotedEmail}`)
       .eq('Flg_Ativo', true)
-      .limit(1)
-      .maybeSingle();
+      .limit(5);
+
+    if (colabErr) {
+      return { status: 500, error: 'Erro interno ao validar sessão.' };
+    }
+
+    const colab = (colabRows || []).find(
+      (c) =>
+        String(c.Eml_Corporativo || '').trim().toLowerCase() === userEmail ||
+        String(c.Eml_Secundario || '').trim().toLowerCase() === userEmail
+    );
 
     if (!colab) return { status: 401, error: 'Usuário não autorizado ou inativo.' };
     const perfil = String(colab.Tpo_Perfil || '').toLowerCase();
@@ -486,6 +521,49 @@ export async function createPasswordResetToken(colaboradorId, matricula = '') {
   return rawToken;
 }
 
+export async function peekPasswordResetToken(rawToken) {
+  if (typeof rawToken !== 'string' || !/^[a-f0-9]{64}$/i.test(rawToken.trim())) {
+    return null;
+  }
+
+  const tokenHash = hashToken(rawToken.trim().toLowerCase());
+  const nowIso = new Date().toISOString();
+
+  const supabaseAdmin = getSupabaseAdmin();
+  if (supabaseAdmin) {
+    try {
+      const { data, error } = await supabaseAdmin
+        .from('TAB_Password_Reset_Token')
+        .select('Idf_Colaborador, Cod_Matricula')
+        .eq('Cod_Token_Hash', tokenHash)
+        .eq('Flg_Utilizado', false)
+        .gt('Dta_Expira_Em', nowIso)
+        .maybeSingle();
+
+      if (!error && data) {
+        return {
+          colaboradorId: data.Idf_Colaborador,
+          matricula: data.Cod_Matricula || '',
+        };
+      }
+    } catch {
+      // Fallback para cache em memória
+    }
+  }
+
+  const entry = memoryResetTokens.get(tokenHash);
+  if (!entry) return null;
+  if (entry.used || Date.now() > entry.expiresAt) {
+    memoryResetTokens.delete(tokenHash);
+    return null;
+  }
+
+  return {
+    colaboradorId: entry.colaboradorId,
+    matricula: entry.matricula,
+  };
+}
+
 export async function consumePasswordResetToken(rawToken) {
   if (typeof rawToken !== 'string' || !/^[a-f0-9]{64}$/i.test(rawToken.trim())) {
     return null;
@@ -562,7 +640,7 @@ export async function verifyLoginPassword({ storedHash, matricula, createdAt, in
 
   const rawPass = typeof inputPassword === 'string' ? inputPassword : String(inputPassword ?? '');
   const pass = rawPass.trim();
-  if (!pass) return emptyResult;
+  if (!pass || pass === 'google_oauth_authenticated') return emptyResult;
 
   const hash = typeof storedHash === 'string' ? storedHash.trim() : '';
   const matTrim = typeof matricula === 'string' ? matricula.trim() : '';

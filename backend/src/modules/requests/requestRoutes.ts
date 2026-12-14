@@ -103,6 +103,11 @@ requestRoutes.post('/', requireAuth, async (req: Request, res: Response): Promis
       return;
     }
 
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dta_solicitada).trim())) {
+      res.status(400).json({ error: 'Formato de data solicitada inválido (esperado YYYY-MM-DD).' });
+      return;
+    }
+
     if (idf_colaborador_destino && !isUuid(idf_colaborador_destino)) {
       res.status(400).json({ error: 'Destinatário inválido.' });
       return;
@@ -114,6 +119,30 @@ requestRoutes.post('/', requireAuth, async (req: Request, res: Response): Promis
     }
 
     const solicitanteId = authUser.sub;
+    if (idf_colaborador_destino && String(idf_colaborador_destino).trim().toLowerCase() === solicitanteId.toLowerCase()) {
+      res.status(400).json({ error: 'Não é permitido direcionar solicitação para si mesmo.' });
+      return;
+    }
+
+    if (idf_turno) {
+      const { data: turnoReg } = await supabaseAdmin
+        .from('TAB_Escala_Turno')
+        .select('Idf_Turno, Idf_Colaborador')
+        .eq('Idf_Turno', idf_turno)
+        .eq('Flg_Ativo', true)
+        .maybeSingle();
+
+      if (!turnoReg) {
+        res.status(404).json({ error: 'Turno referenciado não encontrado.' });
+        return;
+      }
+
+      if (turnoReg.Idf_Colaborador !== solicitanteId) {
+        res.status(403).json({ error: 'Não é permitido vincular solicitação a turno de outro colaborador.' });
+        return;
+      }
+    }
+
     const isSwap = ['troca', 'swap'].includes(String(tpo_solicitacao).toLowerCase());
     if (idf_colaborador_destino) {
       const { data: colabs } = await supabaseAdmin
@@ -129,8 +158,8 @@ requestRoutes.post('/', requireAuth, async (req: Request, res: Response): Promis
         return;
       }
 
-      if (solicitante.Idf_Empresa && destino.Idf_Empresa !== solicitante.Idf_Empresa) {
-        res.status(403).json({ error: 'Não é permitido direcionar solicitação para membro de outra empresa.' });
+      if (!solicitante.Idf_Empresa || !destino.Idf_Empresa || destino.Idf_Empresa !== solicitante.Idf_Empresa) {
+        res.status(403).json({ error: 'Não é permitido direcionar solicitação para membro fora da sua organização.' });
         return;
       }
 
@@ -152,7 +181,7 @@ requestRoutes.post('/', requireAuth, async (req: Request, res: Response): Promis
         Idf_Colaborador_Destino: idf_colaborador_destino || null,
         Idf_Turno: idf_turno || null,
         Tpo_Solicitacao: String(tpo_solicitacao).trim().slice(0, 40),
-        Dta_Solicitada: dta_solicitada,
+        Dta_Solicitada: String(dta_solicitada).trim(),
         Des_Motivo: String(des_motivo).trim().slice(0, 1000),
         Tpo_Status_Solicitacao: 'pending'
       })
@@ -192,10 +221,15 @@ requestRoutes.patch('/:id/status', requireManagerOrRhAuth, async (req: Request, 
       return;
     }
 
+    if (!authUser.companyId || !isUuid(authUser.companyId)) {
+      res.status(403).json({ error: 'Gestor sem organização vinculada.' });
+      return;
+    }
+
     // Confirma que a solicitação pertence a um colaborador da mesma empresa do gestor
     const { data: existingReq } = await supabaseAdmin
       .from('TAB_Solicitacao_Colaborador')
-      .select('Idf_Solicitacao, Idf_Colaborador_Solicitante')
+      .select('Idf_Solicitacao, Idf_Colaborador_Solicitante, Des_Parecer_Gestor')
       .eq('Idf_Solicitacao', id)
       .maybeSingle();
 
@@ -204,24 +238,30 @@ requestRoutes.patch('/:id/status', requireManagerOrRhAuth, async (req: Request, 
       return;
     }
 
-    if (authUser.companyId) {
-      const { data: owner } = await supabaseAdmin
-        .from('TAB_Colaborador')
-        .select('Idf_Empresa')
-        .eq('Idf_Colaborador', existingReq.Idf_Colaborador_Solicitante)
-        .maybeSingle();
+    const { data: owner } = await supabaseAdmin
+      .from('TAB_Colaborador')
+      .select('Idf_Empresa')
+      .eq('Idf_Colaborador', existingReq.Idf_Colaborador_Solicitante)
+      .maybeSingle();
 
-      if (!owner || owner.Idf_Empresa !== authUser.companyId) {
-        res.status(403).json({ error: 'Não é permitido alterar solicitações de outra organização.' });
-        return;
-      }
+    if (!owner || !owner.Idf_Empresa || owner.Idf_Empresa !== authUser.companyId) {
+      res.status(403).json({ error: 'Não é permitido alterar solicitações de outra organização.' });
+      return;
     }
+
+    const peerMatch = String(existingReq.Des_Parecer_Gestor || '').match(/\[PEER:(pending|accepted|rejected)\]/i);
+    const cleanParecer = parecer_gestor
+      ? String(parecer_gestor).replace(/\[PEER:[a-z]+\]\s*/gi, '').trim().slice(0, 460)
+      : '';
+    const finalParecer = peerMatch
+      ? `${peerMatch[0]}${cleanParecer ? ` ${cleanParecer}` : ''}`.slice(0, 500)
+      : (cleanParecer || null);
 
     const { data, error } = await supabaseAdmin
       .from('TAB_Solicitacao_Colaborador')
       .update({
         Tpo_Status_Solicitacao: status,
-        Des_Parecer_Gestor: parecer_gestor ? String(parecer_gestor).trim().slice(0, 500) : null,
+        Des_Parecer_Gestor: finalParecer,
         Dta_Atualizacao: new Date().toISOString()
       })
       .eq('Idf_Solicitacao', id)

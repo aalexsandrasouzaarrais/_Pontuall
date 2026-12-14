@@ -3,7 +3,9 @@ import {
   applyCorsHeaders,
   checkRateLimit,
   getSupabaseAdmin,
+  peekPasswordResetToken,
   consumePasswordResetToken,
+  safeParseJsonBody,
 } from './_security.js';
 
 export default async function handler(req, res) {
@@ -27,8 +29,11 @@ export default async function handler(req, res) {
   }
 
   try {
-    const body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
-    const { token, novaSenha } = body;
+    const parsedBody = safeParseJsonBody(req);
+    if (!parsedBody.ok) {
+      return res.status(400).json({ success: false, message: parsedBody.error });
+    }
+    const { token, novaSenha } = parsedBody.data;
 
     if (typeof token !== 'string' || !/^[a-f0-9]{64}$/i.test(token.trim())) {
       return res.status(400).json({ success: false, message: 'Link de redefinição inválido ou expirado. Solicite um novo link.' });
@@ -47,15 +52,15 @@ export default async function handler(req, res) {
       });
     }
 
-    const tokenData = await consumePasswordResetToken(token);
-    if (!tokenData) {
+    const previewToken = await peekPasswordResetToken(token);
+    if (!previewToken) {
       return res.status(400).json({ success: false, message: 'Link de redefinição inválido ou expirado. Solicite um novo link.' });
     }
 
     const { data: user, error: userErr } = await supabaseAdmin
       .from('TAB_Colaborador')
       .select('Idf_Colaborador, Cod_Matricula')
-      .eq('Idf_Colaborador', tokenData.colaboradorId)
+      .eq('Idf_Colaborador', previewToken.colaboradorId)
       .eq('Flg_Ativo', true)
       .maybeSingle();
 
@@ -63,7 +68,7 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, message: 'Conta não encontrada ou inativa.' });
     }
 
-    const mat = String(user.Cod_Matricula || tokenData.matricula || '').trim().toLowerCase();
+    const mat = String(user.Cod_Matricula || previewToken.matricula || '').trim().toLowerCase();
     const matDigits = mat.replace(/^pnt-|^gst-|^col-|^mat-/i, '');
     if (
       (mat && cleanPass.toLowerCase() === mat) ||
@@ -76,6 +81,11 @@ export default async function handler(req, res) {
     }
 
     const senhaHash = await bcrypt.hash(cleanPass, 12);
+    const tokenData = await consumePasswordResetToken(token);
+    if (!tokenData) {
+      return res.status(400).json({ success: false, message: 'Link de redefinição inválido ou já utilizado. Solicite um novo link.' });
+    }
+
     const nowIso = new Date().toISOString();
 
     let updateResult = await supabaseAdmin

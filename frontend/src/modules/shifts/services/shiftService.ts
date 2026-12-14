@@ -2,7 +2,7 @@ import { supabase } from '@/shared/services/supabase';
 import { Shift, WorkplaceLocation } from '@/types';
 import { findWorkplaceByName, registerWorkplaceIfNew } from '@/shared/services/workplaceService';
 import { calculateHaversineDistance } from '@/shared/utils/geolocation';
-import { evaluatePunchTolerance } from '@/shared/utils/dateUtils';
+import { evaluatePunchTolerance, normalizeDateToISO, toLocalDateString } from '@/shared/utils/dateUtils';
 import { safeStorage } from '@/shared/utils/safeStorage';
 
 export interface PunchRegistrationResult {
@@ -60,7 +60,7 @@ export function mapBneToShift(row: any): Shift {
     date: row.Dta_Turno,
     startTime: row.Dta_Hora_Inicio,
     endTime: row.Dta_Hora_Fim,
-    breakMinutes: row.Num_Minutos_Intervalo || 60,
+    breakMinutes: row.Num_Minutos_Intervalo ?? 60,
     status: row.Tpo_Status_Escala || 'published',
     attendanceStatus: row.Tpo_Status_Presenca || 'pending',
     type: row.Tpo_Turno || 'regular',
@@ -110,11 +110,16 @@ export async function getShiftsSupabase(employeeIds?: string[]): Promise<Shift[]
 
         if (punches && punches.length > 0) {
           return baseShifts.map(s => {
-            const shiftPunches = punches.filter(p =>
-              p.Idf_Turno
-                ? p.Idf_Turno === s.id
-                : (p.Idf_Colaborador === s.employeeId && p.Dta_Hora_Registro?.startsWith(s.date))
-            ).sort((a, b) => new Date(a.Dta_Hora_Registro).getTime() - new Date(b.Dta_Hora_Registro).getTime());
+            const targetShiftDateIso = normalizeDateToISO(s.date);
+            const shiftPunches = punches.filter(p => {
+              if (p.Idf_Turno) return p.Idf_Turno === s.id;
+              if (p.Idf_Colaborador !== s.employeeId || !p.Dta_Hora_Registro) return false;
+              const dt = new Date(p.Dta_Hora_Registro);
+              const punchLocalIso = !isNaN(dt.getTime())
+                ? toLocalDateString(dt)
+                : normalizeDateToISO(p.Dta_Hora_Registro);
+              return punchLocalIso === targetShiftDateIso;
+            }).sort((a, b) => new Date(a.Dta_Hora_Registro).getTime() - new Date(b.Dta_Hora_Registro).getTime());
 
             if (shiftPunches.length === 0) return s;
 
@@ -140,8 +145,8 @@ export async function getShiftsSupabase(employeeIds?: string[]): Promise<Shift[]
               return {
                 time: `${hh}:${mm}`,
                 location: {
-                  latitude: pLat || -23.5505,
-                  longitude: pLon || -46.6333,
+                  latitude: pLat,
+                  longitude: pLon,
                   address: cleanAddr,
                   gpsValidated: isValidGps,
                   distanceMeters: distMeters,
@@ -214,7 +219,7 @@ export async function createShiftSupabase(shift: Partial<Shift>): Promise<Shift 
       Dta_Turno: shift.date,
       Dta_Hora_Inicio: shift.startTime || '08:00',
       Dta_Hora_Fim: shift.endTime || '17:00',
-      Num_Minutos_Intervalo: shift.breakMinutes || 60,
+      Num_Minutos_Intervalo: shift.breakMinutes ?? 60,
       Tpo_Status_Escala: shift.status || 'published',
       Tpo_Status_Presenca: shift.attendanceStatus || 'pending',
       Tpo_Turno: shift.type || 'regular',
@@ -495,16 +500,14 @@ export async function deleteBulkShiftsSupabase(shiftIds: string[]): Promise<bool
 export async function getPunchesSupabase(employeeId: string): Promise<any[]> {
   try {
     const colabUuid = await resolveValidEmployeeUuid(employeeId);
-    let query = supabase
+    if (!colabUuid) {
+      return [];
+    }
+    const { data, error } = await supabase
       .from('TAB_Registro_Ponto')
       .select('*')
+      .eq('Idf_Colaborador', colabUuid)
       .order('Dta_Hora_Registro', { ascending: false });
-
-    if (colabUuid) {
-      query = query.eq('Idf_Colaborador', colabUuid);
-    }
-
-    const { data, error } = await query;
     if (error) {
       console.warn('Aviso ao consultar TAB_Registro_Ponto:', error.message);
       return [];

@@ -491,7 +491,7 @@ export async function createColaboradorSupabase(emp: Employee, creatorGestorId?:
   const basePayload: any = {
     Cod_Matricula: matricula,
     Nme_Colaborador: emp.name,
-    Eml_Corporativo: emp.email,
+    Eml_Corporativo: cleanEmail || emp.email,
     Des_Senha_Hash: provisionalHash, // Hash da matrícula como senha provisória segura
     Tpo_Perfil: perfil,
     Tpo_Cargo: emp.role,
@@ -599,42 +599,48 @@ export async function createGestorSupabase(gestorData: {
       companyCnpj = `00.000.000/0001-${Math.floor(10 + Math.random() * 89)}`;
     }
 
-    try {
-      let empExistente: any = null;
-      if (companyCnpj && companyCnpj !== '00.000.000/0001-00') {
-        const { data } = await supabase
-          .from('TAB_Empresa')
-          .select('Idf_Empresa')
-          .eq('Num_CNPJ', companyCnpj)
-          .maybeSingle();
-        empExistente = data;
+    let empExistente: any = null;
+    if (companyCnpj && companyCnpj !== '00.000.000/0001-00') {
+      const { data, error: lookupErr } = await supabase
+        .from('TAB_Empresa')
+        .select('Idf_Empresa')
+        .eq('Num_CNPJ', companyCnpj)
+        .maybeSingle();
+      if (lookupErr) {
+        throw new Error(`Erro ao verificar empresa em TAB_Empresa: ${lookupErr.message}`);
       }
-
-      if (empExistente) {
-        throw new Error('DUPLICATE_CNPJ: Este CNPJ já possui uma organização cadastrada no sistema. Solicite o acesso diretamente ao gestor administrador da empresa.');
-      } else {
-        const finalName = companyNameVal || `Empresa ${companyCnpj}`;
-        const { data: novaEmp, error: empErr } = await supabase
-          .from('TAB_Empresa')
-          .insert({
-            Num_CNPJ: companyCnpj,
-            Nme_Fantasia: finalName,
-            Nme_Razao_Social: finalName,
-            Flg_Ativa: true
-          })
-          .select()
-          .single();
-
-        if (empErr) {
-          console.error('Erro ao inserir empresa em TAB_Empresa:', empErr.message);
-        } else if (novaEmp) {
-          companyId = novaEmp.Idf_Empresa;
-          isMasterManager = true; // 1º Gestor cadastrado com esta empresa -> Master/RH!
-        }
-      }
-    } catch (empException) {
-      console.warn('Alerta ao processar tabela TAB_Empresa no Supabase:', empException);
+      empExistente = data;
     }
+
+    if (empExistente) {
+      throw new Error('DUPLICATE_CNPJ: Este CNPJ já possui uma organização cadastrada no sistema. Solicite o acesso diretamente ao gestor administrador da empresa.');
+    }
+
+    const finalName = companyNameVal || `Empresa ${companyCnpj}`;
+    const { data: novaEmp, error: empErr } = await supabase
+      .from('TAB_Empresa')
+      .insert({
+        Num_CNPJ: companyCnpj,
+        Nme_Fantasia: finalName,
+        Nme_Razao_Social: finalName,
+        Flg_Ativa: true
+      })
+      .select()
+      .single();
+
+    if (empErr || !novaEmp) {
+      if (empErr?.code === '23505' || empErr?.message?.includes('Num_CNPJ') || empErr?.message?.includes('duplicate key')) {
+        throw new Error('DUPLICATE_CNPJ: Este CNPJ já possui uma organização cadastrada no sistema. Solicite o acesso diretamente ao gestor administrador da empresa.');
+      }
+      throw new Error(empErr?.message || 'Erro ao registrar empresa em TAB_Empresa.');
+    }
+
+    companyId = novaEmp.Idf_Empresa;
+    isMasterManager = true; // 1º Gestor cadastrado com esta empresa -> Master/RH!
+  }
+
+  if (!companyId) {
+    throw new Error('Dados da empresa/CNPJ obrigatórios para cadastrar um gestor.');
   }
 
   const isRhFinal = gestorData.isRh || isMasterManager || (gestorData.role && gestorData.role.toLowerCase().includes('rh'));
@@ -663,6 +669,11 @@ export async function createGestorSupabase(gestorData: {
     .single();
 
   if (error) {
+    if (companyId) {
+      try {
+        await supabase.from('TAB_Empresa').delete().eq('Idf_Empresa', companyId);
+      } catch {}
+    }
     if (error.code === '23505' || error.message?.includes('Eml_Corporativo') || error.message?.includes('unique') || error.message?.includes('duplicate key')) {
       throw new Error(`DUPLICATE_EMAIL: O e-mail corporativo "${cleanEmail}" já está cadastrado no sistema. Não é possível cadastrar novamente.`);
     }
@@ -884,7 +895,12 @@ export async function updateColaboradorSupabase(emp: Partial<Employee> & { id: s
     if (emp.hourlyRate !== undefined) payload.Vlr_Hora_Pj = emp.hourlyRate !== null ? Number(emp.hourlyRate) : null;
     if (emp.roleType) {
       payload.Tpo_Perfil = emp.roleType;
-      payload.Flg_Gestor_Master = emp.roleType === 'rh';
+      payload.Flg_Gestor_Master =
+        emp.roleType === 'colaborador'
+          ? false
+          : emp.isMasterManager !== undefined
+            ? Boolean(emp.isMasterManager)
+            : emp.roleType === 'rh';
     }
 
     let { error } = await supabase

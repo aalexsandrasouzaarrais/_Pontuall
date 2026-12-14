@@ -377,14 +377,16 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
 
   // Save Shift handler
   const handleSaveShift = (shiftData: Partial<Shift> & { id?: string }, notifyEmployee?: boolean, changeReason?: string) => {
-    if (editingShift || shiftData.id) {
+    const existingId = (shiftData.id || editingShift?.id || '').trim();
+    if (existingId) {
       onUpdateShift({
         ...editingShift,
         ...shiftData,
-        id: shiftData.id || editingShift?.id || `shift-${Date.now()}`,
+        id: existingId,
       } as Shift, notifyEmployee, changeReason);
     } else {
-      onAddShift(shiftData);
+      const { id: _ignored, ...rest } = { ...editingShift, ...shiftData };
+      onAddShift(rest);
     }
     setIsShiftModalOpen(false);
   };
@@ -421,11 +423,11 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
             workplaceLocation: dayCfg.workplaceLocation || template.workplaceLocation,
           };
 
-          // Valida conflito de sobreposição de horário ou licença aprovada
+          // Valida conflito de sobreposição de horário ou licença/atestado aprovado
           const overlap = findShiftOverlapConflict(candidateShift, currentShiftPool, employees);
-          const timeOff = checkTimeOffConflict(candidateShift, requests || []);
+          const timeOff = checkTimeOffConflict(candidateShift, requests || [], justifications || []);
 
-          if (overlap || (timeOff && timeOff.type === 'time_off')) {
+          if (overlap || (timeOff && (timeOff.type === 'time_off' || timeOff.type === 'justification'))) {
             skippedCount++;
             return;
           }
@@ -1211,12 +1213,13 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
                       <div
                         key={dayIdx}
                         onClick={() => {
+                          if (isRh) return;
                           setCurrentDate(date);
                           setModalInitialDate(dateStr);
                           setEditingShift(null);
                           setIsShiftModalOpen(true);
                         }}
-                        className={`flex flex-col gap-2 p-2 sm:p-2.5 pb-4 transition-all min-h-full cursor-pointer relative group ${
+                        className={`flex flex-col gap-2 p-2 sm:p-2.5 pb-4 transition-all min-h-full ${isRh ? 'cursor-default' : 'cursor-pointer'} relative group ${
                           dayIdx === 0 ? 'rounded-bl-[30px]' : ''
                         } ${
                           dayIdx === 6 ? 'rounded-br-[30px]' : ''
@@ -1434,25 +1437,27 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
                           })}
                         </div>
 
-                        {/* Rodapé: Botão adicionar escala */}
-                        <div className="pt-3 mt-3 border-t border-white/10 flex items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setModalInitialDate(weekFlyout.dateStr);
-                              setEditingShift(null);
-                              setIsShiftModalOpen(true);
-                              setWeekFlyout(null);
-                            }}
-                            className="w-full py-2 px-3 rounded-xl text-xs font-bold text-white shadow-sm hover:scale-[1.01] active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-1.5"
-                            style={{
-                              background: 'linear-gradient(90deg, #640C1E 0%, #9F243C 100%)',
-                            }}
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>Adicionar Escala neste Dia</span>
-                          </button>
-                        </div>
+                        {/* Rodapé: Botão adicionar escala (oculto para RH somente leitura) */}
+                        {!isRh && (
+                          <div className="pt-3 mt-3 border-t border-white/10 flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setModalInitialDate(weekFlyout.dateStr);
+                                setEditingShift(null);
+                                setIsShiftModalOpen(true);
+                                setWeekFlyout(null);
+                              }}
+                              className="w-full py-2 px-3 rounded-xl text-xs font-bold text-white shadow-sm hover:scale-[1.01] active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                              style={{
+                                background: 'linear-gradient(90deg, #640C1E 0%, #9F243C 100%)',
+                              }}
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Adicionar Escala neste Dia</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </>
                   )}

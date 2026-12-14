@@ -2,10 +2,13 @@ import bcrypt from 'bcryptjs';
 import {
   applyCorsHeaders,
   checkRateLimit,
+  escapeLikePattern,
   generateSecureMatricula,
   getSupabaseAdmin,
+  hasJwtSecretConfigured,
   isValidEmail,
   quotePostgrestValue,
+  safeParseJsonBody,
   setSessionCookie,
   signHs256Jwt,
 } from './_security.js';
@@ -31,8 +34,11 @@ export default async function handler(req, res) {
   }
 
   try {
-    const body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
-    const { nome, email, senha, cnpj, companyName, cargo, departamento, telefone, isRh } = body;
+    const parsedBody = safeParseJsonBody(req);
+    if (!parsedBody.ok) {
+      return res.status(400).json({ error: parsedBody.error });
+    }
+    const { nome, email, senha, cnpj, companyName, cargo, departamento, telefone, isRh } = parsedBody.data;
 
     if (!nome || !email || !senha || typeof senha !== 'string') {
       return res.status(400).json({ error: 'Nome, e-mail e senha são obrigatórios.' });
@@ -54,12 +60,16 @@ export default async function handler(req, res) {
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const quotedEmail = quotePostgrestValue(cleanEmail);
+    const quotedEmail = quotePostgrestValue(escapeLikePattern(cleanEmail));
     const cleanCnpj = cnpj ? String(cnpj).replace(/\D/g, '') : '';
     const cleanCompanyName = companyName ? String(companyName).trim().slice(0, 140) : '';
 
     if (cleanCnpj.length !== 14) {
       return res.status(400).json({ error: 'Informe um CNPJ válido com 14 dígitos.' });
+    }
+
+    if (!hasJwtSecretConfigured()) {
+      return res.status(503).json({ error: 'Serviço de autenticação temporariamente indisponível.' });
     }
 
     const { data: existente } = await supabaseAdmin

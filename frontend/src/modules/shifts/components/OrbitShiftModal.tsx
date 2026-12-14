@@ -256,7 +256,10 @@ export const OrbitShiftModal: React.FC<OrbitShiftModalProps> = ({
     );
   }, [employeeId, date, startTime, endTime, editingShift, shifts]);
 
-  const hasBlockingConflict = Boolean(overlapConflict || (absenceConflict && absenceConflict.type === 'time_off'));
+  const hasBlockingConflict = Boolean(
+    overlapConflict ||
+    (absenceConflict && (absenceConflict.type === 'time_off' || absenceConflict.type === 'justification'))
+  );
 
   // States for published shift view vs edit
   const isAlreadyPublished = Boolean(editingShift && editingShift.status === 'published');

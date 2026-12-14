@@ -62,7 +62,7 @@ export function useUnreadChatCount({ activeEmployee, isChatOpen = false }: UseUn
         const qUserId = quotePostgrestValue(userId);
         const { data, error } = await supabase
           .from('messages')
-          .select('id, channel, sender_id, recipient_id, created_at')
+          .select('id, channel, sender_id, recipient_id, text, created_at')
           .neq('sender_id', userId)
           .gt('created_at', lastReadTs)
           .or(`channel.like.${qPrefix},channel.like.${qDirectLike},recipient_id.eq.${qUserId}`);

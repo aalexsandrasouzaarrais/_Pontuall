@@ -389,7 +389,7 @@ function AppContent() {
         ]);
 
         const enrichedRequests = (dbRequests || []).map(r => {
-          const emp = finalEmployees.find(e => e.id === r.employeeId || (e.email && currentEmp.email && e.email.toLowerCase() === currentEmp.email.toLowerCase())) 
+          const emp = finalEmployees.find(e => e.id === r.employeeId)
             || (r.employeeId === currentEmp.id ? currentEmp : undefined);
           const targetEmp = finalEmployees.find(e => e.id === r.targetEmployeeId);
           return {
@@ -401,7 +401,7 @@ function AppContent() {
         });
 
         const enrichedJustifications = (dbJustifications || []).map(j => {
-          const emp = finalEmployees.find(e => e.id === j.employeeId || (e.email && currentEmp.email && e.email.toLowerCase() === currentEmp.email.toLowerCase())) 
+          const emp = finalEmployees.find(e => e.id === j.employeeId)
             || (j.employeeId === currentEmp.id ? currentEmp : undefined);
           return {
             ...j,
@@ -418,7 +418,9 @@ function AppContent() {
         const dbNotifications = await getNotificationsSupabase(currentEmp.id);
         setNotifications(dbNotifications || []);
 
-        const dbPjReports = await getPjReportsSupabase();
+        const dbPjReports = validScopeIds.length > 0
+          ? await getPjReportsSupabase(validScopeIds)
+          : [];
         const scopedPjReports = (dbPjReports || []).filter(r => empIds.includes(r.employeeId));
         setPjReports(scopedPjReports);
 
@@ -818,79 +820,76 @@ function AppContent() {
 
     const isForgetfulness = notesOrReason?.toLowerCase().includes('esqueci') || notesOrReason?.toLowerCase().includes('esquecimento');
 
-    setShifts(prev => prev.map(s => {
-      if (s.id === shiftId) {
-        if (punchType === 'saida') {
-          let updatedNotes = (s.notes || '')
-            .replace(/\|?\s*\[(HE|Esquecimento de Sa[íi]da|Sa[íi]da Antecipada|Justificativa Sa[íi]da Antecipada)[^\]]*\]/gi, '')
-            .replace(/^\s*\|\s*|\s*\|\s*$/g, '')
-            .trim();
-          if (overtimeDiffMinutes > 0) {
-            const heTag = isForgetfulness
-              ? `[Esquecimento de Saída: Saída real no horário previsto (${s.endTime || '15:20'}) - Batida às ${timeStr}]`
-              : `[HE +${overtimeDiffMinutes}m: ${notesOrReason || 'Aguardando justificativa'}]`;
-            updatedNotes = updatedNotes ? `${updatedNotes} | ${heTag}` : heTag;
-          } else if (earlyLeaveDiffMinutes > 0) {
-            const earlyLeaveTag = `[Saída Antecipada ${earlyLeaveDiffMinutes}m: ${notesOrReason || 'Aguardando justificativa'}]`;
-            updatedNotes = updatedNotes ? `${updatedNotes} | ${earlyLeaveTag}` : earlyLeaveTag;
+    if (targetShift) {
+      if (punchType === 'saida') {
+        let updatedNotes = (targetShift.notes || '')
+          .replace(/\|?\s*\[(HE|Esquecimento de Sa[íi]da|Sa[íi]da Antecipada|Justificativa Sa[íi]da Antecipada)[^\]]*\]/gi, '')
+          .replace(/^\s*\|\s*|\s*\|\s*$/g, '')
+          .trim();
+        if (overtimeDiffMinutes > 0) {
+          const heTag = isForgetfulness
+            ? `[Esquecimento de Saída: Saída real no horário previsto (${targetShift.endTime || '15:20'}) - Batida às ${timeStr}]`
+            : `[HE +${overtimeDiffMinutes}m: ${notesOrReason || 'Aguardando justificativa'}]`;
+          updatedNotes = updatedNotes ? `${updatedNotes} | ${heTag}` : heTag;
+        } else if (earlyLeaveDiffMinutes > 0) {
+          const earlyLeaveTag = `[Saída Antecipada ${earlyLeaveDiffMinutes}m: ${notesOrReason || 'Aguardando justificativa'}]`;
+          updatedNotes = updatedNotes ? `${updatedNotes} | ${earlyLeaveTag}` : earlyLeaveTag;
+        }
+        const updatedShift = {
+          ...targetShift,
+          checkOutTime: timeStr,
+          notes: updatedNotes,
+          checkOutLocation: {
+            latitude: locationData.latitude,
+            longitude: locationData.longitude,
+            address: locationData.address,
+            gpsValidated: officialGpsValidated,
+            accuracy: locationData.accuracy,
+            distanceMeters: officialDistanceMeters,
+            reportedWorkplace: locationData.reportedWorkplace,
+            timestamp: officialTimestamp,
           }
-          const updatedShift = {
-            ...s,
-            checkOutTime: timeStr,
-            notes: updatedNotes,
-            checkOutLocation: {
-              latitude: locationData.latitude,
-              longitude: locationData.longitude,
-              address: locationData.address,
-              gpsValidated: officialGpsValidated,
-              accuracy: locationData.accuracy,
-              distanceMeters: officialDistanceMeters,
-              reportedWorkplace: locationData.reportedWorkplace,
-              timestamp: officialTimestamp,
-            }
-          };
-          if (updatedNotes !== (s.notes || '')) {
-            updateShiftSupabase(updatedShift);
+        };
+        setShifts(prev => prev.map(s => s.id === shiftId ? updatedShift : s));
+        if (updatedNotes !== (targetShift.notes || '')) {
+          updateShiftSupabase(updatedShift);
+        }
+      } else {
+        let updatedNotes = (targetShift.notes || '')
+          .replace(/\|?\s*\[(Atraso|Entrada Antecipada|Justificativa Atraso|Justificativa Entrada Antecipada)[^\]]*\]/gi, '')
+          .replace(/^\s*\|\s*|\s*\|\s*$/g, '')
+          .trim();
+        if (lateDiffMinutes > 0) {
+          const lateTag = isForgetfulness
+            ? `[Esquecimento de Entrada: Chegada real no horário previsto (${targetShift.startTime || '08:00'}) - Batida às ${timeStr}]`
+            : `[Atraso ${lateDiffMinutes}m: ${notesOrReason || 'Aguardando justificativa'}]`;
+          updatedNotes = updatedNotes ? `${updatedNotes} | ${lateTag}` : lateTag;
+        } else if (earlyEntryDiffMinutes > 0) {
+          const earlyEntryTag = `[Entrada Antecipada ${earlyEntryDiffMinutes}m: ${notesOrReason || 'Aguardando justificativa'}]`;
+          updatedNotes = updatedNotes ? `${updatedNotes} | ${earlyEntryTag}` : earlyEntryTag;
+        }
+        const updatedShift = {
+          ...targetShift,
+          attendanceStatus: punchAttendanceStatus,
+          checkInTime: timeStr,
+          notes: updatedNotes,
+          checkInLocation: {
+            latitude: locationData.latitude,
+            longitude: locationData.longitude,
+            address: locationData.address,
+            gpsValidated: officialGpsValidated,
+            accuracy: locationData.accuracy,
+            distanceMeters: officialDistanceMeters,
+            reportedWorkplace: locationData.reportedWorkplace,
+            timestamp: officialTimestamp,
           }
-          return updatedShift;
-        } else {
-          let updatedNotes = (s.notes || '')
-            .replace(/\|?\s*\[(Atraso|Entrada Antecipada|Justificativa Atraso|Justificativa Entrada Antecipada)[^\]]*\]/gi, '')
-            .replace(/^\s*\|\s*|\s*\|\s*$/g, '')
-            .trim();
-          if (lateDiffMinutes > 0) {
-            const lateTag = isForgetfulness
-              ? `[Esquecimento de Entrada: Chegada real no horário previsto (${s.startTime || '08:00'}) - Batida às ${timeStr}]`
-              : `[Atraso ${lateDiffMinutes}m: ${notesOrReason || 'Aguardando justificativa'}]`;
-            updatedNotes = updatedNotes ? `${updatedNotes} | ${lateTag}` : lateTag;
-          } else if (earlyEntryDiffMinutes > 0) {
-            const earlyEntryTag = `[Entrada Antecipada ${earlyEntryDiffMinutes}m: ${notesOrReason || 'Aguardando justificativa'}]`;
-            updatedNotes = updatedNotes ? `${updatedNotes} | ${earlyEntryTag}` : earlyEntryTag;
-          }
-          const updatedShift = {
-            ...s,
-            attendanceStatus: punchAttendanceStatus,
-            checkInTime: timeStr,
-            notes: updatedNotes,
-            checkInLocation: {
-              latitude: locationData.latitude,
-              longitude: locationData.longitude,
-              address: locationData.address,
-              gpsValidated: officialGpsValidated,
-              accuracy: locationData.accuracy,
-              distanceMeters: officialDistanceMeters,
-              reportedWorkplace: locationData.reportedWorkplace,
-              timestamp: officialTimestamp,
-            }
-          };
-          if (updatedNotes !== (s.notes || '')) {
-            updateShiftSupabase(updatedShift);
-          }
-          return updatedShift;
+        };
+        setShifts(prev => prev.map(s => s.id === shiftId ? updatedShift : s));
+        if (updatedNotes !== (targetShift.notes || '')) {
+          updateShiftSupabase(updatedShift);
         }
       }
-      return s;
-    }));
+    }
 
     // Mensagem contextual para o colaborador
     let statusMsg = 'GPS Validado no Posto';
@@ -1136,17 +1135,15 @@ function AppContent() {
             : isOvertimeJustification
               ? 'Justificativa Hora Extra'
               : 'Justificativa Esquecimento';
-      setShifts(prev => prev.map(s => {
-        if (s.id === just.shiftId) {
-          const updatedNotes = s.notes
-            ? `${s.notes} | [${notePrefix}: ${rawReason}]`
-            : `[${notePrefix}: ${rawReason}]`;
-          const updatedShift = { ...s, notes: updatedNotes };
-          updateShiftSupabase(updatedShift);
-          return updatedShift;
-        }
-        return s;
-      }));
+      const targetShift = shifts.find(s => s.id === just.shiftId);
+      if (targetShift) {
+        const updatedNotes = targetShift.notes
+          ? `${targetShift.notes} | [${notePrefix}: ${rawReason}]`
+          : `[${notePrefix}: ${rawReason}]`;
+        const updatedShift = { ...targetShift, notes: updatedNotes };
+        setShifts(prev => prev.map(s => s.id === just.shiftId ? updatedShift : s));
+        updateShiftSupabase(updatedShift);
+      }
     }
 
     if (!isTimeDeviation) {
@@ -1701,6 +1698,13 @@ function AppContent() {
         } catch {}
       }
     } catch {}
+    setEmployees([]);
+    setShifts([]);
+    setRequests([]);
+    setJustifications([]);
+    setNotifications([]);
+    setReminders([]);
+    setPjReports([]);
     setIsAuthenticated(false);
     setShowLogin(true);
   };
@@ -1767,10 +1771,9 @@ function AppContent() {
     return employees.filter(e => e.id === activeEmployee?.id || (e.managerIds && e.managerIds.includes(activeEmployee?.id)));
   }, [employees, activeEmployee]);
 
-  const pendingRequestsCount = 
-    requests.filter(r => r.status === 'pending').length + 
-    justifications.filter(j => j.status === 'pending').length +
-    pjReports.filter(p => p.status === 'pending').length;
+  const pendingRequestsCount =
+    requests.filter(r => r.status === 'pending' && !(r.type === 'swap' && r.peerStatus === 'pending')).length +
+    justifications.filter(j => j.status === 'pending').length;
   const myRequests = requests.filter(r => r.employeeId === activeEmployee.id);
   const incomingSwapRequests = requests.filter(r => r.type === 'swap' && r.targetEmployeeId === activeEmployee.id && r.peerStatus === 'pending');
   const myJustifications = justifications.filter(j => j.employeeId === activeEmployee.id);

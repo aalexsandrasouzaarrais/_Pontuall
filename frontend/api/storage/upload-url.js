@@ -3,6 +3,7 @@ import {
   authenticateRequest,
   checkRateLimit,
   getSupabaseAdmin,
+  safeParseJsonBody,
 } from '../auth/_security.js';
 import {
   buildScopedStoragePath,
@@ -34,7 +35,11 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: 'Configuração administrativa do Storage ausente no servidor.' });
   }
 
-  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const parsedBody = safeParseJsonBody(req);
+  if (!parsedBody.ok) {
+    return res.status(400).json({ error: parsedBody.error });
+  }
+  const body = parsedBody.data;
   const metaCheck = validateStorageUploadMetadata({
     bucket: body.bucket,
     fileName: body.fileName,
@@ -50,6 +55,10 @@ export default async function handler(req, res) {
     user: auth.user,
     safeFileName: metaCheck.safeFileName,
   });
+
+  if (!scopedPath) {
+    return res.status(403).json({ error: 'Usuário sem organização vinculada para upload privado.' });
+  }
 
   try {
     let targetBucket = metaCheck.bucket;

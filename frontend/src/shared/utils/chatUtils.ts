@@ -334,10 +334,11 @@ export async function saveChannelMetaToSupabase(params: {
 
   // 2. Persiste o metadado completo (com avatar na coluna attachment) na tabela messages para sincronização multi-conta garantida
   try {
-    // Remove metadados anteriores do mesmo grupo para não acumular registros antigos
+    // Remove metadados anteriores do mesmo grupo nesta empresa para não acumular registros antigos
     await supabase
       .from('messages')
       .delete()
+      .eq('channel', systemMetaScoped)
       .eq('recipient_id', `group_meta_id:${rawId}`);
   } catch {}
 
@@ -465,11 +466,12 @@ export function getScopedChatChannel(companyId?: string | null, rawChannel: stri
  * Retorna o canal de mensagem privada 1-a-1 isolado por empresa e pelo par ordenado de participantes.
  * Desta forma ambos os participantes sempre entram no mesmo canal seguro.
  */
-export function getScopedDirectChannel(_companyId?: string | null, user1Id?: string | null, user2Id?: string | null): string {
+export function getScopedDirectChannel(companyId?: string | null, user1Id?: string | null, user2Id?: string | null): string {
   const u1 = (user1Id || 'user_a').trim();
   const u2 = (user2Id || 'user_b').trim();
   const pair = [u1, u2].sort().join('_');
-  return `direct_${pair}`;
+  const cleanCompany = (companyId || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+  return cleanCompany ? `cmp_${cleanCompany}__direct_${pair}` : `direct_${pair}`;
 }
 
 /**
@@ -535,12 +537,19 @@ export function isMessageRelevantForUser(
     return false;
   }
 
+  const channel = (msg.channel || '').trim();
+  const cleanCompany = (companyId || 'demo').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const expectedPrefix = `cmp_${cleanCompany}__`;
+
+  // Bloqueia mensagens explícitas de outra empresa/tenant, mesmo em direct ou por recipient_id
+  if (channel.startsWith('cmp_') && !channel.startsWith(expectedPrefix)) {
+    return false;
+  }
+
   // Mensagens direcionadas explicitamente ao usuário (1 a 1)
   if (msg.recipient_id === userId) {
     return true;
   }
-
-  const channel = (msg.channel || '').trim();
 
   // Se for mensagem direta 1-a-1: direct_id1_id2 ou cmp_xxx__direct_id1_id2
   if (channel.includes('direct_')) {
@@ -550,8 +559,6 @@ export function isMessageRelevantForUser(
   }
 
   // Se for canal de grupo criado na empresa:
-  const cleanCompany = (companyId || 'demo').replace(/[^a-zA-Z0-9_-]/g, '_');
-  const expectedPrefix = `cmp_${cleanCompany}__`;
   const rawChan = getDisplayChatChannel(channel);
 
   // Canais padrão antigos (#geral, #escalas, #gestao) foram descontinuados

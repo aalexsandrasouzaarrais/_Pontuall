@@ -29,6 +29,7 @@ import {
   validateUploadFile,
   validateUploadMagicBytes,
 } from '@/shared/utils/security';
+import { getTodayDateString } from '@/shared/utils/dateUtils';
 
 interface PjTimesheetTrackerProps {
   employee: Employee;
@@ -81,7 +82,7 @@ export const PjTimesheetTracker: React.FC<PjTimesheetTrackerProps> = ({
   const [notification, setNotification] = useState<{ message: string; type: 'success' | 'info' | 'error' } | null>(null);
 
   // Campos para o modal de conclusão / manual
-  const [entryDate, setEntryDate] = useState(new Date().toISOString().slice(0, 10));
+  const [entryDate, setEntryDate] = useState(() => getTodayDateString());
   const [manualTaskCode, setManualTaskCode] = useState('');
   const [manualCostCenter, setManualCostCenter] = useState(defaultCC);
   const [manualStartTime, setManualStartTime] = useState('09:00');
@@ -93,6 +94,41 @@ export const PjTimesheetTracker: React.FC<PjTimesheetTrackerProps> = ({
   const [modalImages, setModalImages] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const elapsedRef = useRef(elapsedSeconds);
+  const breakRef = useRef(breakSeconds);
+  const metaRef = useRef({ taskCode, costCenter, project, taskDescription });
+  elapsedRef.current = elapsedSeconds;
+  breakRef.current = breakSeconds;
+  metaRef.current = { taskCode, costCenter, project, taskDescription };
+
+  const saveTimerState = (
+    running: boolean,
+    paused: boolean,
+    accumSecs: number,
+    accumBreakSecs: number
+  ) => {
+    if (!running) {
+      saveActiveTimer(employee.id, null);
+      return;
+    }
+
+    const nowTs = Date.now();
+    const meta = metaRef.current;
+    const state: PjActiveTimerState = {
+      isRunning: running,
+      isPaused: paused,
+      taskCode: meta.taskCode,
+      costCenter: meta.costCenter,
+      project: meta.project,
+      taskDescription: meta.taskDescription,
+      startTimestamp: nowTs,
+      accumulatedSeconds: accumSecs,
+      pausedTimestamp: paused ? nowTs : undefined,
+      accumulatedBreakSeconds: accumBreakSecs,
+    };
+    saveActiveTimer(employee.id, state);
+  };
+
   // Carregar timer salvo na inicialização
   useEffect(() => {
     const saved = getActiveTimer(employee.id);
@@ -103,19 +139,24 @@ export const PjTimesheetTracker: React.FC<PjTimesheetTrackerProps> = ({
       setCostCenter(saved.costCenter || defaultCC);
       setProject(saved.project || '');
       setTaskDescription(saved.taskDescription || '');
-      setBreakSeconds(saved.accumulatedBreakSeconds || 0);
 
       const now = Date.now();
+      let hydratedElapsed = saved.accumulatedSeconds || 0;
+      let hydratedBreak = saved.accumulatedBreakSeconds || 0;
+
       if (saved.isPaused && saved.pausedTimestamp) {
-        setElapsedSeconds(saved.accumulatedSeconds);
-        const currentBreak = Math.floor((now - saved.pausedTimestamp) / 1000);
-        setBreakSeconds((saved.accumulatedBreakSeconds || 0) + currentBreak);
+        const currentBreak = Math.max(0, Math.floor((now - saved.pausedTimestamp) / 1000));
+        hydratedBreak += currentBreak;
       } else {
-        const currentRun = Math.floor((now - saved.startTimestamp) / 1000);
-        setElapsedSeconds(saved.accumulatedSeconds + currentRun);
+        const currentRun = Math.max(0, Math.floor((now - saved.startTimestamp) / 1000));
+        hydratedElapsed += currentRun;
       }
 
-      const startDateObj = new Date(saved.startTimestamp);
+      setElapsedSeconds(hydratedElapsed);
+      setBreakSeconds(hydratedBreak);
+
+      const estimatedStartMs = now - (hydratedElapsed + hydratedBreak) * 1000;
+      const startDateObj = new Date(estimatedStartMs);
       setStartClockTime(
         `${String(startDateObj.getHours()).padStart(2, '0')}:${String(startDateObj.getMinutes()).padStart(2, '0')}`
       );
@@ -124,60 +165,34 @@ export const PjTimesheetTracker: React.FC<PjTimesheetTrackerProps> = ({
     }
   }, [employee.id]);
 
-  // Intervalo do Cronômetro
+  // Intervalo do Cronômetro (sem recriar a cada segundo ou digitação)
   useEffect(() => {
-    let interval: any = null;
+    let interval: ReturnType<typeof setInterval> | null = null;
 
     if (isRunning && !isPaused) {
       interval = setInterval(() => {
-        setElapsedSeconds(prev => {
-          const next = prev + 1;
-          if (next % 5 === 0) {
-            saveTimerState(true, false, next, breakSeconds);
-          }
-          return next;
-        });
+        const next = elapsedRef.current + 1;
+        elapsedRef.current = next;
+        setElapsedSeconds(next);
+        if (next % 5 === 0) {
+          saveTimerState(true, false, next, breakRef.current);
+        }
       }, 1000);
     } else if (isRunning && isPaused) {
       interval = setInterval(() => {
-        setBreakSeconds(prev => {
-          const next = prev + 1;
-          if (next % 5 === 0) {
-            saveTimerState(true, true, elapsedSeconds, next);
-          }
-          return next;
-        });
+        const next = breakRef.current + 1;
+        breakRef.current = next;
+        setBreakSeconds(next);
+        if (next % 5 === 0) {
+          saveTimerState(true, true, elapsedRef.current, next);
+        }
       }, 1000);
     }
 
-    return () => clearInterval(interval);
-  }, [isRunning, isPaused, breakSeconds, elapsedSeconds, taskCode, costCenter, project, taskDescription]);
-
-  const saveTimerState = (
-    running: boolean, 
-    paused: boolean, 
-    accumSecs: number, 
-    accumBreakSecs: number
-  ) => {
-    if (!running) {
-      saveActiveTimer(employee.id, null);
-      return;
-    }
-
-    const state: PjActiveTimerState = {
-      isRunning: running,
-      isPaused: paused,
-      taskCode,
-      costCenter,
-      project,
-      taskDescription,
-      startTimestamp: Date.now() - (accumSecs * 1000),
-      accumulatedSeconds: accumSecs,
-      pausedTimestamp: paused ? Date.now() : undefined,
-      accumulatedBreakSeconds: accumBreakSecs,
+    return () => {
+      if (interval) clearInterval(interval);
     };
-    saveActiveTimer(employee.id, state);
-  };
+  }, [isRunning, isPaused, employee.id]);
 
   // Formatação de Segundos para HH:MM:SS
   const formatTime = (secs: number) => {
@@ -290,7 +305,7 @@ export const PjTimesheetTracker: React.FC<PjTimesheetTrackerProps> = ({
       id: `tse-${Date.now()}`,
       taskCode: finalTaskCode,
       costCenter: finalCostCenter,
-      date: new Date().toISOString().slice(0, 10),
+      date: getTodayDateString(),
       project: project.trim() || 'Projeto Geral',
       taskDescription: taskDescription.trim() || 'Atividade executada no período',
       startTime: startClockTime || endClock,
@@ -344,11 +359,12 @@ export const PjTimesheetTracker: React.FC<PjTimesheetTrackerProps> = ({
       return;
     }
 
-    // Calcula duração líquida
+    // Calcula duração líquida (virada de meia-noite antes de descontar pausa)
     const [sh, sm] = manualStartTime.split(':').map(Number);
     const [eh, em] = manualEndTime.split(':').map(Number);
-    let totalMins = (eh * 60 + em) - (sh * 60 + sm) - Number(manualBreakMinutes || 0);
-    if (totalMins < 0) totalMins += 24 * 60;
+    let rawMins = (eh * 60 + em) - (sh * 60 + sm);
+    if (rawMins < 0) rawMins += 24 * 60;
+    const totalMins = Math.max(0, rawMins - Number(manualBreakMinutes || 0));
     const durHours = Number((Math.max(0.01, totalMins / 60)).toFixed(2));
 
     const validLinks = modalLinks
@@ -1082,8 +1098,9 @@ export const PjTimesheetTracker: React.FC<PjTimesheetTrackerProps> = ({
   function renderManualModal() {
     const [sh, sm] = manualStartTime.split(':').map(Number);
     const [eh, em] = manualEndTime.split(':').map(Number);
-    let totalMins = (eh * 60 + em) - (sh * 60 + sm) - Number(manualBreakMinutes || 0);
-    if (totalMins < 0) totalMins += 24 * 60;
+    let rawMins = (eh * 60 + em) - (sh * 60 + sm);
+    if (rawMins < 0) rawMins += 24 * 60;
+    const totalMins = Math.max(0, rawMins - Number(manualBreakMinutes || 0));
     const computedHours = Number((Math.max(0.01, totalMins / 60)).toFixed(2));
 
     return (

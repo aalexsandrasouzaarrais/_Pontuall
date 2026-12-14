@@ -11,11 +11,12 @@ import {
   Moon,
   Users,
   Briefcase,
+  BarChart3,
 } from 'lucide-react';
 import logoPainel from '@/assets/logo-painel.png';
 import logoColaboradorLight from '@/assets/logo-colaborador-light.png';
 
-export type ManagerTabId = 'escala' | 'orbit' | 'aprovacoes' | 'pj_entregas' | 'relatorios' | 'tarefas' | 'chat' | 'colaboradores';
+export type ManagerTabId = 'escala' | 'orbit' | 'dashboard' | 'aprovacoes' | 'pj_entregas' | 'relatorios' | 'tarefas' | 'chat' | 'colaboradores';
 
 interface SidebarItem {
   id: ManagerTabId;
@@ -73,6 +74,12 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
       label: 'Grade de Escalas',
       shortLabel: 'Escalas',
       icon: <CalendarRange className="w-5 h-5" />,
+    },
+    {
+      id: 'dashboard',
+      label: 'Dashboard & Gráficos',
+      shortLabel: 'Dashboard',
+      icon: <BarChart3 className="w-5 h-5" />,
     },
     {
       id: 'colaboradores',
@@ -144,13 +151,13 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
       {/* ── BARRA DE NAVEGAÇÃO MOBILE HORIZONTAL (Embaixo do Header) ── */}
       <nav
         aria-label="Navegação Mobile do Gestor"
-        className={`md:hidden w-full flex items-center justify-center px-3 py-1.5 border-b select-none shrink-0 z-40 transition-colors duration-200 ${
+        className={`md:hidden w-full flex items-center px-2 py-1.5 border-b select-none shrink-0 z-40 overflow-x-auto transition-colors duration-200 ${
           isLightTheme
             ? 'bg-white/95 border-slate-200/90 shadow-2xs backdrop-blur-md'
             : 'bg-[#0F1117]/95 border-[#222634] shadow-sm backdrop-blur-md'
         }`}
       >
-        <div className="flex items-center justify-around w-full max-w-md mx-auto py-0.5">
+        <div className="flex items-center justify-between sm:justify-around gap-1 w-max min-w-full max-w-lg mx-auto py-0.5">
           {navItems.map((item) => {
             const isActive = activeTab === item.id;
             return (
@@ -161,7 +168,7 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
                 aria-label={item.label}
                 title={item.label}
                 aria-current={isActive ? 'page' : undefined}
-                className={`relative flex items-center justify-center h-10 w-11 sm:w-13 rounded-2xl transition-all duration-200 cursor-pointer ${
+                className={`relative shrink-0 flex items-center justify-center h-10 w-11 sm:w-12 rounded-2xl transition-all duration-200 cursor-pointer ${
                   isActive
                     ? isLightTheme
                       ? 'bg-gradient-to-r from-[#96183C]/18 to-[#F89847]/18 text-[#96183C] shadow-xs'
@@ -200,7 +207,7 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
               onClick={onOpenNotifications}
               aria-label="Notificações"
               title="Notificações"
-              className={`relative flex items-center justify-center h-10 w-11 sm:w-13 rounded-2xl transition-all duration-200 cursor-pointer ${
+              className={`relative shrink-0 flex items-center justify-center h-10 w-11 sm:w-12 rounded-2xl transition-all duration-200 cursor-pointer ${
                 isLightTheme
                   ? 'text-slate-500 hover:text-[#96183C] hover:bg-slate-100'
                   : 'text-slate-400 hover:text-white hover:bg-white/5'
@@ -322,7 +329,7 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
               )}
 
               {/* Icon block */}
-              <div className="w-[68px] min-w-[68px] h-12 flex items-center justify-center relative flex-shrink-0">
+              <div className={`${isActuallyCollapsed ? 'w-full' : 'w-[44px] min-w-[44px]'} h-12 flex items-center justify-center relative flex-shrink-0`}>
                 <span
                   className={`transition-all duration-200 group-hover:scale-110 ${
                     isActive
@@ -338,7 +345,7 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
                 {/* Badge collapsed */}
                 {isActuallyCollapsed && item.badge !== undefined && (
                   <span
-                    className={`absolute top-2 right-3 min-w-[18px] h-[18px] px-1 bg-[#96183C] text-white rounded-full text-[10px] font-extrabold flex items-center justify-center border-2 shadow-sm ${
+                    className={`absolute top-2 right-2 min-w-[18px] h-[18px] px-1 bg-[#96183C] text-white rounded-full text-[10px] font-extrabold flex items-center justify-center border-2 shadow-sm ${
                       isLightTheme ? 'border-white' : 'border-[#0F1117]'
                     }`}
                   >
@@ -349,8 +356,8 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
 
               {/* Label expanded */}
               <span
-                className={`text-[13px] whitespace-nowrap overflow-hidden flex-1 pr-2 transition-all duration-300 ${
-                  isActuallyCollapsed ? 'opacity-0 -translate-x-2 pointer-events-none max-w-0' : 'opacity-100 translate-x-0'
+                className={`text-[13px] whitespace-nowrap overflow-hidden transition-all duration-300 ${
+                  isActuallyCollapsed ? 'w-0 max-w-0 opacity-0 -translate-x-2 pointer-events-none' : 'flex-1 pr-2 opacity-100 translate-x-0'
                 }`}
               >
                 {item.label}
@@ -398,12 +405,12 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
                 : 'text-slate-400 hover:text-white hover:bg-white/5'
             }`}
           >
-            <div className="w-[68px] min-w-[68px] h-11 flex items-center justify-center relative flex-shrink-0">
+            <div className={`${isActuallyCollapsed ? 'w-full' : 'w-[44px] min-w-[44px]'} h-11 flex items-center justify-center relative flex-shrink-0`}>
               <Bell className="w-5 h-5 transition-all duration-200 group-hover:scale-110" />
 
-              {unreadCount > 0 && (
+              {unreadCount > 0 && isActuallyCollapsed && (
                 <span
-                  className={`absolute top-1.5 right-3 min-w-[18px] h-[18px] px-1 bg-gradient-to-br from-[#96183C] to-[#F89847] text-white rounded-full text-[10px] font-extrabold flex items-center justify-center border-2 ${
+                  className={`absolute top-1.5 right-2 min-w-[18px] h-[18px] px-1 bg-gradient-to-br from-[#96183C] to-[#F89847] text-white rounded-full text-[10px] font-extrabold flex items-center justify-center border-2 ${
                     isLightTheme ? 'border-white' : 'border-[#0F1117]'
                   }`}
                 >
@@ -413,8 +420,8 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
             </div>
 
             <span
-              className={`text-[13px] whitespace-nowrap overflow-hidden flex-1 pr-2 transition-all duration-300 ${
-                isActuallyCollapsed ? 'opacity-0 -translate-x-2 pointer-events-none max-w-0' : 'opacity-100 translate-x-0'
+              className={`text-[13px] whitespace-nowrap overflow-hidden transition-all duration-300 ${
+                isActuallyCollapsed ? 'w-0 max-w-0 opacity-0 -translate-x-2 pointer-events-none' : 'flex-1 pr-2 opacity-100 translate-x-0'
               }`}
             >
               Notificações

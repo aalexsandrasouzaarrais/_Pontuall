@@ -2,6 +2,7 @@ import {
   applyCorsHeaders,
   checkRateLimit,
   authorizeManagerOrRh,
+  escapeLikePattern,
   getSupabaseAdmin,
   getMailTransporter,
   getSmtpUser,
@@ -10,6 +11,7 @@ import {
   isValidEmail,
   maskEmail,
   createPasswordResetToken,
+  safeParseJsonBody,
 } from './_security.js';
 
 export default async function handler(req, res) {
@@ -32,6 +34,15 @@ export default async function handler(req, res) {
     return res.status(auth.status).json({ success: false, message: auth.error });
   }
 
+  if (!auth.user?.companyId) {
+    return res.status(403).json({ success: false, message: 'Gestor sem organização vinculada.' });
+  }
+
+  const supabaseAdmin = getSupabaseAdmin();
+  if (!supabaseAdmin) {
+    return res.status(503).json({ success: false, message: 'Serviço indisponível no servidor.' });
+  }
+
   const transporter = getMailTransporter();
   const senderEmail = getSmtpUser();
   if (!transporter || !senderEmail) {
@@ -44,47 +55,50 @@ export default async function handler(req, res) {
   }
 
   try {
-    const body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
-    const { email, nome, matricula } = body;
+    const parsedBody = safeParseJsonBody(req);
+    if (!parsedBody.ok) {
+      return res.status(400).json({ success: false, message: parsedBody.error });
+    }
+    const { email } = parsedBody.data;
 
     if (!isValidEmail(email)) {
       return res.status(400).json({ success: false, message: 'E-mail do destinatário inválido ou não informado.' });
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const cleanNome = String(nome || 'Colaborador').trim().slice(0, 100);
-    const cleanMatricula = String(matricula || 'PNT-1000').trim().slice(0, 40);
 
-    // Localiza colaborador ativo no Supabase Admin para emitir token persistente de primeiro acesso
-    let resetLink = `${appUrl}/login`;
-    const supabaseAdmin = getSupabaseAdmin();
-    if (supabaseAdmin) {
-      let { data: colab } = await supabaseAdmin
+    // Localiza colaborador ativo no Supabase Admin para garantir escopo organizacional e dados autoritativos
+    let { data: colab } = await supabaseAdmin
+      .from('TAB_Colaborador')
+      .select('Idf_Colaborador, Nme_Colaborador, Cod_Matricula, Eml_Corporativo, Idf_Empresa')
+      .eq('Eml_Corporativo', cleanEmail)
+      .eq('Flg_Ativo', true)
+      .maybeSingle();
+
+    if (!colab) {
+      const escapedEmail = escapeLikePattern(cleanEmail);
+      const ilikeRes = await supabaseAdmin
         .from('TAB_Colaborador')
-        .select('Idf_Colaborador, Cod_Matricula, Idf_Empresa')
-        .eq('Eml_Corporativo', cleanEmail)
+        .select('Idf_Colaborador, Nme_Colaborador, Cod_Matricula, Eml_Corporativo, Idf_Empresa')
+        .ilike('Eml_Corporativo', escapedEmail)
         .eq('Flg_Ativo', true)
-        .maybeSingle();
-
-      if (!colab) {
-        const ilikeRes = await supabaseAdmin
-          .from('TAB_Colaborador')
-          .select('Idf_Colaborador, Cod_Matricula, Idf_Empresa')
-          .ilike('Eml_Corporativo', cleanEmail)
-          .eq('Flg_Ativo', true)
-          .maybeSingle();
-        colab = ilikeRes.data || null;
-      }
-
-      if (colab && auth.user?.companyId && colab.Idf_Empresa && colab.Idf_Empresa !== auth.user.companyId) {
-        return res.status(403).json({ success: false, message: 'Não é permitido enviar ativação para colaborador de outra organização.' });
-      }
-
-      if (colab) {
-        const rawToken = await createPasswordResetToken(colab.Idf_Colaborador, colab.Cod_Matricula || cleanMatricula);
-        resetLink = `${appUrl}/redefinir-senha?token=${encodeURIComponent(rawToken)}`;
-      }
+        .limit(5);
+      colab =
+        (ilikeRes.data || []).find((c) => String(c.Eml_Corporativo || '').trim().toLowerCase() === cleanEmail) || null;
     }
+
+    if (!colab) {
+      return res.status(404).json({ success: false, message: 'Colaborador ativo não encontrado nesta organização.' });
+    }
+
+    if (!colab.Idf_Empresa || colab.Idf_Empresa !== auth.user.companyId) {
+      return res.status(403).json({ success: false, message: 'Não é permitido enviar ativação para colaborador de outra organização.' });
+    }
+
+    const cleanNome = String(colab.Nme_Colaborador || 'Colaborador').trim().slice(0, 100);
+    const cleanMatricula = String(colab.Cod_Matricula || 'PNT-1000').trim().slice(0, 40);
+    const rawToken = await createPasswordResetToken(colab.Idf_Colaborador, cleanMatricula);
+    const resetLink = `${appUrl}/redefinir-senha?token=${encodeURIComponent(rawToken)}`;
 
     const safeNome = escapeHtml(cleanNome);
     const safeMatricula = escapeHtml(cleanMatricula);

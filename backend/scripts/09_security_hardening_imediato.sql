@@ -59,11 +59,13 @@ REVOKE ALL ON TABLE public."TAB_Password_Reset_Token" FROM PUBLIC, anon, authent
 GRANT ALL ON TABLE public."TAB_Password_Reset_Token" TO service_role;
 
 -- 4. Converte eventuais senhas ainda em texto puro na TAB_Colaborador para bcrypt (custo 12)
---    Não re-criptografa hashes já iniciados por '$2'.
+--    Não re-criptografa hashes já iniciados por '$2' nem sentinelas/strings vazias do OAuth.
 UPDATE public."TAB_Colaborador"
 SET "Des_Senha_Hash" = crypt("Des_Senha_Hash", gen_salt('bf', 12)),
     "Dta_Atualizacao" = TIMEZONE('utc', NOW())
 WHERE "Des_Senha_Hash" IS NOT NULL
+  AND TRIM("Des_Senha_Hash") <> ''
+  AND "Des_Senha_Hash" <> 'google_oauth_authenticated'
   AND "Des_Senha_Hash" NOT LIKE '$2%';
 
 -- 5. Segurança de Storage Buckets ('atestados' e 'documentos')

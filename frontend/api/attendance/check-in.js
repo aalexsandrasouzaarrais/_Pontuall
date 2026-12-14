@@ -6,6 +6,7 @@ import {
   getSaoPauloTimeHHMM,
   getSupabaseAdmin,
   isUuid,
+  safeParseJsonBody,
 } from '../auth/_security.js';
 
 const ALLOWED_PUNCH_TYPES = new Set([
@@ -57,8 +58,11 @@ export default async function handler(req, res) {
 
   try {
     const authUser = auth.user;
-    const body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
-    const { idf_turno, tpo_registro, num_latitude, num_longitude, des_endereco } = body;
+    const parsedBody = safeParseJsonBody(req);
+    if (!parsedBody.ok) {
+      return res.status(400).json({ error: parsedBody.error });
+    }
+    const { idf_turno, tpo_registro, num_latitude, num_longitude, des_endereco } = parsedBody.data;
 
     const serverNow = new Date();
     const serverTimestampIso = serverNow.toISOString();

@@ -47,12 +47,10 @@
   --tw-ring-color: var(--pontual-vinho) !important;
 }
 
-[class*="hover:bg-emerald"]:hover,
 [class*="hover:bg-purple"]:hover {
   background-color: var(--pontual-vinho) !important;
 }
 
-[class*="hover:text-emerald"]:hover,
 [class*="hover:text-purple"]:hover {
   color: var(--pontual-creme) !important;
 }

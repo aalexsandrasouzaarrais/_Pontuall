@@ -327,16 +327,25 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, externalFe
       }
 
       // 1. Contingência (matrícula ou ambiente sem endpoint server): busca sanitizada na tabela TAB_Colaborador
+      const escapeLike = (v: string) => v.replace(/[\\%_]/g, '\\$&');
       let query = supabase.from('TAB_Colaborador').select('*').eq('Flg_Ativo', true);
+      let matriculaCandidates: string[] = [];
 
       if (cleanInput.includes('@')) {
-        const quotedEmail = quotePostgrestValue(cleanInput.toLowerCase());
+        const quotedEmail = quotePostgrestValue(escapeLike(cleanInput.toLowerCase()));
         query = query.or(`Eml_Corporativo.ilike.${quotedEmail},Eml_Secundario.ilike.${quotedEmail}`);
       } else {
-        // Busca flexível por matrícula (ex: "3862" encontra "PNT-3862") com filtro sanitizado
-        const quotedLike = quotePostgrestValue(`%${cleanInput}%`);
-        const quotedExact = quotePostgrestValue(cleanInput);
-        query = query.or(`Cod_Matricula.ilike.${quotedLike},Cod_Matricula.ilike.${quotedExact}`);
+        // Busca exata por matrícula (aceita com ou sem prefixo PNT-/GST-/COL-/PJ-/MAT-, sem wildcard %...%)
+        matriculaCandidates = [cleanInput];
+        if (!cleanInput.includes('-') && /^[a-z0-9]{3,}$/i.test(cleanInput)) {
+          for (const prefix of ['PNT-', 'GST-', 'COL-', 'PJ-', 'MAT-']) {
+            matriculaCandidates.push(`${prefix}${cleanInput}`);
+          }
+        }
+        const orFilter = matriculaCandidates
+          .map((c) => `Cod_Matricula.ilike.${quotePostgrestValue(escapeLike(c))}`)
+          .join(',');
+        query = query.or(orFilter);
       }
 
       const { data: rows } = await query.limit(10);
@@ -344,23 +353,22 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, externalFe
       let matchedUser: any = null;
       if (rows && rows.length > 0) {
         const normInput = cleanInput.toLowerCase();
-        // Se houver mais de um registro correspondente, prioriza correspondência exata e registros que já atualizaram a senha
+        const candidateSet = new Set(matriculaCandidates.map((c) => c.toLowerCase()));
         const exactMatches = rows.filter((r: any) => {
           const eml = String(r.Eml_Corporativo || '').trim().toLowerCase();
           const sec = String(r.Eml_Secundario || '').trim().toLowerCase();
           const mat = String(r.Cod_Matricula || '').trim().toLowerCase();
-          return eml === normInput || sec === normInput || mat === normInput;
+          return (
+            eml === normInput ||
+            sec === normInput ||
+            mat === normInput ||
+            (candidateSet.size > 0 && candidateSet.has(mat))
+          );
         });
         const pool = exactMatches.length > 0 ? exactMatches : rows;
-        const withCustomPass = pool.find((r: any) => {
-          if (!r.Des_Senha_Hash || !r.Cod_Matricula) return false;
-          try {
-            return !bcrypt.compareSync(String(r.Cod_Matricula).trim(), r.Des_Senha_Hash);
-          } catch {
-            return false;
-          }
-        });
-        matchedUser = withCustomPass || pool[0];
+        matchedUser =
+          pool.find((r: any) => String(r.Cod_Matricula || '').trim().toLowerCase() === normInput) ||
+          pool[0];
       }
 
       // Se não encontrou no Supabase, busca nos gestores registrados localmente no navegador
