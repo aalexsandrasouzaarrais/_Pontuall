@@ -41,31 +41,84 @@ export interface CollaboratorContactRow {
 }
 
 let cachedTransporter: Transporter | null = null;
+let cachedSmtpKey = '';
+
+const RETRYABLE_SMTP_ERROR_CODES = new Set([
+  'ETIMEDOUT',
+  'ESOCKET',
+  'ECONNECTION',
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ETLS',
+]);
+
+export function cleanSmtpEnv(raw?: string | null): string {
+  const trimmed = String(raw ?? '').trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+export function resolveSmtpConfig() {
+  const user = cleanSmtpEnv(process.env.EMAIL_USER);
+  const rawPass = cleanSmtpEnv(process.env.EMAIL_PASS);
+  const host = cleanSmtpEnv(process.env.SMTP_HOST) || 'smtp.gmail.com';
+  const pass = host.toLowerCase().includes('gmail.com') ? rawPass.replace(/\s+/g, '') : rawPass;
+  const rawPort = cleanSmtpEnv(process.env.SMTP_PORT);
+  const explicitPort = rawPort ? Number(rawPort) : 0;
+  const port = Number.isFinite(explicitPort) && explicitPort > 0 ? explicitPort : 465;
+  const rawSecure = cleanSmtpEnv(process.env.SMTP_SECURE);
+  const secure = rawSecure !== '' ? rawSecure === 'true' : port === 465;
+  return { user, pass, host, port, secure, hasExplicitPort: Boolean(explicitPort) };
+}
+
+export function buildSmtpTransporter(config: {
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  pass: string;
+}): Transporter {
+  return nodemailer.createTransport({
+    host: config.host,
+    port: config.port,
+    secure: config.secure,
+    requireTLS: !config.secure,
+    auth: { user: config.user, pass: config.pass },
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
+    tls: {
+      rejectUnauthorized: true,
+      minVersion: 'TLSv1.2',
+    },
+  });
+}
+
+export function isRetryableSmtpError(err: any): boolean {
+  const code = String(err?.code || '').trim().toUpperCase();
+  if (RETRYABLE_SMTP_ERROR_CODES.has(code)) return true;
+  const msg = String(err?.message || '').toUpperCase();
+  return Array.from(RETRYABLE_SMTP_ERROR_CODES).some((c) => msg.includes(c));
+}
 
 export function getSmtpSender(): string {
-  return (process.env.EMAIL_USER || '').trim();
+  return cleanSmtpEnv(process.env.EMAIL_USER);
 }
 
 export function getMailTransporter(): Transporter | null {
-  const user = getSmtpSender();
-  const pass = (process.env.EMAIL_PASS || '').trim();
-  if (!user || !pass) return null;
+  const cfg = resolveSmtpConfig();
+  if (!cfg.user || !cfg.pass) return null;
 
-  if (!cachedTransporter) {
-    const host = process.env.SMTP_HOST || 'smtp.gmail.com';
-    const port = Number(process.env.SMTP_PORT) || 465;
-    const secure = process.env.SMTP_SECURE !== undefined ? process.env.SMTP_SECURE === 'true' : true;
-
-    cachedTransporter = nodemailer.createTransport({
-      host,
-      port,
-      secure,
-      auth: { user, pass },
-      tls: {
-        rejectUnauthorized: true,
-        minVersion: 'TLSv1.2',
-      },
-    });
+  const key = `${cfg.host}:${cfg.port}:${cfg.secure}:${cfg.user}`;
+  if (!cachedTransporter || cachedSmtpKey !== key) {
+    cachedTransporter = buildSmtpTransporter(cfg);
+    cachedSmtpKey = key;
   }
 
   return cachedTransporter;
@@ -500,47 +553,172 @@ export interface EmailBatchStats {
   reason?: string;
 }
 
+export function describeSmtpFailure(err: any): {
+  errorCode: string;
+  errorMessage: string;
+} {
+  const code = String(err?.code || '').trim().toUpperCase();
+  const responseCode = err?.responseCode ? String(err.responseCode).trim() : '';
+  const rawResp = String(err?.response || err?.message || '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const combined = [code, responseCode, rawResp].filter(Boolean).join(' ');
+  const scrubbedDetail = rawResp
+    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[e-mail]')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 110);
+
+  if (
+    /5\.4\.5|daily\s+(user\s+)?sending\s+(limit|quota)|sending\s+limit\s+exceeded|too\s+many\s+messages/i.test(
+      combined
+    )
+  ) {
+    return {
+      errorCode: responseCode === '550' || /5\.4\.5/.test(combined) ? '550 5.4.5' : code || responseCode || 'SMTP_DAILY_LIMIT',
+      errorMessage:
+        'Limite diário de envios da conta SMTP/Gmail atingido (550 5.4.5). Aguarde o reset de 24h ou configure outro remetente/provedor SMTP.',
+    };
+  }
+
+  if (
+    code === 'EAUTH' ||
+    responseCode === '535' ||
+    /5\.7\.8|invalid login|username and password not accepted|authentication failed/i.test(combined)
+  ) {
+    return {
+      errorCode: code || responseCode || 'EAUTH',
+      errorMessage:
+        'Autenticação SMTP recusada (535/EAUTH). Verifique EMAIL_USER e a Senha de App em EMAIL_PASS.',
+    };
+  }
+
+  if (isRetryableSmtpError(err)) {
+    const netTag = code || 'NETWORK';
+    return {
+      errorCode: netTag,
+      errorMessage: `Não foi possível conectar ao servidor SMTP (${netTag}). Verifique SMTP_HOST, SMTP_PORT e conectividade.`,
+    };
+  }
+
+  if (code === 'EENVELOPE' || ['501', '550', '551', '553'].includes(responseCode)) {
+    const tag = [code, responseCode].filter(Boolean).join(' ') || 'EENVELOPE';
+    return {
+      errorCode: tag,
+      errorMessage: `Envelope SMTP recusado (${tag})${
+        scrubbedDetail ? `: ${scrubbedDetail}` : '. Verifique remetente EMAIL_USER e destinatários.'
+      }`,
+    };
+  }
+
+  const tag = [code, responseCode].filter(Boolean).join(' ') || 'SMTP_ERROR';
+  return {
+    errorCode: tag,
+    errorMessage: `Falha ao enviar e-mail pelo SMTP (${tag}${scrubbedDetail ? `: ${scrubbedDetail}` : ''}).`,
+  };
+}
+
 export async function sendMailSafe(params: {
   to: string | string[];
   bcc?: string[];
   subject: string;
   text: string;
   html: string;
-}): Promise<{ sent: boolean; simulated: boolean; messageId?: string; errorCode?: string }> {
+}): Promise<{
+  sent: boolean;
+  simulated: boolean;
+  messageId?: string;
+  errorCode?: string;
+  errorMessage?: string;
+}> {
   const transporter = getMailTransporter();
   const sender = getSmtpSender();
   if (!transporter || !sender) {
-    return { sent: false, simulated: true, errorCode: 'SMTP_NOT_CONFIGURED' };
+    return {
+      sent: false,
+      simulated: true,
+      errorCode: 'SMTP_NOT_CONFIGURED',
+      errorMessage: 'Variáveis SMTP (EMAIL_USER / EMAIL_PASS) não configuradas no servidor.',
+    };
   }
 
+  if (!isValidEmail(sender)) {
+    return {
+      sent: false,
+      simulated: false,
+      errorCode: 'INVALID_SMTP_USER',
+      errorMessage: 'Variável EMAIL_USER não contém um endereço de e-mail válido.',
+    };
+  }
+
+  const toList = Array.from(
+    new Set(
+      (Array.isArray(params.to) ? params.to : [params.to])
+        .map((e) => String(e || '').trim())
+        .filter((e) => isValidEmail(e))
+    )
+  );
+  const bccList = Array.from(
+    new Set(
+      (params.bcc || [])
+        .map((e) => String(e || '').trim())
+        .filter((e) => isValidEmail(e))
+    )
+  );
+  if (toList.length === 0 && bccList.length === 0) {
+    return {
+      sent: false,
+      simulated: false,
+      errorCode: 'NO_VALID_RECIPIENT',
+      errorMessage: 'Nenhum destinatário possui e-mail válido cadastrado.',
+    };
+  }
+
+  const mailOptions = {
+    from: `"Pontual Gestão de Pessoas" <${sender}>`,
+    replyTo: `"Suporte Pontual" <${sender}>`,
+    to: toList.length > 0 ? toList.join(', ') : sender,
+    ...(bccList.length > 0 ? { bcc: bccList.join(', ') } : {}),
+    subject: params.subject,
+    text: params.text,
+    html: params.html,
+  };
+
   try {
-    const toList = (Array.isArray(params.to) ? params.to : [params.to]).filter((e) =>
-      isValidEmail(e)
-    );
-    const bccList = (params.bcc || []).filter((e) => isValidEmail(e));
-    if (toList.length === 0 && bccList.length === 0) {
-      return { sent: false, simulated: false, errorCode: 'NO_VALID_RECIPIENT' };
-    }
-
-    const info = await transporter.sendMail({
-      from: `"Pontual Gestão de Pessoas" <${sender}>`,
-      replyTo: `"Suporte Pontual" <${sender}>`,
-      to: toList.length > 0 ? toList.join(', ') : sender,
-      ...(bccList.length > 0 ? { bcc: bccList.join(', ') } : {}),
-      subject: params.subject,
-      text: params.text,
-      html: params.html,
-    });
-
+    const info = await transporter.sendMail(mailOptions);
     return { sent: true, simulated: false, messageId: info.messageId };
   } catch (err: any) {
-    const errorCode = String(err?.code || err?.responseCode || err?.message || 'SMTP_ERROR').slice(0, 80);
+    const cfg = resolveSmtpConfig();
+    if (!cfg.hasExplicitPort && cfg.port === 465 && isRetryableSmtpError(err)) {
+      cachedTransporter = null;
+      cachedSmtpKey = '';
+      try {
+        const fallbackTransporter = buildSmtpTransporter({
+          host: cfg.host,
+          port: 587,
+          secure: false,
+          user: cfg.user,
+          pass: cfg.pass,
+        });
+        const info = await fallbackTransporter.sendMail(mailOptions);
+        cachedTransporter = fallbackTransporter;
+        cachedSmtpKey = `${cfg.host}:587:false:${cfg.user}`;
+        return { sent: true, simulated: false, messageId: info.messageId };
+      } catch (fallbackErr: any) {
+        err = fallbackErr;
+      }
+    }
+
+    const { errorCode, errorMessage } = describeSmtpFailure(err);
     console.warn(
       '[TrainingMail] Falha ao enviar e-mail:',
-      maskEmail(Array.isArray(params.to) ? params.to[0] : params.to),
+      maskEmail(toList[0] || bccList[0] || sender),
       errorCode
     );
-    return { sent: false, simulated: false, errorCode };
+    return { sent: false, simulated: false, errorCode, errorMessage };
   }
 }
 
@@ -561,6 +739,7 @@ export async function sendMailBatchTracked(
   let failed = 0;
   let simulated = false;
   let firstErrorCode = '';
+  let firstErrorMessage = '';
 
   for (const msg of messages) {
     const res = await sendMailSafe(msg);
@@ -570,6 +749,7 @@ export async function sendMailBatchTracked(
       failed += 1;
       if (res.simulated) simulated = true;
       if (!firstErrorCode && res.errorCode) firstErrorCode = res.errorCode;
+      if (!firstErrorMessage && res.errorMessage) firstErrorMessage = res.errorMessage;
     }
   }
 
@@ -577,9 +757,12 @@ export async function sendMailBatchTracked(
   if (sent === 0) {
     reason = simulated
       ? 'Variáveis SMTP (EMAIL_USER / EMAIL_PASS) não configuradas no servidor.'
-      : `Falha ao enviar e-mail pelo SMTP${firstErrorCode ? ` (${firstErrorCode})` : ''}. Verifique Senha de App e provedor.`;
+      : firstErrorMessage ||
+        `Falha ao enviar e-mail pelo SMTP${firstErrorCode ? ` (${firstErrorCode})` : ''}. Verifique Senha de App e provedor.`;
   } else if (failed > 0) {
-    reason = `${sent} e-mail(s) enviado(s); ${failed} falha(s)${firstErrorCode ? ` (${firstErrorCode})` : ''}.`;
+    reason = `${sent} e-mail(s) enviado(s); ${failed} falha(s)${
+      firstErrorMessage ? `: ${firstErrorMessage}` : firstErrorCode ? ` (${firstErrorCode})` : ''
+    }`;
   }
 
   return {

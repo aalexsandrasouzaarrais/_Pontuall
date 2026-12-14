@@ -140,17 +140,25 @@ export const TrainingDispatchControls: React.FC<TrainingDispatchControlsProps> =
       setCustomNote('');
       const emailMissed =
         selectedChannels.includes('email') && res.emailStats && res.emailStats.sent === 0;
+      const emailPartial =
+        selectedChannels.includes('email') &&
+        res.emailStats &&
+        res.emailStats.sent > 0 &&
+        res.emailStats.failed > 0;
 
       showPolishedToast({
         title: emailMissed
           ? 'Divulgado no sistema (E-mail não enviado)'
+          : emailPartial
+          ? 'Divulgado com falha parcial no e-mail'
           : hasPreviousDispatch
           ? 'Re-envio realizado com sucesso'
           : 'Turma divulgada!',
-        description: emailMissed
-          ? `${res.message || previewCopy.seatsSummary}`
-          : `${res.message || previewCopy.seatsSummary} (${res.recipientCount} destinatário(s)).`,
-        rimVariant: emailMissed ? 'default' : 'success',
+        description:
+          emailMissed || emailPartial
+            ? `${res.message || res.emailStats?.reason || previewCopy.seatsSummary}`
+            : `${res.message || previewCopy.seatsSummary} (${res.recipientCount} destinatário(s)).`,
+        rimVariant: emailMissed || emailPartial ? 'default' : 'success',
       });
     } finally {
       setIsSending(false);

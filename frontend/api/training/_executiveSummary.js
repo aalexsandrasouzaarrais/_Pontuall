@@ -97,14 +97,35 @@ export default async function handler(req, res) {
       html: mail.html,
     });
 
+    if (sendRes.simulated) {
+      return res.status(200).json({
+        ok: true,
+        sent: false,
+        simulated: true,
+        recipientCount: recipients.length,
+        message: 'SMTP não configurado neste servidor — resumo executivo validado em modo de simulação.',
+      });
+    }
+
+    if (!sendRes.sent) {
+      return res.status(200).json({
+        ok: false,
+        sent: false,
+        simulated: false,
+        recipientCount: recipients.length,
+        errorCode: sendRes.errorCode,
+        error:
+          sendRes.errorMessage ||
+          `Falha ao enviar e-mail pelo SMTP${sendRes.errorCode ? ` (${sendRes.errorCode})` : ''}.`,
+      });
+    }
+
     return res.status(200).json({
       ok: true,
-      sent: sendRes.sent,
-      simulated: sendRes.simulated,
+      sent: true,
+      simulated: false,
       recipientCount: recipients.length,
-      message: sendRes.simulated
-        ? 'SMTP não configurado neste servidor — resumo executivo validado em modo de simulação.'
-        : `Relatório executivo enviado para ${recipients.length} destinatário(s).`,
+      message: `Relatório executivo enviado para ${recipients.length} destinatário(s).`,
     });
   } catch (err) {
     console.error('[api/training/executive-summary] Erro:', String(err?.message || 'Erro').slice(0, 150));
