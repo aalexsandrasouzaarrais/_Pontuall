@@ -6,7 +6,6 @@ import {
   Clock,
   ExternalLink,
   GraduationCap,
-  History,
   MapPin,
   Search,
   ShieldAlert,
@@ -50,7 +49,7 @@ interface EmployeeTrainingViewProps {
   onOpenCalendar?: () => void;
 }
 
-type FilterMode = 'all' | 'mine' | 'mandatory' | 'meet_ao_vivo' | 'presencial' | 'history';
+type FilterMode = 'all' | 'mine' | 'mandatory' | 'meet_ao_vivo' | 'presencial';
 
 const STATUS_BADGE_MAP: Record<EnrollmentStatus, { label: string; dark: string; light: string }> = {
   pendente_lider: {
@@ -172,16 +171,14 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
   );
 
   const hasMandatoryTrainings = useMemo(
-    () => activeEmployeeTrainings.some((t) => t.isMandatory),
-    [activeEmployeeTrainings]
+    () => partitionedTrainings.main.some((t) => t.isMandatory),
+    [partitionedTrainings.main]
   );
 
   const filteredTrainings = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const baseList =
-      filterMode === 'history'
-        ? partitionedTrainings.past
-        : filterMode === 'mine'
+      filterMode === 'mine'
         ? [...partitionedTrainings.inTime, ...partitionedTrainings.past]
         : partitionedTrainings.main;
 
@@ -483,13 +480,6 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
               ...(hasMandatoryTrainings ? [{ id: 'mandatory' as FilterMode, label: 'Obrigatórios' }] : []),
               { id: 'meet_ao_vivo', label: 'Google Meet' },
               { id: 'presencial', label: 'Presencial' },
-              {
-                id: 'history',
-                label:
-                  partitionedTrainings.past.length > 0
-                    ? `Histórico (${partitionedTrainings.past.length})`
-                    : 'Histórico',
-              },
             ] as { id: FilterMode; label: string }[]
           ).map((f) => {
             const active = filterMode === f.id;
@@ -498,7 +488,7 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
                 key={f.id}
                 type="button"
                 onClick={() => setFilterMode(f.id)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                   active
                     ? 'bg-[#9F243C] text-white shadow-md shadow-[#9F243C]/25'
                     : isDark
@@ -506,8 +496,7 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {f.id === 'history' && <History className="w-3.5 h-3.5" />}
-                <span>{f.label}</span>
+                {f.label}
               </button>
             );
           })}
@@ -875,28 +864,6 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
           })}
         </div>
       )}
-
-      {!loading &&
-        filterMode !== 'history' &&
-        filterMode !== 'mine' &&
-        partitionedTrainings.archivedPastCount > 0 && (
-          <div
-            className={`rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs ${cardBg}`}
-          >
-            <span className="opacity-80">
-              Exibindo os treinamentos no prazo e os 2 encerrados mais recentes.{' '}
-              <strong>Ver mais {partitionedTrainings.archivedPastCount} treinamento(s) anterior(es)</strong> no Histórico.
-            </span>
-            <button
-              type="button"
-              onClick={() => setFilterMode('history')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-[#9F243C] hover:bg-[#881d32] text-white cursor-pointer"
-            >
-              <History className="w-3.5 h-3.5" />
-              <span>Abrir Histórico</span>
-            </button>
-          </div>
-        )}
 
       {/* Modal de Cancelamento Antecipado com Justificativa */}
       {cancelTarget && (
