@@ -17,7 +17,11 @@ import type {
   TrainingEmailStats,
   TrainingNotificationResponse,
 } from '../types/trainingDispatchAnalytics';
-import { buildTrainingDispatchCopy, evaluateDispatchEligibility } from '../domain/dispatchRules';
+import {
+  buildTrainingDispatchCopy,
+  evaluateDispatchEligibility,
+  isPendingAcknowledgmentVisible,
+} from '../domain/dispatchRules';
 
 function isUuid(value?: string | null): boolean {
   if (!value) return false;
@@ -336,7 +340,8 @@ export interface PendingAcknowledgmentItem {
 
 export async function getPendingAcknowledgmentsForEmployeeSupabase(
   employeeId?: string | null,
-  companyId?: string | null
+  companyId?: string | null,
+  now: Date = new Date()
 ): Promise<{ tablesReady: boolean; items: PendingAcknowledgmentItem[] }> {
   if (!employeeId || !isUuid(employeeId)) {
     return { tablesReady: false, items: [] };
@@ -348,7 +353,7 @@ export async function getPendingAcknowledgmentsForEmployeeSupabase(
       .select('*')
       .eq('Idf_Colaborador', employeeId)
       .eq('Flg_Ciente_Colaborador', false)
-      .in('Tpo_Status', ['confirmado', 'presente'])
+      .eq('Tpo_Status', 'confirmado')
       .order('Dta_Inscricao', { ascending: false });
 
     if (companyId && isUuid(companyId)) {
@@ -400,9 +405,10 @@ export async function getPendingAcknowledgmentsForEmployeeSupabase(
     const items: PendingAcknowledgmentItem[] = [];
     for (const row of enrollRows) {
       const training = trainingMap.get(row.Idf_Treinamento);
-      if (!training || !training.active || training.status === 'cancelado') continue;
+      const enrollment = mapRowToEnrollment(row);
+      if (!training || !isPendingAcknowledgmentVisible(training, enrollment, now)) continue;
       items.push({
-        enrollment: mapRowToEnrollment(row),
+        enrollment,
         training,
         enrolledByName: row.Idf_Inscrito_Por ? enrollerNameMap.get(row.Idf_Inscrito_Por) : undefined,
       });
@@ -691,7 +697,7 @@ export async function notifyEnrollmentRequested(params: {
       targetLeaders.map((leaderId) => ({
         Idf_Colaborador_Destino: leaderId,
         Titulo_Notificacao: `📋 Aprovação de Treinamento: ${params.employee.name}`.slice(0, 150),
-        Des_Mensagem: `${params.employee.name} solicitou inscrição em "${params.training.title}" (${params.training.program}). Acesse para aprovar ou reprovar com justificativa.`,
+        Des_Mensagem: `${params.employee.name} solicitou inscrição em "${params.training.title}". Acesse para aprovar ou reprovar com justificativa.`,
         Tpo_Notificacao: 'training',
         Flg_Lida: false,
         Flg_Acao_Requerida: true,
@@ -855,7 +861,7 @@ export async function notifyDirectEnrollment(params: {
         validIds.map((empId) => ({
           Idf_Colaborador_Destino: empId,
           Titulo_Notificacao: `📌 Você foi inscrito(a): ${params.training.title}`.slice(0, 150),
-          Des_Mensagem: `${actorName} inscreveu você em "${params.training.title}" (${params.training.program}). ${whereInfo}. Clique em "Confirmar ciência".`,
+          Des_Mensagem: `${actorName} inscreveu você em "${params.training.title}". ${whereInfo}. Clique em "Confirmar ciência".`,
           Tpo_Notificacao: 'training',
           Flg_Lida: false,
           Flg_Acao_Requerida: true,
@@ -879,7 +885,7 @@ export async function notifyDirectEnrollment(params: {
                 sender_name: actorName,
                 sender_role: params.actor!.role || 'Gestor',
                 sender_avatar: params.actor!.avatar || '',
-                text: `📌 Olá, ${target.name}! ${actorName} inscreveu você em "${params.training.title}" (${params.training.program}). ${whereInfo}. Acesse o Pontuall para confirmar ciência.`,
+                text: `📌 Olá, ${target.name}! ${actorName} inscreveu você em "${params.training.title}". ${whereInfo}. Acesse o Pontuall para confirmar ciência.`,
                 channel: directChannel,
                 recipient_id: target.id,
               });

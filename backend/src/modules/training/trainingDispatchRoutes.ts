@@ -284,7 +284,8 @@ trainingDispatchRoutes.post(
                 simulated: Boolean(bccRes.simulated),
                 reason: bccRes.simulated
                   ? 'Variáveis SMTP (EMAIL_USER / EMAIL_PASS) não configuradas no servidor.'
-                  : `Falha ao enviar e-mail pelo SMTP${bccRes.errorCode ? ` (${bccRes.errorCode})` : ''}.`,
+                  : bccRes.errorMessage ||
+                    `Falha ao enviar e-mail pelo SMTP${bccRes.errorCode ? ` (${bccRes.errorCode})` : ''}.`,
               };
         }
 
@@ -335,6 +336,8 @@ trainingDispatchRoutes.post(
         message:
           emailStats && emailStats.sent === 0 && emailStats.reason
             ? `Divulgação enviada (${copy.seatsSummary}), mas o e-mail não foi disparado: ${emailStats.reason}`
+            : emailStats && emailStats.failed > 0 && emailStats.reason
+            ? `Divulgação enviada (${copy.seatsSummary}), mas com aviso no e-mail: ${emailStats.reason}`
             : `Divulgação enviada (${copy.seatsSummary}).`,
       });
     } catch (err: any) {
@@ -413,7 +416,7 @@ trainingDispatchRoutes.post(
         const empName = empRow?.Nme_Colaborador || actorRow?.Nme_Colaborador || 'Colaborador(a)';
         const whenStr = formatDateTimePtBr(training.Dta_Inicio);
         const title = `📋 Aprovação de Treinamento: ${empName}`;
-        const message = `${empName} solicitou inscrição em "${training.Nme_Titulo}" (${training.Tpo_Programa}) para ${whenStr}. Acesse para aprovar ou reprovar com justificativa.`;
+        const message = `${empName} solicitou inscrição em "${training.Nme_Titulo}" para ${whenStr}. Acesse para aprovar ou reprovar com justificativa.`;
 
         await insertNotificationsBatch({
           recipientIds: leaders.map((l) => l.Idf_Colaborador),
@@ -534,7 +537,7 @@ trainingDispatchRoutes.post(
                   badge: isApproved ? 'Inscrição Confirmada' : 'Decisão do Líder',
                   bodyParagraphs: isApproved
                     ? [
-                        `${leaderName} aprovou sua participação no treinamento ao vivo "${training.Nme_Titulo}" (${training.Tpo_Programa}).`,
+                        `${leaderName} aprovou sua participação no treinamento "${training.Nme_Titulo}".`,
                         training.Tpo_Modalidade === 'meet_ao_vivo'
                           ? `O turno de treinamento já aparece na sua escala do calendário com o link de acesso ao Google Meet${meetSafe ? ` (${meetSafe})` : ''}.`
                           : `O compromisso presencial já está na sua escala do calendário (${training.Des_Local || 'local a confirmar'}).`,
@@ -626,7 +629,7 @@ trainingDispatchRoutes.post(
             : `Local presencial: ${training.Des_Local || 'A confirmar'}`;
 
         const pushTitle = `📌 Você foi inscrito(a): ${training.Nme_Titulo}`;
-        const pushMessage = `${actorName} inscreveu você no treinamento [${training.Tpo_Programa}] em ${whenStr}. ${locationOrMeet}. Acesse o Pontuall e clique em "Confirmar ciência".`;
+        const pushMessage = `${actorName} inscreveu você no treinamento "${training.Nme_Titulo}" em ${whenStr}. ${locationOrMeet}. Acesse o Pontuall e clique em "Confirmar ciência".`;
 
         await insertNotificationsBatch({
           recipientIds: targets.map((t) => t.Idf_Colaborador),
@@ -645,7 +648,7 @@ trainingDispatchRoutes.post(
         await Promise.allSettled(
           targets.map(async (target) => {
             const directText = [
-              `📌 Olá, ${target.Nme_Colaborador}! ${actorName} realizou sua inscrição no treinamento ao vivo "${training.Nme_Titulo}" (${training.Tpo_Programa}).`,
+              `📌 Olá, ${target.Nme_Colaborador}! ${actorName} realizou sua inscrição no treinamento "${training.Nme_Titulo}".`,
               `🗓️ Data/Hora: ${whenStr}`,
               `📍 ${locationOrMeet}`,
               `✅ Acesse o Pontuall e clique em "Confirmar ciência" (a turma já está no seu calendário de escalas).`,
@@ -668,7 +671,7 @@ trainingDispatchRoutes.post(
                 headline: `${actorName} inscreveu você em um treinamento ao vivo`,
                 badge: 'Inscrição Realizada • Confirmar Ciência',
                 bodyParagraphs: [
-                  `Você foi inscrito(a) por ${actorName} na turma "${training.Nme_Titulo}" (${training.Tpo_Programa}).`,
+                  `Você foi inscrito(a) por ${actorName} na turma "${training.Nme_Titulo}".`,
                   `O compromisso já foi adicionado à sua escala no calendário. Acesse o Pontuall e clique em "Confirmar ciência" para confirmar que recebeu o aviso.`,
                 ],
                 training,
@@ -869,14 +872,37 @@ trainingDispatchRoutes.post(
         html: mail.html,
       });
 
+      if (sendRes.simulated) {
+        res.status(200).json({
+          ok: true,
+          sent: false,
+          simulated: true,
+          recipientCount: recipients.length,
+          message: 'SMTP não configurado neste servidor — resumo executivo validado em modo de simulação.',
+        });
+        return;
+      }
+
+      if (!sendRes.sent) {
+        res.status(200).json({
+          ok: false,
+          sent: false,
+          simulated: false,
+          recipientCount: recipients.length,
+          errorCode: sendRes.errorCode,
+          error:
+            sendRes.errorMessage ||
+            `Falha ao enviar e-mail pelo SMTP${sendRes.errorCode ? ` (${sendRes.errorCode})` : ''}.`,
+        });
+        return;
+      }
+
       res.status(200).json({
         ok: true,
-        sent: sendRes.sent,
-        simulated: sendRes.simulated,
+        sent: true,
+        simulated: false,
         recipientCount: recipients.length,
-        message: sendRes.simulated
-          ? 'SMTP não configurado neste servidor — resumo executivo validado em modo de simulação.'
-          : `Relatório executivo enviado para ${recipients.length} destinatário(s).`,
+        message: `Relatório executivo enviado para ${recipients.length} destinatário(s).`,
       });
     } catch (err: any) {
       console.error('[trainingDispatchRoutes] Erro em /executive-summary:', err?.message || err);

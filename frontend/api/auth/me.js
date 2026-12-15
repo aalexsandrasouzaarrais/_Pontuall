@@ -1,4 +1,12 @@
-import { applyCorsHeaders, authenticateRequest, getSupabaseAdmin } from './_security.js';
+import {
+  SESSION_REMEMBER_TTL_SECONDS,
+  SESSION_RENEW_THRESHOLD_SECONDS,
+  applyCorsHeaders,
+  authenticateRequest,
+  getSupabaseAdmin,
+  setSessionCookie,
+  signHs256Jwt,
+} from './_security.js';
 
 export default async function handler(req, res) {
   applyCorsHeaders(req, res, 'GET,OPTIONS');
@@ -43,8 +51,45 @@ export default async function handler(req, res) {
       companyCnpj = emp?.Num_CNPJ;
     }
 
+    let gestorIds = [];
+    if (usuario.Tpo_Perfil === 'colaborador') {
+      const { data: vinculos } = await supabaseAdmin
+        .from('TAB_Gestor_Colaborador')
+        .select('Idf_Gestor')
+        .eq('Idf_Colaborador', usuario.Idf_Colaborador);
+      if (vinculos) {
+        gestorIds = vinculos.map((v) => v.Idf_Gestor);
+      }
+    }
+
+    const rememberMe = Boolean(auth.user.rememberMe);
+    let refreshedToken = undefined;
+
+    if (rememberMe) {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const remainingSec = typeof auth.user.exp === 'number' ? auth.user.exp - nowSec : 0;
+      if (remainingSec < SESSION_RENEW_THRESHOLD_SECONDS || auth.user.authSource === 'cookie') {
+        refreshedToken = signHs256Jwt(
+          {
+            sub: usuario.Idf_Colaborador,
+            email: usuario.Eml_Corporativo,
+            perfil: usuario.Tpo_Perfil,
+            isMasterManager: Boolean(usuario.Flg_Gestor_Master),
+            companyId: usuario.Idf_Empresa || null,
+            rememberMe: true,
+          },
+          SESSION_REMEMBER_TTL_SECONDS
+        );
+        if (refreshedToken) {
+          setSessionCookie(req, res, refreshedToken, SESSION_REMEMBER_TTL_SECONDS, { persistent: true });
+        }
+      }
+    }
+
     return res.status(200).json({
       success: true,
+      rememberMe,
+      ...(refreshedToken ? { token: refreshedToken } : {}),
       colaborador: {
         id: usuario.Idf_Colaborador,
         matricula: usuario.Cod_Matricula,
@@ -58,6 +103,7 @@ export default async function handler(req, res) {
         companyId: usuario.Idf_Empresa,
         companyCnpj,
         isMasterManager: Boolean(usuario.Flg_Gestor_Master),
+        managerIds: gestorIds,
       },
     });
   } catch {

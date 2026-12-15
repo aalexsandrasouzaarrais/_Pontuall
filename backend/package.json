@@ -16,7 +16,8 @@
     "express": "^4.21.2",
     "express-rate-limit": "^8.7.5",
     "helmet": "^8.3.0",
-    "nodemailer": "^10.0.15"
+    "nodemailer": "^10.0.15",
+    "web-push": "^4.0.0"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
@@ -24,6 +25,7 @@
     "@types/express": "^5.0.0",
     "@types/node": "^22.13.9",
     "@types/nodemailer": "^8.0.2",
+    "@types/web-push": "^3.6.4",
     "tsx": "^4.19.3",
     "typescript": "^5.8.2"
   }

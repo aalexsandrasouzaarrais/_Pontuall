@@ -15,6 +15,10 @@ import { sanitizeSafeUrl } from '@/shared/utils/security';
 import { showPolishedToast } from '@/components/ui/halo-toast';
 import type { Training, TrainingEnrollment } from '../types/training';
 import {
+  getTrainingExpirationMs,
+  isPendingAcknowledgmentVisible,
+} from '../domain/dispatchRules';
+import {
   confirmEnrollmentAcknowledgment,
   getPendingAcknowledgmentsForEmployeeSupabase,
   notifyDirectEnrollment,
@@ -58,6 +62,10 @@ export const EmployeeAcknowledgmentCard: React.FC<EmployeeAcknowledgmentCardProp
         : '',
     [training.modality, training.meetUrl]
   );
+
+  if (!isPendingAcknowledgmentVisible(training, enrollment)) {
+    return null;
+  }
 
   const handleConfirm = async () => {
     if (submitting) return;
@@ -103,9 +111,6 @@ export const EmployeeAcknowledgmentCard: React.FC<EmployeeAcknowledgmentCardProp
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-[#96183C] text-white">
             <BellRing className="w-3 h-3" />
             <span>Inscrição pelo Líder / RH • Confirmar Ciência</span>
-          </span>
-          <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#F59242]/20 text-[#F59242]">
-            {training.program}
           </span>
           {training.isMandatory && (
             <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/20 text-rose-400">
@@ -185,12 +190,16 @@ export const EmployeePendingAcknowledgmentsBanner: React.FC<
   EmployeePendingAcknowledgmentsBannerProps
 > = ({ employee, isDark }) => {
   const [pendingItems, setPendingItems] = useState<PendingAcknowledgmentItem[]>([]);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const loadPending = useCallback(async () => {
     if (!employee?.id) return;
+    const now = new Date();
+    setNowMs(now.getTime());
     const res = await getPendingAcknowledgmentsForEmployeeSupabase(
       employee.id,
-      employee.companyId
+      employee.companyId,
+      now
     );
     if (res.tablesReady) {
       setPendingItems(res.items);
@@ -203,11 +212,56 @@ export const EmployeePendingAcknowledgmentsBanner: React.FC<
     loadPending();
   }, [loadPending]);
 
-  if (pendingItems.length === 0) return null;
+  const visibleItems = useMemo(() => {
+    const now = new Date(nowMs);
+    return pendingItems.filter((item) =>
+      isPendingAcknowledgmentVisible(item.training, item.enrollment, now)
+    );
+  }, [pendingItems, nowMs]);
+
+  useEffect(() => {
+    if (visibleItems.length === 0) return;
+
+    const refreshClock = () => setNowMs(Date.now());
+    // Limita o timeout a 60s para evitar overflow de 32 bits em datas distantes e recuperar após suspensão do sistema
+    let minDelayMs = 60_000;
+
+    for (const item of visibleItems) {
+      const expMs = getTrainingExpirationMs(item.training);
+      if (expMs !== null) {
+        const remaining = expMs - Date.now();
+        if (remaining <= 0) {
+          refreshClock();
+          return;
+        }
+        if (remaining + 250 < minDelayMs) {
+          minDelayMs = remaining + 250;
+        }
+      }
+    }
+
+    const timer = window.setTimeout(refreshClock, Math.max(250, minDelayMs));
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        refreshClock();
+      }
+    };
+
+    window.addEventListener('focus', refreshClock);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', refreshClock);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [visibleItems, nowMs]);
+
+  if (visibleItems.length === 0) return null;
 
   return (
     <div className="space-y-2.5">
-      {pendingItems.map((item) => (
+      {visibleItems.map((item) => (
         <EmployeeAcknowledgmentCard
           key={item.enrollment.id}
           enrollment={item.enrollment}
@@ -355,7 +409,7 @@ export const ManagerAcknowledgmentTracker: React.FC<ManagerAcknowledgmentTracker
           <option value="all">Todas as turmas ({trackedEnrollments.length})</option>
           {trainings.map((t) => (
             <option key={t.id} value={t.id}>
-              [{t.program}] {t.title}
+              {t.title}
             </option>
           ))}
         </select>

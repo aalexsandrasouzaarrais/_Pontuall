@@ -109,7 +109,7 @@ export default async function handler(req, res) {
         supabaseAdmin,
         recipientIds: leaders.map((l) => l.Idf_Colaborador),
         title: `📋 Aprovação de Treinamento: ${empName}`,
-        message: `${empName} solicitou inscrição em "${training.Nme_Titulo}" (${training.Tpo_Programa}) para ${whenStr}. Acesse para aprovar ou reprovar com justificativa.`,
+        message: `${empName} solicitou inscrição em "${training.Nme_Titulo}" para ${whenStr}. Acesse para aprovar ou reprovar com justificativa.`,
         actionRequired: true,
       });
 
@@ -216,7 +216,7 @@ export default async function handler(req, res) {
                 badge: isApproved ? 'Inscrição Confirmada' : 'Decisão do Líder',
                 bodyParagraphs: isApproved
                   ? [
-                      `${leaderName} aprovou sua participação no treinamento ao vivo "${training.Nme_Titulo}" (${training.Tpo_Programa}).`,
+                      `${leaderName} aprovou sua participação no treinamento "${training.Nme_Titulo}".`,
                       training.Tpo_Modalidade === 'meet_ao_vivo'
                         ? `O turno de treinamento já aparece na sua escala do calendário com o link de acesso ao Google Meet${meetSafe ? ` (${meetSafe})` : ''}.`
                         : `O compromisso presencial já está na sua escala do calendário (${training.Des_Local || 'local a confirmar'}).`,
@@ -306,7 +306,7 @@ export default async function handler(req, res) {
         supabaseAdmin,
         recipientIds: targets.map((t) => t.Idf_Colaborador),
         title: `📌 Você foi inscrito(a): ${training.Nme_Titulo}`,
-        message: `${actorName} inscreveu você no treinamento [${training.Tpo_Programa}] em ${whenStr}. ${locationOrMeet}. Acesse o Pontuall e clique em "Confirmar ciência".`,
+        message: `${actorName} inscreveu você no treinamento "${training.Nme_Titulo}" em ${whenStr}. ${locationOrMeet}. Acesse o Pontuall e clique em "Confirmar ciência".`,
         actionRequired: true,
       });
 
@@ -314,7 +314,7 @@ export default async function handler(req, res) {
       await Promise.allSettled(
         targets.map(async (target) => {
           const directText = [
-            `📌 Olá, ${target.Nme_Colaborador}! ${actorName} realizou sua inscrição no treinamento ao vivo "${training.Nme_Titulo}" (${training.Tpo_Programa}).`,
+            `📌 Olá, ${target.Nme_Colaborador}! ${actorName} realizou sua inscrição no treinamento "${training.Nme_Titulo}".`,
             `🗓️ Data/Hora: ${whenStr}`,
             `📍 ${locationOrMeet}`,
             '✅ Acesse o Pontuall e clique em "Confirmar ciência" (a turma já está no seu calendário de escalas).',
@@ -338,7 +338,7 @@ export default async function handler(req, res) {
               headline: `${actorName} inscreveu você em um treinamento ao vivo`,
               badge: 'Inscrição Realizada • Confirmar Ciência',
               bodyParagraphs: [
-                `Você foi inscrito(a) por ${actorName} na turma "${training.Nme_Titulo}" (${training.Tpo_Programa}).`,
+                `Você foi inscrito(a) por ${actorName} na turma "${training.Nme_Titulo}".`,
                 'O compromisso já foi adicionado à sua escala no calendário. Acesse o Pontuall e clique em "Confirmar ciência" para confirmar que recebeu o aviso.',
               ],
               training,

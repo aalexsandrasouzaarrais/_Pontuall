@@ -63,6 +63,9 @@ export function safeParseJsonBody(req) {
 }
 
 export const SESSION_COOKIE_NAME = 'pontual_session';
+export const SESSION_DEFAULT_TTL_SECONDS = 8 * 3600;
+export const SESSION_REMEMBER_TTL_SECONDS = 30 * 24 * 3600;
+export const SESSION_RENEW_THRESHOLD_SECONDS = 15 * 24 * 3600;
 const UUID_STRICT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isUuid(value) {
@@ -154,14 +157,19 @@ function appendSetCookie(res, cookieStr) {
   }
 }
 
-export function setSessionCookie(req, res, token, ttlSeconds = 8 * 3600) {
+export function setSessionCookie(req, res, token, ttlSeconds = SESSION_DEFAULT_TTL_SECONDS, options = {}) {
+  const persistent = Boolean(options?.persistent);
   const parts = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'HttpOnly',
     'Path=/',
     'SameSite=Lax',
-    `Max-Age=${Math.max(1, Math.floor(ttlSeconds))}`,
   ];
+  if (persistent) {
+    const safeTtl = Math.max(1, Math.floor(ttlSeconds));
+    parts.push(`Max-Age=${safeTtl}`);
+    parts.push(`Expires=${new Date(Date.now() + safeTtl * 1000).toUTCString()}`);
+  }
   if (isHttpsReq(req)) parts.push('Secure');
   appendSetCookie(res, parts.join('; '));
 }
@@ -278,29 +286,87 @@ export function getSupabaseAdmin() {
   });
 }
 
+let cachedSmtpKey = '';
+const RETRYABLE_SMTP_CODES = new Set([
+  'ETIMEDOUT',
+  'ESOCKET',
+  'ECONNECTION',
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ETLS',
+]);
+
+export function cleanSmtpEnv(raw) {
+  const trimmed = String(raw ?? '').trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+export function resolveSmtpConfig() {
+  const user = cleanSmtpEnv(process.env.EMAIL_USER);
+  const rawPass = cleanSmtpEnv(process.env.EMAIL_PASS);
+  const host = cleanSmtpEnv(process.env.SMTP_HOST) || 'smtp.gmail.com';
+  const pass = host.toLowerCase().includes('gmail.com') ? rawPass.replace(/\s+/g, '') : rawPass;
+  const rawPort = cleanSmtpEnv(process.env.SMTP_PORT);
+  const explicitPort = rawPort ? Number(rawPort) : 0;
+  const port = Number.isFinite(explicitPort) && explicitPort > 0 ? explicitPort : 465;
+  const rawSecure = cleanSmtpEnv(process.env.SMTP_SECURE);
+  const secure = rawSecure !== '' ? rawSecure === 'true' : port === 465;
+  return { user, pass, host, port, secure, hasExplicitPort: Boolean(explicitPort) };
+}
+
+export function buildSmtpTransporter({ host, port, secure, user, pass }) {
+  return nodemailer.createTransport({
+    host,
+    port,
+    secure,
+    requireTLS: !secure,
+    auth: { user, pass },
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
+    tls: {
+      rejectUnauthorized: true,
+      minVersion: 'TLSv1.2',
+    },
+  });
+}
+
+export function resetMailTransporter() {
+  cachedTransporter = null;
+  cachedSmtpKey = '';
+}
+
+export function cacheMailTransporter(transporter, key) {
+  cachedTransporter = transporter;
+  cachedSmtpKey = key;
+}
+
+export function isRetryableSmtpError(err) {
+  const code = String(err?.code || '').trim().toUpperCase();
+  if (RETRYABLE_SMTP_CODES.has(code)) return true;
+  const msg = String(err?.message || '').toUpperCase();
+  return Array.from(RETRYABLE_SMTP_CODES).some((c) => msg.includes(c));
+}
+
 export function getSmtpUser() {
-  return (process.env.EMAIL_USER || '').trim();
+  return cleanSmtpEnv(process.env.EMAIL_USER);
 }
 
 export function getMailTransporter() {
-  const user = getSmtpUser();
-  const pass = (process.env.EMAIL_PASS || '').trim();
-  if (!user || !pass) return null;
+  const cfg = resolveSmtpConfig();
+  if (!cfg.user || !cfg.pass) return null;
 
-  if (!cachedTransporter) {
-    const host = process.env.SMTP_HOST || 'smtp.gmail.com';
-    const port = Number(process.env.SMTP_PORT) || 465;
-    const secure = process.env.SMTP_SECURE !== undefined ? process.env.SMTP_SECURE === 'true' : true;
-    cachedTransporter = nodemailer.createTransport({
-      host,
-      port,
-      secure,
-      auth: { user, pass },
-      tls: {
-        rejectUnauthorized: true,
-        minVersion: 'TLSv1.2',
-      },
-    });
+  const key = `${cfg.host}:${cfg.port}:${cfg.secure}:${cfg.user}`;
+  if (!cachedTransporter || cachedSmtpKey !== key) {
+    cachedTransporter = buildSmtpTransporter(cfg);
+    cachedSmtpKey = key;
   }
   return cachedTransporter;
 }
@@ -327,7 +393,7 @@ function toBase64Url(bufOrStr) {
     .replace(/\//g, '_');
 }
 
-export function signHs256Jwt(payload, ttlSeconds = 8 * 3600) {
+export function signHs256Jwt(payload, ttlSeconds = SESSION_DEFAULT_TTL_SECONDS) {
   const secret = getJwtSecret();
   if (!secret) return null;
   const now = Math.floor(Date.now() / 1000);
@@ -369,91 +435,112 @@ export async function authenticateRequest(req) {
     const bearerToken = match?.[1]?.trim();
     const cookies = parseCookies(req.headers.cookie);
     const cookieToken = cookies[SESSION_COOKIE_NAME]?.trim();
-    const token = bearerToken || cookieToken;
-    if (!token) return { status: 401, error: 'Autenticação obrigatória.' };
+
+    const candidates = [];
+    if (bearerToken) candidates.push({ token: bearerToken, source: 'bearer' });
+    if (cookieToken && cookieToken !== bearerToken) {
+      candidates.push({ token: cookieToken, source: 'cookie' });
+    }
+    if (candidates.length === 0) return { status: 401, error: 'Autenticação obrigatória.' };
 
     const supabaseAdmin = getSupabaseAdmin();
+    let lastFailure = null;
 
-    const decoded = verifyHs256Jwt(token);
-    if (decoded && isUuid(decoded.sub)) {
-      let perfil = String(decoded.perfil || '').toLowerCase();
-      let isMaster = decoded.isMasterManager === true;
-      let companyId = decoded.companyId || null;
-      let email = decoded.email || '';
+    for (const candidate of candidates) {
+      const decoded = verifyHs256Jwt(candidate.token);
+      if (decoded && isUuid(decoded.sub)) {
+        let perfil = String(decoded.perfil || '').toLowerCase();
+        let isMaster = decoded.isMasterManager === true;
+        let companyId = decoded.companyId || null;
+        let email = decoded.email || '';
 
-      if (supabaseAdmin) {
-        const { data: activeColab, error: dbErr } = await supabaseAdmin
-          .from('TAB_Colaborador')
-          .select('Idf_Colaborador, Eml_Corporativo, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa, Flg_Ativo')
-          .eq('Idf_Colaborador', decoded.sub)
-          .eq('Flg_Ativo', true)
-          .maybeSingle();
+        if (supabaseAdmin) {
+          const { data: activeColab, error: dbErr } = await supabaseAdmin
+            .from('TAB_Colaborador')
+            .select('Idf_Colaborador, Eml_Corporativo, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa, Flg_Ativo')
+            .eq('Idf_Colaborador', decoded.sub)
+            .eq('Flg_Ativo', true)
+            .maybeSingle();
 
-        if (dbErr) {
-          return { status: 500, error: 'Erro interno ao validar sessão.' };
+          if (dbErr) {
+            return { status: 500, error: 'Erro interno ao validar sessão.' };
+          }
+          if (!activeColab) {
+            lastFailure = { status: 401, error: 'Usuário não autorizado ou inativo.' };
+            continue;
+          }
+          perfil = String(activeColab.Tpo_Perfil || '').toLowerCase();
+          isMaster = activeColab.Flg_Gestor_Master === true;
+          companyId = activeColab.Idf_Empresa || null;
+          email = activeColab.Eml_Corporativo || email;
         }
-        if (!activeColab) {
-          return { status: 401, error: 'Usuário não autorizado ou inativo.' };
-        }
-        perfil = String(activeColab.Tpo_Perfil || '').toLowerCase();
-        isMaster = activeColab.Flg_Gestor_Master === true;
-        companyId = activeColab.Idf_Empresa || null;
-        email = activeColab.Eml_Corporativo || email;
+
+        return {
+          status: 200,
+          user: {
+            sub: decoded.sub,
+            email,
+            perfil,
+            isMasterManager: isMaster,
+            companyId,
+            rememberMe: decoded.rememberMe === true,
+            exp: decoded.exp,
+            authSource: candidate.source,
+          },
+        };
       }
 
+      if (!supabaseAdmin) {
+        lastFailure = { status: 401, error: 'Sessão inválida ou servidor sem verificação configurada.' };
+        continue;
+      }
+
+      const { data, error } = await supabaseAdmin.auth.getUser(candidate.token);
+      const userEmail = data?.user?.email?.trim().toLowerCase();
+      if (error || !userEmail || !isValidEmail(userEmail)) {
+        lastFailure = { status: 401, error: 'Sessão inválida ou expirada.' };
+        continue;
+      }
+
+      const quotedEmail = quotePostgrestValue(escapeLikePattern(userEmail));
+      const { data: colabRows, error: colabErr } = await supabaseAdmin
+        .from('TAB_Colaborador')
+        .select('Idf_Colaborador, Eml_Corporativo, Eml_Secundario, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa')
+        .or(`Eml_Corporativo.ilike.${quotedEmail},Eml_Secundario.ilike.${quotedEmail}`)
+        .eq('Flg_Ativo', true)
+        .limit(5);
+
+      if (colabErr) {
+        return { status: 500, error: 'Erro interno ao validar sessão.' };
+      }
+
+      const colab = (colabRows || []).find(
+        (c) =>
+          String(c.Eml_Corporativo || '').trim().toLowerCase() === userEmail ||
+          String(c.Eml_Secundario || '').trim().toLowerCase() === userEmail
+      );
+
+      if (!colab) {
+        lastFailure = { status: 401, error: 'Usuário não autorizado ou inativo.' };
+        continue;
+      }
+
+      const perfil = String(colab.Tpo_Perfil || '').toLowerCase();
       return {
         status: 200,
         user: {
-          sub: decoded.sub,
-          email,
+          sub: colab.Idf_Colaborador,
+          email: colab.Eml_Corporativo || userEmail,
           perfil,
-          isMasterManager: isMaster,
-          companyId,
+          isMasterManager: Boolean(colab.Flg_Gestor_Master),
+          companyId: colab.Idf_Empresa || null,
+          rememberMe: false,
+          authSource: 'supabase',
         },
       };
     }
 
-    if (!supabaseAdmin) {
-      return { status: 401, error: 'Sessão inválida ou servidor sem verificação configurada.' };
-    }
-
-    const { data, error } = await supabaseAdmin.auth.getUser(token);
-    const userEmail = data?.user?.email?.trim().toLowerCase();
-    if (error || !userEmail || !isValidEmail(userEmail)) {
-      return { status: 401, error: 'Sessão inválida ou expirada.' };
-    }
-
-    const quotedEmail = quotePostgrestValue(escapeLikePattern(userEmail));
-    const { data: colabRows, error: colabErr } = await supabaseAdmin
-      .from('TAB_Colaborador')
-      .select('Idf_Colaborador, Eml_Corporativo, Eml_Secundario, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa')
-      .or(`Eml_Corporativo.ilike.${quotedEmail},Eml_Secundario.ilike.${quotedEmail}`)
-      .eq('Flg_Ativo', true)
-      .limit(5);
-
-    if (colabErr) {
-      return { status: 500, error: 'Erro interno ao validar sessão.' };
-    }
-
-    const colab = (colabRows || []).find(
-      (c) =>
-        String(c.Eml_Corporativo || '').trim().toLowerCase() === userEmail ||
-        String(c.Eml_Secundario || '').trim().toLowerCase() === userEmail
-    );
-
-    if (!colab) return { status: 401, error: 'Usuário não autorizado ou inativo.' };
-    const perfil = String(colab.Tpo_Perfil || '').toLowerCase();
-
-    return {
-      status: 200,
-      user: {
-        sub: colab.Idf_Colaborador,
-        email: colab.Eml_Corporativo || userEmail,
-        perfil,
-        isMasterManager: Boolean(colab.Flg_Gestor_Master),
-        companyId: colab.Idf_Empresa || null,
-      },
-    };
+    return lastFailure || { status: 401, error: 'Sessão inválida ou expirada.' };
   } catch {
     return { status: 401, error: 'Falha ao validar sessão.' };
   }

@@ -1,18 +1,21 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   X,
   Bell,
+  BellOff,
   BellRing,
   CheckCircle2,
+  Send,
+  Smartphone,
   Trash2,
 } from 'lucide-react';
 import { NotificationItem } from '@/types';
 import {
-  getNotificationPermissionStatus,
-  isWebPushSupported,
-  requestWebPushPermission,
-  subscribeWebPushIfAvailable,
-  WebPushPermissionStatus,
+  getWebPushEnvironmentState,
+  sendTestWebPush,
+  subscribeToWebPush,
+  unsubscribeFromWebPush,
+  WebPushEnvironmentState,
 } from '@/shared/services/webPushService';
 
 interface NotificationsModalProps {
@@ -34,15 +37,25 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   onDeleteNotification,
   isLightTheme = false,
 }) => {
-  const [pushStatus, setPushStatus] = useState<WebPushPermissionStatus>(() =>
-    getNotificationPermissionStatus()
-  );
+  const [pushEnv, setPushEnv] = useState<WebPushEnvironmentState | null>(null);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [testingMode, setTestingMode] = useState<'now' | 'delay' | null>(null);
+  const [pushFeedback, setPushFeedback] = useState<{
+    type: 'success' | 'error' | 'info';
+    text: string;
+  } | null>(null);
+
+  const refreshPushState = useCallback(async () => {
+    const state = await getWebPushEnvironmentState();
+    setPushEnv(state);
+  }, []);
 
   useEffect(() => {
     if (isOpen) {
-      setPushStatus(getNotificationPermissionStatus());
+      setPushFeedback(null);
+      void refreshPushState();
     }
-  }, [isOpen]);
+  }, [isOpen, refreshPushState]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -63,10 +76,79 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   }, [isOpen, onClose]);
 
   const handleEnablePush = async () => {
-    const next = await requestWebPushPermission();
-    setPushStatus(next);
-    if (next === 'granted') {
-      await subscribeWebPushIfAvailable().catch(() => undefined);
+    if (pushBusy) return;
+    setPushBusy(true);
+    setPushFeedback(null);
+    try {
+      const res = await subscribeToWebPush();
+      await refreshPushState();
+      if (res.ok) {
+        setPushFeedback({
+          type: 'success',
+          text: 'Web Push ativado! Agora você pode enviar um teste abaixo.',
+        });
+      } else {
+        setPushFeedback({
+          type: res.errorCode === 'ios_requires_install' ? 'info' : 'error',
+          text: res.error || 'Não foi possível ativar o Web Push.',
+        });
+      }
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleDisablePush = async () => {
+    if (pushBusy) return;
+    setPushBusy(true);
+    setPushFeedback(null);
+    try {
+      const res = await unsubscribeFromWebPush();
+      await refreshPushState();
+      if (res.ok) {
+        setPushFeedback({
+          type: 'info',
+          text: 'Web Push desativado neste dispositivo.',
+        });
+      } else {
+        setPushFeedback({
+          type: 'error',
+          text: res.error || 'Erro ao desativar Web Push.',
+        });
+      }
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleTestPush = async (delaySeconds = 0) => {
+    if (pushBusy || testingMode) return;
+    setTestingMode(delaySeconds > 0 ? 'delay' : 'now');
+    setPushFeedback(
+      delaySeconds > 0
+        ? {
+            type: 'info',
+            text: `Disparo agendado para ${delaySeconds}s — minimize ou feche a aba agora para testar em segundo plano!`,
+          }
+        : null
+    );
+
+    try {
+      const res = await sendTestWebPush({ delaySeconds });
+      if (res.ok) {
+        setPushFeedback({
+          type: 'success',
+          text: res.message || 'Notificação Web Push real enviada ao serviço do navegador!',
+        });
+      } else {
+        setPushFeedback({
+          type: 'error',
+          text: res.error || 'Falha ao enviar notificação de teste.',
+        });
+        await refreshPushState();
+      }
+    } finally {
+      setTestingMode(null);
     }
   };
 
@@ -227,7 +309,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
       >
         <div className="max-w-4xl mx-auto w-full space-y-3 sm:space-y-3.5">
           {notifications.length === 0 ? (
-            <div className="min-h-[50vh] flex flex-col items-center justify-center text-center py-12 px-4">
+            <div className="min-h-[45vh] flex flex-col items-center justify-center text-center py-10 px-4">
               <div
                 className={`w-14 h-14 rounded-2xl flex items-center justify-center border mb-3.5 ${
                   isLightTheme
@@ -370,46 +452,154 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
         </div>
       </div>
 
+      {/* Painel Web Push PWA (VAPID) Fixo */}
+      <div
+        className={`shrink-0 border-t px-4 sm:px-6 py-3 ${
+          isLightTheme ? 'bg-slate-50/95 border-slate-200' : 'bg-[#0F1016] border-[#292C35]'
+        }`}
+      >
+        <div className="max-w-4xl mx-auto w-full space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <div
+                className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                  pushEnv?.hasActiveSubscription
+                    ? 'bg-[#10B981] animate-pulse'
+                    : pushEnv?.iosRequiresInstall || pushEnv?.permission === 'denied'
+                    ? 'bg-amber-500'
+                    : 'bg-slate-400'
+                }`}
+              />
+              <span
+                className={`text-[11.5px] sm:text-xs font-bold leading-snug ${
+                  isLightTheme ? 'text-slate-700' : 'text-slate-200'
+                }`}
+              >
+                {pushEnv?.iosRequiresInstall
+                  ? 'iOS detectado: instale na Tela de Início para receber Push'
+                  : pushEnv && !pushEnv.supported
+                  ? 'Web Push não suportado neste navegador'
+                  : pushEnv?.permission === 'denied'
+                  ? 'Notificações bloqueadas nas configurações do navegador'
+                  : pushEnv?.hasActiveSubscription
+                  ? 'Web Push real ativo neste dispositivo'
+                  : 'Receba alertas mesmo com o app fechado'}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {pushEnv?.hasActiveSubscription ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={pushBusy || testingMode !== null}
+                    onClick={() => void handleTestPush(0)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer transition-colors disabled:opacity-50 ${
+                      isLightTheme
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                        : 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                    }`}
+                  >
+                    <Send className="w-3 h-3" />
+                    <span>{testingMode === 'now' ? 'Enviando...' : 'Testar Push'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={pushBusy || testingMode !== null}
+                    onClick={() => void handleTestPush(5)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer transition-colors disabled:opacity-50 ${
+                      isLightTheme
+                        ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                        : 'border-[#5B321D] bg-[#241910] text-[#F59E45] hover:brightness-110'
+                    }`}
+                    title="Envia um push real após 5 segundos para testar com a aba minimizada ou fechada"
+                  >
+                    <BellRing className="w-3 h-3" />
+                    <span>{testingMode === 'delay' ? 'Enviando em 5s...' : 'Testar em 5s'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={pushBusy || testingMode !== null}
+                    onClick={() => void handleDisablePush()}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50 ${
+                      isLightTheme
+                        ? 'border-slate-200 bg-white text-slate-600 hover:text-rose-600'
+                        : 'border-white/10 bg-white/5 text-slate-400 hover:text-rose-400'
+                    }`}
+                  >
+                    <BellOff className="w-3 h-3" />
+                    <span>Desativar</span>
+                  </button>
+                </>
+              ) : (
+                !pushEnv?.iosRequiresInstall &&
+                pushEnv?.supported !== false &&
+                pushEnv?.permission !== 'denied' && (
+                  <button
+                    type="button"
+                    disabled={pushBusy}
+                    onClick={() => void handleEnablePush()}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer transition-colors disabled:opacity-50 ${
+                      isLightTheme
+                        ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                        : 'border-[#5B321D] bg-[#241910] text-[#F59E45] hover:brightness-110'
+                    }`}
+                  >
+                    <BellRing className="w-3.5 h-3.5" />
+                    <span>{pushBusy ? 'Ativando...' : 'Ativar Push PWA'}</span>
+                  </button>
+                )
+              )}
+            </div>
+          </div>
+
+          {pushEnv?.iosRequiresInstall && (
+            <div
+              className={`rounded-xl border px-3 py-2 text-[11px] flex items-start gap-2 ${
+                isLightTheme
+                  ? 'bg-amber-50 border-amber-200 text-amber-900'
+                  : 'bg-amber-950/30 border-amber-500/30 text-amber-200'
+              }`}
+            >
+              <Smartphone className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-500" />
+              <span>
+                No iPhone/iPad, abra no Safari, toque em <strong>Compartilhar</strong> e depois em{' '}
+                <strong>Adicionar à Tela de Início</strong>. Em seguida abra o app instalado para ativar o Push.
+              </span>
+            </div>
+          )}
+
+          {pushFeedback && (
+            <div
+              className={`rounded-xl border px-3 py-2 text-[11px] font-medium ${
+                pushFeedback.type === 'success'
+                  ? isLightTheme
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-emerald-950/30 border-emerald-500/30 text-emerald-200'
+                  : pushFeedback.type === 'error'
+                  ? isLightTheme
+                    ? 'bg-rose-50 border-rose-200 text-rose-800'
+                    : 'bg-rose-950/30 border-rose-500/30 text-rose-200'
+                  : isLightTheme
+                  ? 'bg-amber-50 border-amber-200 text-amber-900'
+                  : 'bg-amber-950/30 border-amber-500/30 text-amber-200'
+              }`}
+            >
+              {pushFeedback.text}
+            </div>
+          )}
+        </div>
+      </div>
+
       {/* Rodapé Fixo com Safe Area Inferior */}
       <div
         className={`shrink-0 border-t px-4 sm:px-6 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:py-4 ${
           isLightTheme ? 'bg-white border-slate-200' : 'bg-[#0C0D10] border-[#292C35]'
         }`}
       >
-        <div className="max-w-4xl mx-auto w-full flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center justify-between sm:justify-start gap-2.5 flex-wrap">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-3.5 h-3.5 rounded-full border border-[#10B981] flex items-center justify-center shrink-0">
-                <div className="w-1.5 h-1.5 rounded-full bg-[#10B981] animate-pulse" />
-              </div>
-
-              <span
-                className={`text-[11.5px] sm:text-[13px] font-medium truncate ${
-                  isLightTheme ? 'text-slate-500' : 'text-[#7B8495]'
-                }`}
-              >
-                {pushStatus === 'granted'
-                  ? 'Sincronização + Push PWA ativos'
-                  : 'Sincronização em tempo real'}
-              </span>
-            </div>
-
-            {isWebPushSupported() && pushStatus === 'default' && (
-              <button
-                type="button"
-                onClick={handleEnablePush}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors shrink-0 ${
-                  isLightTheme
-                    ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                    : 'border-[#5B321D] bg-[#241910] text-[#F59E45] hover:brightness-110'
-                }`}
-              >
-                <BellRing className="w-3 h-3" />
-                <span>Ativar Push</span>
-              </button>
-            )}
-          </div>
-
+        <div className="max-w-4xl mx-auto w-full flex items-center justify-end gap-3">
           <button
             type="button"
             onClick={onClose}

@@ -1,21 +1,50 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { safeStorage } from '@/shared/utils/safeStorage';
 import {
   sanitizeNotificationTargetUrl,
   showPwaNotificationOrFallback,
+  subscribeToWebPush,
+  unsubscribeFromWebPush,
   urlBase64ToUint8Array,
 } from '@/shared/services/webPushService';
 
-describe('Web Push PWA Service', () => {
-  const originalNotification = globalThis.Notification;
+function makeFakeJwtWithExp(expSec: number): string {
+  const encode = (obj: Record<string, unknown>) =>
+    Buffer.from(JSON.stringify(obj), 'utf8').toString('base64url');
+  return `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode({
+    sub: '11111111-1111-4111-8111-111111111111',
+    exp: expSec,
+  })}.sig`;
+}
 
+describe('Web Push PWA Service', () => {
   afterEach(() => {
-    if (originalNotification === undefined) {
-      delete (globalThis as any).Notification;
-    } else {
-      (globalThis as any).Notification = originalNotification;
-    }
+    safeStorage.clearSession();
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
+
+  function stubPushEnvironment() {
+    const registrationMock = {
+      pushManager: {
+        getSubscription: vi.fn().mockResolvedValue(null),
+        subscribe: vi.fn(),
+      },
+    };
+    vi.stubGlobal('window', { PushManager: function PushManager() {} });
+    vi.stubGlobal('navigator', {
+      userAgent: 'VitestBrowser/1.0',
+      serviceWorker: {
+        getRegistration: vi.fn().mockResolvedValue(registrationMock),
+        ready: Promise.resolve(registrationMock),
+      },
+    });
+    vi.stubGlobal('Notification', {
+      permission: 'granted',
+      requestPermission: vi.fn().mockResolvedValue('granted'),
+    });
+  }
 
   it('sanitiza URL de destino das notificações bloqueando origens externas e esquemas perigosos', () => {
     expect(sanitizeNotificationTargetUrl('/treinamentos?tab=analytics')).toBe(
@@ -37,9 +66,10 @@ describe('Web Push PWA Service', () => {
 
   it('aciona fallback automático para TAB_Notificacao quando permissão não foi concedida', async () => {
     const onFallback = vi.fn();
-    (globalThis as any).Notification = {
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('Notification', {
       permission: 'denied',
-    };
+    });
 
     const mode = await showPwaNotificationOrFallback({
       title: 'Nova inscrição',
@@ -53,7 +83,7 @@ describe('Web Push PWA Service', () => {
 
   it('aciona fallback quando Notification API não está disponível no ambiente', async () => {
     const onFallback = vi.fn();
-    delete (globalThis as any).Notification;
+    vi.stubGlobal('Notification', undefined);
 
     const mode = await showPwaNotificationOrFallback({
       title: 'Alerta',
@@ -63,5 +93,279 @@ describe('Web Push PWA Service', () => {
 
     expect(mode).toBe('fallback_in_app');
     expect(onFallback).toHaveBeenCalledTimes(1);
+  });
+
+  it('retorna ios_requires_install no Safari iOS fora do modo standalone', async () => {
+    vi.stubGlobal('window', {
+      matchMedia: () => ({ matches: false }),
+    });
+    vi.stubGlobal('document', { referrer: '' });
+    vi.stubGlobal('navigator', {
+      userAgent:
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Version/17.4 Mobile/15E148 Safari/604.1',
+      standalone: false,
+    });
+
+    const res = await subscribeToWebPush({ vapidPublicKey: 'SGVsbG8' });
+    expect(res.ok).toBe(false);
+    expect(res.errorCode).toBe('ios_requires_install');
+  });
+
+  it('retorna unsupported quando PushManager ou Notification não existem no navegador', async () => {
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Windows NT 10.0)' });
+    vi.stubGlobal('Notification', undefined);
+
+    const res = await subscribeToWebPush({ vapidPublicKey: 'SGVsbG8' });
+    expect(res.ok).toBe(false);
+    expect(res.errorCode).toBe('unsupported');
+  });
+
+  it('retorna permission_denied quando usuário ou navegador bloqueou notificações', async () => {
+    vi.stubGlobal('window', { PushManager: function PushManager() {} });
+    vi.stubGlobal('navigator', {
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0)',
+      serviceWorker: {},
+    });
+    vi.stubGlobal('Notification', {
+      permission: 'denied',
+      requestPermission: vi.fn().mockResolvedValue('denied'),
+    });
+
+    const res = await subscribeToWebPush({ vapidPublicKey: 'SGVsbG8' });
+    expect(res.ok).toBe(false);
+    expect(res.errorCode).toBe('permission_denied');
+  });
+
+  it('assina com PushManager usando userVisibleOnly e Uint8Array e salva no backend', async () => {
+    const sampleSubJson = {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/sample-token-123',
+      keys: {
+        p256dh: 'B'.repeat(80),
+        auth: 'A'.repeat(22),
+      },
+    };
+    const subscribeMock = vi.fn().mockResolvedValue({
+      endpoint: sampleSubJson.endpoint,
+      toJSON: () => sampleSubJson,
+    });
+    const registrationMock = {
+      pushManager: {
+        getSubscription: vi.fn().mockResolvedValue(null),
+        subscribe: subscribeMock,
+      },
+    };
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, subscribed: true }),
+    });
+
+    vi.stubGlobal('window', { PushManager: function PushManager() {} });
+    vi.stubGlobal('navigator', {
+      userAgent: 'VitestBrowser/1.0',
+      serviceWorker: {
+        getRegistration: vi.fn().mockResolvedValue(registrationMock),
+        ready: Promise.resolve(registrationMock),
+      },
+    });
+    vi.stubGlobal('Notification', {
+      permission: 'default',
+      requestPermission: vi.fn().mockResolvedValue('granted'),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await subscribeToWebPush({ vapidPublicKey: 'SGVsbG8' });
+
+    expect(res.ok).toBe(true);
+    expect(res.subscription).toEqual(sampleSubJson);
+    expect(subscribeMock).toHaveBeenCalledTimes(1);
+    const subscribeArg = subscribeMock.mock.calls[0][0];
+    expect(subscribeArg.userVisibleOnly).toBe(true);
+    expect(subscribeArg.applicationServerKey).toBeInstanceOf(Uint8Array);
+    expect(Array.from(subscribeArg.applicationServerKey)).toEqual([72, 101, 108, 108, 111]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/push/subscribe');
+    expect(fetchMock.mock.calls[0][1].method).toBe('POST');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      subscription: sampleSubJson,
+      userAgent: 'VitestBrowser/1.0',
+    });
+  });
+
+  it('remove inscrição do backend e cancela assinatura no navegador em unsubscribeFromWebPush', async () => {
+    const unsubscribeMock = vi.fn().mockResolvedValue(true);
+    const registrationMock = {
+      pushManager: {
+        getSubscription: vi.fn().mockResolvedValue({
+          endpoint: 'https://fcm.googleapis.com/fcm/send/sample-token-123',
+          unsubscribe: unsubscribeMock,
+        }),
+      },
+    };
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, unsubscribed: true }),
+    });
+
+    vi.stubGlobal('navigator', {
+      serviceWorker: {
+        getRegistration: vi.fn().mockResolvedValue(registrationMock),
+      },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await unsubscribeFromWebPush();
+    expect(res.ok).toBe(true);
+    expect(unsubscribeMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/push/unsubscribe');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      endpoint: 'https://fcm.googleapis.com/fcm/send/sample-token-123',
+    });
+  });
+
+  it('retorna server_error com HTTP 500 quando /api/push/public-key falha no servidor', async () => {
+    vi.stubEnv('VITE_VAPID_PUBLIC_KEY', '');
+    vi.stubEnv('VITE_WEB_PUSH_PUBLIC_KEY', '');
+    stubPushEnvironment();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 500,
+        json: async () => null,
+      })
+    );
+
+    const res = await subscribeToWebPush();
+    expect(res.ok).toBe(false);
+    expect(res.errorCode).toBe('server_error');
+    expect(res.error).toContain('HTTP 500');
+  });
+
+  it('exibe o motivo detalhado retornado por /api/push/public-key quando a chave não é retornada', async () => {
+    const serverReason = 'VAPID_SUBJECT inválido (utilize mailto:email@dominio ou URL https://).';
+    vi.stubEnv('VITE_VAPID_PUBLIC_KEY', '');
+    vi.stubEnv('VITE_WEB_PUSH_PUBLIC_KEY', '');
+    stubPushEnvironment();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          configured: false,
+          publicKey: null,
+          reason: serverReason,
+        }),
+      })
+    );
+
+    const res = await subscribeToWebPush();
+    expect(res.ok).toBe(false);
+    expect(res.errorCode).toBe('missing_vapid_key');
+    expect(res.error).toBe(serverReason);
+  });
+
+  it('desfaz assinatura recém-criada no navegador quando POST /api/push/subscribe retorna 401', async () => {
+    const sampleSubJson = {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/sample-token-401',
+      keys: {
+        p256dh: 'B'.repeat(80),
+        auth: 'A'.repeat(22),
+      },
+    };
+    const unsubscribeMock = vi.fn().mockResolvedValue(true);
+    const subscribeMock = vi.fn().mockResolvedValue({
+      endpoint: sampleSubJson.endpoint,
+      unsubscribe: unsubscribeMock,
+      toJSON: () => sampleSubJson,
+    });
+    const registrationMock = {
+      pushManager: {
+        getSubscription: vi.fn().mockResolvedValue(null),
+        subscribe: subscribeMock,
+      },
+    };
+
+    vi.stubGlobal('window', { PushManager: function PushManager() {} });
+    vi.stubGlobal('navigator', {
+      userAgent: 'VitestBrowser/1.0',
+      serviceWorker: {
+        getRegistration: vi.fn().mockResolvedValue(registrationMock),
+        ready: Promise.resolve(registrationMock),
+      },
+    });
+    vi.stubGlobal('Notification', {
+      permission: 'granted',
+      requestPermission: vi.fn().mockResolvedValue('granted'),
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 401,
+        json: async () => ({ ok: false, error: 'Sessão inválida ou expirada.' }),
+      })
+    );
+
+    const res = await subscribeToWebPush({ vapidPublicKey: 'SGVsbG8' });
+    expect(res.ok).toBe(false);
+    expect(res.errorCode).toBe('auth_required');
+    expect(res.error).toContain('Saia da conta e entre novamente');
+    expect(unsubscribeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignora token JWT local expirado ao enviar POST /api/push/subscribe', async () => {
+    const sampleSubJson = {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/sample-token-cookie',
+      keys: {
+        p256dh: 'B'.repeat(80),
+        auth: 'A'.repeat(22),
+      },
+    };
+    safeStorage.setItem(
+      'pontual_auth_token',
+      makeFakeJwtWithExp(Math.floor(Date.now() / 1000) - 3600)
+    );
+
+    const registrationMock = {
+      pushManager: {
+        getSubscription: vi.fn().mockResolvedValue(null),
+        subscribe: vi.fn().mockResolvedValue({
+          endpoint: sampleSubJson.endpoint,
+          unsubscribe: vi.fn().mockResolvedValue(true),
+          toJSON: () => sampleSubJson,
+        }),
+      },
+    };
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, subscribed: true }),
+    });
+
+    vi.stubGlobal('window', { PushManager: function PushManager() {} });
+    vi.stubGlobal('navigator', {
+      userAgent: 'VitestBrowser/1.0',
+      serviceWorker: {
+        getRegistration: vi.fn().mockResolvedValue(registrationMock),
+        ready: Promise.resolve(registrationMock),
+      },
+    });
+    vi.stubGlobal('Notification', {
+      permission: 'granted',
+      requestPermission: vi.fn().mockResolvedValue('granted'),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await subscribeToWebPush({ vapidPublicKey: 'SGVsbG8' });
+    expect(res.ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBeUndefined();
   });
 });

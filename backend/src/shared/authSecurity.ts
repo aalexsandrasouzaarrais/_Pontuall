@@ -9,6 +9,8 @@ export interface AuthTokenPayload {
   perfil: string;
   isMasterManager: boolean;
   companyId: string | null;
+  rememberMe?: boolean;
+  authSource?: 'bearer' | 'cookie' | 'supabase';
   iat?: number;
   exp?: number;
 }
@@ -33,6 +35,9 @@ const FORBIDDEN_EMAIL_CHARS_RE = /[\r\n,;<>()\s]/;
 const UUID_STRICT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const SESSION_COOKIE_NAME = 'pontual_session';
+export const SESSION_DEFAULT_TTL_SECONDS = 8 * 3600;
+export const SESSION_REMEMBER_TTL_SECONDS = 30 * 24 * 3600;
+export const SESSION_RENEW_THRESHOLD_SECONDS = 15 * 24 * 3600;
 
 export function parseCookies(cookieHeader?: string): Record<string, string> {
   const cookies: Record<string, string> = {};
@@ -57,14 +62,25 @@ function isHttpsRequest(req: Request): boolean {
   return process.env.NODE_ENV === 'production' || req.secure || xfProto.split(',').some(p => p.trim() === 'https');
 }
 
-export function setSessionCookie(req: Request, res: Response, token: string, ttlSeconds = 8 * 3600): void {
+export function setSessionCookie(
+  req: Request,
+  res: Response,
+  token: string,
+  ttlSeconds = SESSION_DEFAULT_TTL_SECONDS,
+  options?: { persistent?: boolean }
+): void {
+  const persistent = Boolean(options?.persistent);
   const parts = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'HttpOnly',
     'Path=/',
     'SameSite=Lax',
-    `Max-Age=${Math.max(1, Math.floor(ttlSeconds))}`,
   ];
+  if (persistent) {
+    const safeTtl = Math.max(1, Math.floor(ttlSeconds));
+    parts.push(`Max-Age=${safeTtl}`);
+    parts.push(`Expires=${new Date(Date.now() + safeTtl * 1000).toUTCString()}`);
+  }
   if (isHttpsRequest(req)) {
     parts.push('Secure');
   }
@@ -189,7 +205,7 @@ function fromBase64Url(input: string): Buffer {
   return Buffer.from(padded, 'base64');
 }
 
-export function signAuthToken(payload: AuthTokenPayload, ttlSeconds = 8 * 3600): string {
+export function signAuthToken(payload: AuthTokenPayload, ttlSeconds = SESSION_DEFAULT_TTL_SECONDS): string {
   const now = Math.floor(Date.now() / 1000);
   const fullPayload: AuthTokenPayload = {
     ...payload,
@@ -241,81 +257,100 @@ async function resolveAuthenticatedUser(
     const bearerToken = match?.[1]?.trim();
     const cookies = parseCookies(req.headers.cookie);
     const cookieToken = cookies[SESSION_COOKIE_NAME]?.trim();
-    const token = bearerToken || cookieToken;
 
-    if (!token) {
+    const candidates: Array<{ token: string; source: 'bearer' | 'cookie' }> = [];
+    if (bearerToken) candidates.push({ token: bearerToken, source: 'bearer' });
+    if (cookieToken && cookieToken !== bearerToken) {
+      candidates.push({ token: cookieToken, source: 'cookie' });
+    }
+
+    if (candidates.length === 0) {
       return { ok: false, status: 401, error: 'Autenticação obrigatória.' };
     }
 
-    // 1. Tenta validar JWT assinado pelo próprio backend e confirma usuário ativo no banco
-    const decoded = verifyAuthToken(token);
-    if (decoded && isUuid(decoded.sub)) {
-      const { data: activeColab, error: dbErr } = await supabaseAdmin
-        .from('TAB_Colaborador')
-        .select('Idf_Colaborador, Eml_Corporativo, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa, Flg_Ativo')
-        .eq('Idf_Colaborador', decoded.sub)
-        .eq('Flg_Ativo', true)
-        .maybeSingle();
+    let lastFailure: { ok: false; status: number; error: string } | null = null;
 
-      if (dbErr) {
+    for (const candidate of candidates) {
+      // 1. Tenta validar JWT assinado pelo próprio backend e confirma usuário ativo no banco
+      const decoded = verifyAuthToken(candidate.token);
+      if (decoded && isUuid(decoded.sub)) {
+        const { data: activeColab, error: dbErr } = await supabaseAdmin
+          .from('TAB_Colaborador')
+          .select('Idf_Colaborador, Eml_Corporativo, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa, Flg_Ativo')
+          .eq('Idf_Colaborador', decoded.sub)
+          .eq('Flg_Ativo', true)
+          .maybeSingle();
+
+        if (dbErr) {
+          return { ok: false, status: 500, error: 'Erro interno ao validar sessão.' };
+        }
+
+        if (!activeColab) {
+          lastFailure = { ok: false, status: 401, error: 'Usuário não autorizado ou inativo.' };
+          continue;
+        }
+
+        return {
+          ok: true,
+          user: {
+            sub: activeColab.Idf_Colaborador,
+            email: activeColab.Eml_Corporativo || decoded.email,
+            perfil: activeColab.Tpo_Perfil,
+            isMasterManager: Boolean(activeColab.Flg_Gestor_Master),
+            companyId: activeColab.Idf_Empresa || null,
+            rememberMe: decoded.rememberMe === true,
+            exp: decoded.exp,
+            authSource: candidate.source,
+          },
+        };
+      }
+
+      // 2. Fallback: valida token de sessão do Supabase Auth (ex.: Google OAuth)
+      const { data, error } = await supabaseAdmin.auth.getUser(candidate.token);
+      const userEmail = data?.user?.email?.trim().toLowerCase();
+      if (error || !userEmail || !isValidEmail(userEmail)) {
+        lastFailure = { ok: false, status: 401, error: 'Sessão inválida ou expirada.' };
+        continue;
+      }
+
+      const quotedEscapedEmail = quotePostgrestValue(escapeLikePattern(userEmail));
+      const { data: colabRows, error: colabErr } = await supabaseAdmin
+        .from('TAB_Colaborador')
+        .select('Idf_Colaborador, Eml_Corporativo, Eml_Secundario, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa')
+        .or(`Eml_Corporativo.ilike.${quotedEscapedEmail},Eml_Secundario.ilike.${quotedEscapedEmail}`)
+        .eq('Flg_Ativo', true)
+        .limit(5);
+
+      if (colabErr) {
         return { ok: false, status: 500, error: 'Erro interno ao validar sessão.' };
       }
 
-      if (!activeColab) {
-        return { ok: false, status: 401, error: 'Usuário não autorizado ou inativo.' };
+      const colab = (colabRows || []).find(
+        (c: any) =>
+          String(c.Eml_Corporativo || '').trim().toLowerCase() === userEmail ||
+          String(c.Eml_Secundario || '').trim().toLowerCase() === userEmail
+      );
+
+      if (!colab) {
+        lastFailure = { ok: false, status: 401, error: 'Usuário não autorizado ou inativo.' };
+        continue;
       }
 
       return {
         ok: true,
         user: {
-          sub: activeColab.Idf_Colaborador,
-          email: activeColab.Eml_Corporativo || decoded.email,
-          perfil: activeColab.Tpo_Perfil,
-          isMasterManager: Boolean(activeColab.Flg_Gestor_Master),
-          companyId: activeColab.Idf_Empresa || null,
+          sub: colab.Idf_Colaborador,
+          email: colab.Eml_Corporativo || userEmail,
+          perfil: colab.Tpo_Perfil,
+          isMasterManager: Boolean(colab.Flg_Gestor_Master),
+          companyId: colab.Idf_Empresa || null,
+          rememberMe: false,
+          authSource: 'supabase',
         },
       };
     }
 
-    // 2. Fallback: valida token de sessão do Supabase Auth (ex.: Google OAuth)
-    const { data, error } = await supabaseAdmin.auth.getUser(token);
-    const userEmail = data?.user?.email?.trim().toLowerCase();
-    if (error || !userEmail || !isValidEmail(userEmail)) {
-      return { ok: false, status: 401, error: 'Sessão inválida ou expirada.' };
-    }
-
-    const quotedEscapedEmail = quotePostgrestValue(escapeLikePattern(userEmail));
-    const { data: colabRows, error: colabErr } = await supabaseAdmin
-      .from('TAB_Colaborador')
-      .select('Idf_Colaborador, Eml_Corporativo, Eml_Secundario, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa')
-      .or(`Eml_Corporativo.ilike.${quotedEscapedEmail},Eml_Secundario.ilike.${quotedEscapedEmail}`)
-      .eq('Flg_Ativo', true)
-      .limit(5);
-
-    if (colabErr) {
-      return { ok: false, status: 500, error: 'Erro interno ao validar sessão.' };
-    }
-
-    const colab = (colabRows || []).find(
-      (c: any) =>
-        String(c.Eml_Corporativo || '').trim().toLowerCase() === userEmail ||
-        String(c.Eml_Secundario || '').trim().toLowerCase() === userEmail
-    );
-
-    if (!colab) {
-      return { ok: false, status: 401, error: 'Usuário não autorizado ou inativo.' };
-    }
-
-    return {
-      ok: true,
-      user: {
-        sub: colab.Idf_Colaborador,
-        email: colab.Eml_Corporativo || userEmail,
-        perfil: colab.Tpo_Perfil,
-        isMasterManager: Boolean(colab.Flg_Gestor_Master),
-        companyId: colab.Idf_Empresa || null,
-      },
-    };
+    return lastFailure || { ok: false, status: 401, error: 'Sessão inválida ou expirada.' };
   } catch {
     return { ok: false, status: 401, error: 'Falha ao validar sessão.' };
   }

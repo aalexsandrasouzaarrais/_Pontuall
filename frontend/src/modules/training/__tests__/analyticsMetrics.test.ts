@@ -11,12 +11,21 @@ import type { ManagerEmployeeLink } from '../types/trainingDispatchAnalytics';
 import {
   buildTrainingDispatchCopy,
   evaluateDispatchEligibility,
+  getTrainingExpirationMs,
+  hasTrainingTimePassed,
+  isPendingAcknowledgmentVisible,
   matchesRequiredRole,
 } from '../domain/dispatchRules';
 import {
   buildTrainingAnalyticsCsv,
   computeTrainingAnalytics,
 } from '../domain/analyticsMetrics';
+import {
+  buildDispatchCopy,
+  buildDispatchEmailHtml,
+  buildExecutiveSummaryEmailHtml,
+  buildWorkflowNotificationEmailHtml,
+} from '../../../../api/training/_trainingMail.js';
 
 const baseEmployees: Employee[] = [
   {
@@ -98,7 +107,7 @@ describe('Regras de Divulgação Multicanal & Trava do Re-envio (Parte 2)', () =
   const openTraining: Training = {
     id: 'trn-open',
     companyId: 'cmp-1',
-    title: 'MoveOn Liderança Estratégica',
+    title: 'Liderança Estratégica',
     program: 'MoveOn',
     modality: 'meet_ao_vivo',
     meetUrl: 'https://meet.google.com/abc-defg-hij',
@@ -142,7 +151,9 @@ describe('Regras de Divulgação Multicanal & Trava do Re-envio (Parte 2)', () =
 
     const copy = buildTrainingDispatchCopy(openTraining, eligibility, 'https://pontual.app');
     expect(copy.seatsSummary).toBe('Resta 1 de 2 vagas — sem lista de espera');
-    expect(copy.chatCardText).toContain('MoveOn');
+    expect(copy.chatCardText).not.toContain('MoveOn');
+    expect(copy.pushTitle).not.toContain('MoveOn');
+    expect(copy.emailSubject).not.toContain('MoveOn');
     expect(copy.chatCardText).toContain('Resta 1 de 2 vagas — sem lista de espera');
     expect(copy.chatCardText).toContain('Google Meet (Ao Vivo)');
     expect(copy.chatCardText).toContain('https://pontual.app');
@@ -522,5 +533,236 @@ describe('People Analytics — Treinamentos Ao Vivo (Diretoria)', () => {
     expect(csv).toContain('"\'=CMD(""calc"")"');
     expect(csv).toContain('"\'@FilialMaliciosa"');
     expect(csv).toContain('"\'+SUM(1,1)"');
+  });
+});
+
+describe('Expiração do aviso de Confirmar Ciência (dispatchRules)', () => {
+  const baseTraining: Training = {
+    id: 'trn-ack-1',
+    companyId: 'cmp-1',
+    title: 'teste 5 daily',
+    program: 'MoveOn',
+    modality: 'meet_ao_vivo',
+    meetUrl: 'https://meet.google.com/abc-defg-hij',
+    startAt: '2026-12-03T19:50:00.000Z',
+    endAt: '2026-12-03T21:00:00.000Z',
+    enrollmentStartAt: '2026-11-18T19:50:00.000Z',
+    enrollmentEndAt: '2026-12-03T19:50:00.000Z',
+    maxSeats: 10,
+    minAttendancePercent: 80,
+    isMandatory: false,
+    mandatoryRoles: [],
+    status: 'aberto',
+    active: true,
+  };
+
+  const pendingEnrollment: TrainingEnrollment = {
+    id: 'enr-ack-1',
+    companyId: 'cmp-1',
+    trainingId: 'trn-ack-1',
+    employeeId: 'emp-1',
+    status: 'confirmado',
+    watchedMinutes: 0,
+    watchedPercent: 0,
+    employeeAcknowledged: false,
+    enrolledAt: '2026-12-01T10:00:00.000Z',
+  };
+
+  it('mantém aviso visível antes do início e durante a aula para turmas abertas ou lotadas', () => {
+    const beforeStart = new Date('2026-12-03T18:00:00.000Z');
+    const duringClass = new Date('2026-12-03T20:15:00.000Z');
+
+    expect(hasTrainingTimePassed(baseTraining, beforeStart)).toBe(false);
+    expect(hasTrainingTimePassed(baseTraining, duringClass)).toBe(false);
+    expect(isPendingAcknowledgmentVisible(baseTraining, pendingEnrollment, beforeStart)).toBe(true);
+    expect(isPendingAcknowledgmentVisible(baseTraining, pendingEnrollment, duringClass)).toBe(true);
+    expect(
+      isPendingAcknowledgmentVisible({ ...baseTraining, status: 'lotado' }, pendingEnrollment, beforeStart)
+    ).toBe(true);
+  });
+
+  it('oculta aviso exatamente ao atingir endAt e após o horário do treinamento passar', () => {
+    const exactEnd = new Date('2026-12-03T21:00:00.000Z');
+    const daysAfter = new Date('2026-12-14T14:35:00.000Z');
+
+    expect(hasTrainingTimePassed(baseTraining, exactEnd)).toBe(true);
+    expect(hasTrainingTimePassed(baseTraining, daysAfter)).toBe(true);
+    expect(isPendingAcknowledgmentVisible(baseTraining, pendingEnrollment, exactEnd)).toBe(false);
+    expect(isPendingAcknowledgmentVisible(baseTraining, pendingEnrollment, daysAfter)).toBe(false);
+  });
+
+  it('oculta aviso quando turma está encerrada, cancelada ou inativa mesmo com horário futuro', () => {
+    const beforeStart = new Date('2026-12-03T18:00:00.000Z');
+
+    expect(
+      isPendingAcknowledgmentVisible({ ...baseTraining, status: 'encerrado' }, pendingEnrollment, beforeStart)
+    ).toBe(false);
+    expect(
+      isPendingAcknowledgmentVisible({ ...baseTraining, status: 'cancelado' }, pendingEnrollment, beforeStart)
+    ).toBe(false);
+    expect(
+      isPendingAcknowledgmentVisible({ ...baseTraining, active: false }, pendingEnrollment, beforeStart)
+    ).toBe(false);
+  });
+
+  it('usa startAt como fallback quando endAt está ausente ou inválido', () => {
+    const noEndTraining = { ...baseTraining, endAt: '' };
+    const invalidEndTraining = { ...baseTraining, endAt: 'invalid-date' };
+    const expectedStartMs = new Date(baseTraining.startAt).getTime();
+
+    expect(getTrainingExpirationMs(noEndTraining)).toBe(expectedStartMs);
+    expect(getTrainingExpirationMs(invalidEndTraining)).toBe(expectedStartMs);
+    expect(getTrainingExpirationMs({ startAt: 'invalid', endAt: 'invalid' })).toBeNull();
+
+    expect(
+      isPendingAcknowledgmentVisible(noEndTraining, pendingEnrollment, new Date('2026-12-03T19:49:59.000Z'))
+    ).toBe(true);
+    expect(
+      isPendingAcknowledgmentVisible(noEndTraining, pendingEnrollment, new Date('2026-12-03T19:50:00.000Z'))
+    ).toBe(false);
+  });
+
+  it('oculta aviso quando colaborador já confirmou ciência ou status não é confirmado', () => {
+    const beforeStart = new Date('2026-12-03T18:00:00.000Z');
+
+    expect(
+      isPendingAcknowledgmentVisible(
+        baseTraining,
+        { ...pendingEnrollment, employeeAcknowledged: true },
+        beforeStart
+      )
+    ).toBe(false);
+
+    for (const status of [
+      'presente',
+      'noshow',
+      'pendente_lider',
+      'reprovado',
+      'cancelado_antecipado',
+    ] as const) {
+      expect(
+        isPendingAcknowledgmentVisible(baseTraining, { ...pendingEnrollment, status }, beforeStart)
+      ).toBe(false);
+    }
+  });
+});
+
+describe('Remoção de MoveOn/Conecta das saídas de treinamento', () => {
+  it('não exibe MoveOn ou Conecta no CSV exportado mesmo quando program interno é MoveOn', () => {
+    const trainingWithInternalProgram: Training = {
+      id: 'trn-no-brand',
+      companyId: 'cmp-1',
+      title: 'Gestão Operacional',
+      program: 'MoveOn',
+      modality: 'meet_ao_vivo',
+      meetUrl: 'https://meet.google.com/abc-defg-hij',
+      startAt: '2026-12-10T14:00:00.000Z',
+      endAt: '2026-12-10T16:00:00.000Z',
+      enrollmentStartAt: '2026-12-01T00:00:00.000Z',
+      enrollmentEndAt: '2026-12-10T14:00:00.000Z',
+      maxSeats: 10,
+      minAttendancePercent: 80,
+      isMandatory: false,
+      mandatoryRoles: [],
+      status: 'aberto',
+      active: true,
+    };
+
+    const report = computeTrainingAnalytics({
+      trainings: [trainingWithInternalProgram],
+      enrollments: [],
+      penalties: [],
+      dispatches: [],
+      employees: baseEmployees,
+      managerLinks,
+      filters: {
+        startDate: '',
+        endDate: '',
+        department: 'all',
+        program: 'all',
+        modality: 'all',
+        leaderId: 'all',
+      },
+    });
+
+    const csv = buildTrainingAnalyticsCsv(report, sanitizeCsvCell);
+    expect(csv).not.toMatch(/moveon/i);
+    expect(csv).not.toMatch(/conecta/i);
+    expect(csv).toContain('Treinamento');
+  });
+
+  it('não inclui MoveOn ou Conecta nos e-mails, push e cards do backend/Vercel mesmo com Tpo_Programa=MoveOn', () => {
+    const dbTraining = {
+      Nme_Titulo: 'Atendimento ao Cliente',
+      Des_Descricao: 'Boas práticas',
+      Tpo_Programa: 'MoveOn',
+      Tpo_Modalidade: 'meet_ao_vivo',
+      Url_Meet: 'https://meet.google.com/abc-defg-hij',
+      Des_Local: null,
+      Dta_Inicio: '2026-12-20T14:00:00.000Z',
+      Dta_Fim: '2026-12-20T16:00:00.000Z',
+      Dta_Fim_Inscricao: '2026-12-20T14:00:00.000Z',
+      Num_Max_Vagas: 20,
+      Flg_Obrigatorio: false,
+      Des_Cargos_Obrigatorios_Json: [],
+    };
+
+    const copy = buildDispatchCopy({
+      training: dbTraining,
+      remainingSeats: 15,
+      appUrl: 'https://pontual.app',
+      customNote: '',
+    });
+    expect(copy.chatCardText).not.toMatch(/moveon|conecta/i);
+    expect(copy.pushTitle).not.toMatch(/moveon|conecta/i);
+    expect(copy.emailSubject).not.toMatch(/moveon|conecta/i);
+
+    const dispatchMail = buildDispatchEmailHtml({
+      recipientName: 'Colaborador',
+      training: dbTraining,
+      remainingSeats: 15,
+      appUrl: 'https://pontual.app',
+      customNote: '',
+    });
+    expect(dispatchMail.subject).not.toMatch(/moveon|conecta/i);
+    expect(dispatchMail.text).not.toMatch(/moveon|conecta/i);
+    expect(dispatchMail.html).not.toMatch(/moveon|conecta/i);
+
+    const workflowMail = buildWorkflowNotificationEmailHtml({
+      recipientName: 'Colaborador',
+      headline: 'Inscrição confirmada',
+      badge: 'Confirmar Ciência',
+      bodyParagraphs: ['Sua inscrição foi confirmada.'],
+      training: dbTraining,
+      actionUrl: 'https://pontual.app',
+      actionLabel: 'Abrir',
+    });
+    expect(workflowMail.subject).not.toMatch(/moveon|conecta/i);
+    expect(workflowMail.text).not.toMatch(/moveon|conecta/i);
+    expect(workflowMail.html).not.toMatch(/moveon|conecta/i);
+
+    const execMail = buildExecutiveSummaryEmailHtml({
+      senderName: 'RH',
+      periodLabel: 'Dezembro/2026',
+      departmentLabel: 'Todas as Filiais',
+      programLabel: 'Treinamentos',
+      kpis: {
+        totalTrainings: 1,
+        occupancyRatePercent: 50,
+        totalSeatsFilled: 10,
+        totalSeatsOffered: 20,
+        mandatoryCompliancePercent: 100,
+        avgMeetAttendancePercent: 90,
+        noShowCount: 0,
+        noShowRatePercent: 0,
+        avgResponseSlaHours: 2,
+        totalDevelopmentHours: 10,
+        suspendedEmployeesCount: 0,
+      },
+      topDepartments: [],
+    });
+    expect(execMail.subject).not.toMatch(/moveon|conecta/i);
+    expect(execMail.text).not.toMatch(/moveon|conecta/i);
+    expect(execMail.html).not.toMatch(/moveon|conecta/i);
   });
 });

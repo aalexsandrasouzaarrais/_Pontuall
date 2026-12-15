@@ -1,12 +1,18 @@
 import {
+  buildSmtpTransporter,
+  cacheMailTransporter,
   escapeHtml,
   getMailTransporter,
   getSmtpUser,
   getSupabaseAdmin,
+  isRetryableSmtpError,
   isUuid,
   isValidEmail,
   maskEmail,
+  resetMailTransporter,
+  resolveSmtpConfig,
 } from '../auth/_security.js';
+import { sendWebPushToEmployees } from '../push/_webPush.js';
 
 export const SEAT_OCCUPYING_STATUSES = new Set([
   'pendente_lider',
@@ -136,7 +142,7 @@ export function buildDispatchCopy({ training, remainingSeats, appUrl, customNote
 
   const cleanAppUrl = sanitizeHttpUrl(appUrl);
   const lines = [
-    `🎓 *Treinamento Ao Vivo (${training.Tpo_Programa})*`,
+    `🎓 *Treinamento*`,
     `📌 *${training.Nme_Titulo}*`,
     `🗓️ Data/Hora: ${startLabel}${endTimeLabel ? ` às ${endTimeLabel}` : ''}`,
     `📍 Modalidade: ${modalityLabel}`,
@@ -161,9 +167,9 @@ export function buildDispatchCopy({ training, remainingSeats, appUrl, customNote
     regEndLabel,
     mandatoryRoles,
     chatCardText: lines.join('\n'),
-    pushTitle: `🎓 ${training.Tpo_Programa}: ${training.Nme_Titulo}`,
+    pushTitle: `🎓 Treinamento: ${training.Nme_Titulo}`,
     pushBody: `${startLabel} • ${seatsSummary}. Prazo até ${regEndLabel}.`,
-    emailSubject: `[Pontuall ${training.Tpo_Programa}] ${training.Nme_Titulo} — ${seatsSummary}`,
+    emailSubject: `[Pontuall] ${training.Nme_Titulo} — ${seatsSummary}`,
   };
 }
 
@@ -177,7 +183,6 @@ export function buildDispatchEmailHtml({
   const copy = buildDispatchCopy({ training, remainingSeats, appUrl, customNote });
   const safeRecipient = escapeHtml(recipientName || 'Colaborador(a)');
   const safeTitle = escapeHtml(training.Nme_Titulo);
-  const safeProgram = escapeHtml(training.Tpo_Programa);
   const safeModality = escapeHtml(copy.modalityLabel);
   const safeWhen = escapeHtml(
     `${copy.startLabel}${copy.endTimeLabel ? ` às ${copy.endTimeLabel}` : ''}`
@@ -211,7 +216,7 @@ export function buildDispatchEmailHtml({
         <tr><td style="height:5px;background:#670D20;"></td></tr>
         <tr><td style="padding:22px 28px;border-bottom:1px solid #f1f5f9;">
           <span style="color:#670D20;font-weight:800;font-size:18px;">PONTUAL</span>
-          <span style="color:#64748b;font-size:12px;margin-left:8px;">| Treinamentos Ao Vivo • ${safeProgram}</span>
+          <span style="color:#64748b;font-size:12px;margin-left:8px;">| Treinamentos</span>
         </td></tr>
         <tr><td style="padding:26px 28px;">
           <p style="margin:0 0 12px;font-size:15px;">Olá, <strong>${safeRecipient}</strong>,</p>
@@ -220,7 +225,6 @@ export function buildDispatchEmailHtml({
           ${safeDesc ? `<p style="margin:0 0 16px;font-size:14px;color:#475569;line-height:1.5;">${safeDesc}</p>` : ''}
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #670D20;border-radius:8px;margin-bottom:18px;">
             <tr><td style="padding:16px 18px;font-size:13.5px;line-height:1.7;color:#334155;">
-              <div><strong>Programa:</strong> ${safeProgram}</div>
               <div><strong>Modalidade:</strong> ${safeModality}</div>
               <div><strong>Data e Horário:</strong> ${safeWhen}</div>
               <div><strong>Vagas Disponíveis:</strong> <span style="color:#96183C;font-weight:800;">${safeSeats}</span></div>
@@ -252,7 +256,6 @@ export function buildWorkflowNotificationEmailHtml({
   const safeHeadline = escapeHtml(headline);
   const safeBadge = escapeHtml(badge);
   const safeTitle = escapeHtml(training.Nme_Titulo);
-  const safeProgram = escapeHtml(training.Tpo_Programa);
   const safeWhen = escapeHtml(formatDateTimePtBr(training.Dta_Inicio));
   const safeWhere = escapeHtml(
     training.Tpo_Modalidade === 'meet_ao_vivo'
@@ -270,7 +273,7 @@ export function buildWorkflowNotificationEmailHtml({
     `Olá, ${recipientName || 'Colaborador(a)'}!`,
     headline,
     ...(bodyParagraphs || []),
-    `Turma: [${training.Tpo_Programa}] ${training.Nme_Titulo} (${formatDateTimePtBr(training.Dta_Inicio)})`,
+    `Turma: ${training.Nme_Titulo} (${formatDateTimePtBr(training.Dta_Inicio)})`,
   ].join('\n\n');
 
   const html = `<!DOCTYPE html>
@@ -290,7 +293,7 @@ export function buildWorkflowNotificationEmailHtml({
           <h2 style="margin:0 0 14px;font-size:19px;color:#0f172a;">${safeHeadline}</h2>
           ${paragraphsHtml}
           <div style="margin:16px 0 20px;padding:14px 16px;background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #F59242;border-radius:8px;font-size:13px;line-height:1.6;">
-            <div><strong>Treinamento:</strong> [${safeProgram}] ${safeTitle}</div>
+            <div><strong>Treinamento:</strong> ${safeTitle}</div>
             <div><strong>Data/Hora:</strong> ${safeWhen}</div>
             <div><strong>Link / Local:</strong> ${safeWhere}</div>
           </div>
@@ -303,7 +306,7 @@ export function buildWorkflowNotificationEmailHtml({
 </html>`;
 
   return {
-    subject: `[Pontuall ${training.Tpo_Programa}] ${headline}`,
+    subject: `[Pontuall] ${headline}`,
     text,
     html,
   };
@@ -312,7 +315,6 @@ export function buildWorkflowNotificationEmailHtml({
 export function buildExecutiveSummaryEmailHtml(payload) {
   const safePeriod = escapeHtml(payload.periodLabel || 'Período Selecionado');
   const safeDept = escapeHtml(payload.departmentLabel || 'Todas as Filiais');
-  const safeProg = escapeHtml(payload.programLabel || 'Todos os Programas');
   const safeSender = escapeHtml(payload.senderName || 'Gestão de Pessoas');
 
   const deptRowsHtml = (payload.topDepartments || [])
@@ -329,10 +331,10 @@ export function buildExecutiveSummaryEmailHtml(payload) {
     )
     .join('');
 
-  const subject = `Relatório Executivo People Analytics — Treinamentos Ao Vivo (${payload.periodLabel})`;
+  const subject = `Relatório Executivo People Analytics — Treinamentos (${payload.periodLabel})`;
   const text = [
-    'Relatório Executivo — Treinamentos Ao Vivo (Pontuall)',
-    `Período: ${payload.periodLabel} | Filial: ${payload.departmentLabel} | Programa: ${payload.programLabel}`,
+    'Relatório Executivo — Treinamentos (Pontuall)',
+    `Período: ${payload.periodLabel} | Filial: ${payload.departmentLabel}`,
     `Turmas: ${payload.kpis.totalTrainings} | Ocupação: ${payload.kpis.occupancyRatePercent}% (${payload.kpis.totalSeatsFilled}/${payload.kpis.totalSeatsOffered})`,
     `Compliance Obrigatórios: ${payload.kpis.mandatoryCompliancePercent}%`,
     `Presença Média Meet: ${payload.kpis.avgMeetAttendancePercent}% | No-Show: ${payload.kpis.noShowCount} (${payload.kpis.noShowRatePercent}%)`,
@@ -350,8 +352,8 @@ export function buildExecutiveSummaryEmailHtml(payload) {
         <tr><td style="height:5px;background:#670D20;"></td></tr>
         <tr><td style="padding:22px 28px;border-bottom:1px solid #f1f5f9;">
           <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#96183C;letter-spacing:0.8px;">Diretoria • People Analytics</div>
-          <h2 style="margin:6px 0 4px;font-size:20px;color:#0f172a;">Treinamentos Ao Vivo (MoveOn &amp; Conecta)</h2>
-          <div style="font-size:12.5px;color:#64748b;">Período: ${safePeriod} • Filial: ${safeDept} • Programa: ${safeProg}</div>
+          <h2 style="margin:6px 0 4px;font-size:20px;color:#0f172a;">Treinamentos (Ao Vivo &amp; Presencial)</h2>
+          <div style="font-size:12.5px;color:#64748b;">Período: ${safePeriod} • Filial: ${safeDept}</div>
         </td></tr>
         <tr><td style="padding:24px 28px;">
           <table role="presentation" width="100%" cellspacing="8" cellpadding="0" style="margin-bottom:20px;">
@@ -417,39 +419,155 @@ export function resolveCollaboratorEmail(row) {
   return null;
 }
 
+export function describeSmtpFailure(err) {
+  const code = String(err?.code || '').trim().toUpperCase();
+  const responseCode = err?.responseCode ? String(err.responseCode).trim() : '';
+  const rawResp = String(err?.response || err?.message || '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const combined = [code, responseCode, rawResp].filter(Boolean).join(' ');
+  const scrubbedDetail = rawResp
+    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[e-mail]')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 110);
+
+  if (
+    /5\.4\.5|daily\s+(user\s+)?sending\s+(limit|quota)|sending\s+limit\s+exceeded|too\s+many\s+messages/i.test(
+      combined
+    )
+  ) {
+    return {
+      errorCode: responseCode === '550' || /5\.4\.5/.test(combined) ? '550 5.4.5' : code || responseCode || 'SMTP_DAILY_LIMIT',
+      errorMessage:
+        'Limite diário de envios da conta SMTP/Gmail atingido (550 5.4.5). Aguarde o reset de 24h ou configure outro remetente/provedor SMTP.',
+    };
+  }
+
+  if (
+    code === 'EAUTH' ||
+    responseCode === '535' ||
+    /5\.7\.8|invalid login|username and password not accepted|authentication failed/i.test(combined)
+  ) {
+    return {
+      errorCode: code || responseCode || 'EAUTH',
+      errorMessage:
+        'Autenticação SMTP recusada (535/EAUTH). Verifique EMAIL_USER e a Senha de App em EMAIL_PASS.',
+    };
+  }
+
+  if (isRetryableSmtpError(err)) {
+    const netTag = code || 'NETWORK';
+    return {
+      errorCode: netTag,
+      errorMessage: `Não foi possível conectar ao servidor SMTP (${netTag}). Verifique SMTP_HOST, SMTP_PORT e conectividade.`,
+    };
+  }
+
+  if (code === 'EENVELOPE' || ['501', '550', '551', '553'].includes(responseCode)) {
+    const tag = [code, responseCode].filter(Boolean).join(' ') || 'EENVELOPE';
+    return {
+      errorCode: tag,
+      errorMessage: `Envelope SMTP recusado (${tag})${
+        scrubbedDetail ? `: ${scrubbedDetail}` : '. Verifique remetente EMAIL_USER e destinatários.'
+      }`,
+    };
+  }
+
+  const tag = [code, responseCode].filter(Boolean).join(' ') || 'SMTP_ERROR';
+  return {
+    errorCode: tag,
+    errorMessage: `Falha ao enviar e-mail pelo SMTP (${tag}${scrubbedDetail ? `: ${scrubbedDetail}` : ''}).`,
+  };
+}
+
 export async function sendMailSafe({ to, bcc, subject, text, html }) {
   const transporter = getMailTransporter();
   const sender = getSmtpUser();
   if (!transporter || !sender) {
-    return { sent: false, simulated: true, errorCode: 'SMTP_NOT_CONFIGURED' };
+    return {
+      sent: false,
+      simulated: true,
+      errorCode: 'SMTP_NOT_CONFIGURED',
+      errorMessage: 'Variáveis SMTP (EMAIL_USER / EMAIL_PASS) não configuradas no servidor.',
+    };
   }
 
+  if (!isValidEmail(sender)) {
+    return {
+      sent: false,
+      simulated: false,
+      errorCode: 'INVALID_SMTP_USER',
+      errorMessage: 'Variável EMAIL_USER não contém um endereço de e-mail válido.',
+    };
+  }
+
+  const toList = Array.from(
+    new Set(
+      (Array.isArray(to) ? to : [to])
+        .map((e) => String(e || '').trim())
+        .filter((e) => isValidEmail(e))
+    )
+  );
+  const bccList = Array.from(
+    new Set(
+      (bcc || [])
+        .map((e) => String(e || '').trim())
+        .filter((e) => isValidEmail(e))
+    )
+  );
+  if (toList.length === 0 && bccList.length === 0) {
+    return {
+      sent: false,
+      simulated: false,
+      errorCode: 'NO_VALID_RECIPIENT',
+      errorMessage: 'Nenhum destinatário possui e-mail válido cadastrado.',
+    };
+  }
+
+  const mailOptions = {
+    from: `"Pontual Gestão de Pessoas" <${sender}>`,
+    replyTo: `"Suporte Pontual" <${sender}>`,
+    to: toList.length > 0 ? toList.join(', ') : sender,
+    ...(bccList.length > 0 ? { bcc: bccList.join(', ') } : {}),
+    subject,
+    text,
+    html,
+  };
+
   try {
-    const toList = (Array.isArray(to) ? to : [to]).filter((e) => isValidEmail(e));
-    const bccList = (bcc || []).filter((e) => isValidEmail(e));
-    if (toList.length === 0 && bccList.length === 0) {
-      return { sent: false, simulated: false, errorCode: 'NO_VALID_RECIPIENT' };
-    }
-
-    const info = await transporter.sendMail({
-      from: `"Pontual Gestão de Pessoas" <${sender}>`,
-      replyTo: `"Suporte Pontual" <${sender}>`,
-      to: toList.length > 0 ? toList.join(', ') : sender,
-      ...(bccList.length > 0 ? { bcc: bccList.join(', ') } : {}),
-      subject,
-      text,
-      html,
-    });
-
+    const info = await transporter.sendMail(mailOptions);
     return { sent: true, simulated: false, messageId: info.messageId };
   } catch (err) {
-    const errorCode = String(err?.code || err?.responseCode || err?.message || 'SMTP_ERROR').slice(0, 80);
+    const cfg = resolveSmtpConfig();
+    if (!cfg.hasExplicitPort && cfg.port === 465 && isRetryableSmtpError(err)) {
+      resetMailTransporter();
+      try {
+        const fallbackTransporter = buildSmtpTransporter({
+          host: cfg.host,
+          port: 587,
+          secure: false,
+          user: cfg.user,
+          pass: cfg.pass,
+        });
+        const info = await fallbackTransporter.sendMail(mailOptions);
+        cacheMailTransporter(fallbackTransporter, `${cfg.host}:587:false:${cfg.user}`);
+        return { sent: true, simulated: false, messageId: info.messageId };
+      } catch (fallbackErr) {
+        err = fallbackErr;
+      }
+    }
+
+    const { errorCode, errorMessage } = describeSmtpFailure(err);
     console.warn(
       '[TrainingMail Vercel] Falha ao enviar e-mail:',
-      maskEmail(Array.isArray(to) ? to[0] : to),
+      maskEmail(toList[0] || bccList[0] || sender),
       errorCode
     );
-    return { sent: false, simulated: false, errorCode };
+    return { sent: false, simulated: false, errorCode, errorMessage };
   }
 }
 
@@ -469,6 +587,7 @@ export async function sendMailBatchTracked(messages) {
   let failed = 0;
   let simulated = false;
   let firstErrorCode = '';
+  let firstErrorMessage = '';
 
   for (const msg of list) {
     const res = await sendMailSafe(msg);
@@ -478,6 +597,7 @@ export async function sendMailBatchTracked(messages) {
       failed += 1;
       if (res.simulated) simulated = true;
       if (!firstErrorCode && res.errorCode) firstErrorCode = res.errorCode;
+      if (!firstErrorMessage && res.errorMessage) firstErrorMessage = res.errorMessage;
     }
   }
 
@@ -485,9 +605,12 @@ export async function sendMailBatchTracked(messages) {
   if (sent === 0) {
     reason = simulated
       ? 'Variáveis SMTP (EMAIL_USER / EMAIL_PASS) não configuradas no servidor.'
-      : `Falha ao enviar e-mail pelo SMTP${firstErrorCode ? ` (${firstErrorCode})` : ''}. Verifique Senha de App e provedor.`;
+      : firstErrorMessage ||
+        `Falha ao enviar e-mail pelo SMTP${firstErrorCode ? ` (${firstErrorCode})` : ''}. Verifique Senha de App e provedor.`;
   } else if (failed > 0) {
-    reason = `${sent} e-mail(s) enviado(s); ${failed} falha(s)${firstErrorCode ? ` (${firstErrorCode})` : ''}.`;
+    reason = `${sent} e-mail(s) enviado(s); ${failed} falha(s)${
+      firstErrorMessage ? `: ${firstErrorMessage}` : firstErrorCode ? ` (${firstErrorCode})` : ''
+    }`;
   }
 
   return {
@@ -537,7 +660,7 @@ export async function insertChatMessageDual({
         {
           id: scopedChannel,
           name: 'Treinamentos Ao Vivo',
-          description: 'Divulgação de turmas MoveOn, Conecta e Liderança',
+          description: 'Divulgação de turmas de treinamento',
           badge: 'Treinos',
           created_by: senderName || 'RH / Gestão',
         },
@@ -586,7 +709,21 @@ export async function insertNotificationsBatch({
   }));
 
   const { error } = await supabaseAdmin.from('TAB_Notificacao').insert(rows);
-  return error ? 0 : rows.length;
+  if (error) return 0;
+
+  void sendWebPushToEmployees({
+    supabaseAdmin,
+    employeeIds: uniqueIds,
+    payload: {
+      title,
+      body: message,
+      url: '/',
+      tag: 'pontual-training',
+      requireInteraction: Boolean(actionRequired),
+    },
+  }).catch(() => undefined);
+
+  return rows.length;
 }
 
 export async function resolveDirectLeaderIds({ supabaseAdmin, employeeId, companyId }) {

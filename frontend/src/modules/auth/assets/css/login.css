@@ -646,6 +646,75 @@ input[type="password"]::-ms-clear {
 }
 
 /* =========================================================
+   OPÇÕES DE LOGIN (MANTER CONECTADO / ESQUECI SENHA)
+   ========================================================= */
+
+.pontual-login-page .login-options-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: -6px 0 4px;
+}
+
+.pontual-login-page .remember-me-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.80);
+    cursor: pointer;
+    user-select: none;
+    line-height: 1.3;
+}
+
+.pontual-login-page .remember-me-checkbox {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 16px;
+    height: 16px;
+    min-width: 16px;
+    min-height: 16px;
+    padding: 0;
+    margin: 0;
+    border-radius: 5px;
+    border: 1.5px solid rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.04);
+    cursor: pointer;
+    position: relative;
+    transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.pontual-login-page .remember-me-checkbox:hover {
+    border-color: #f89642;
+}
+
+.pontual-login-page .remember-me-checkbox:focus-visible {
+    outline: none;
+    border-color: #f89642;
+    box-shadow: 0 0 0 3px rgba(248, 150, 66, 0.22);
+}
+
+.pontual-login-page .remember-me-checkbox:checked {
+    border-color: transparent;
+    background: linear-gradient(135deg, #f89642, #96183c);
+}
+
+.pontual-login-page .remember-me-checkbox:checked::after {
+    content: "";
+    position: absolute;
+    left: 5px;
+    top: 2px;
+    width: 4px;
+    height: 8px;
+    border: solid #ffffff;
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+}
+
+/* =========================================================
    BOTÃO ENTRAR
 ========================================================= */
 
@@ -1291,6 +1360,23 @@ input[type="password"]::-ms-clear {
 .pontual-login-page.theme-light .eye:hover, html.light .pontual-login-page .eye:hover,
 .pontual-login-page.theme-light .password-button:hover , html.light .pontual-login-page .password-button:hover {
     color: #96183c;
+}
+
+.pontual-login-page.theme-light .remember-me-label,
+html.light .pontual-login-page .remember-me-label {
+    color: #374151;
+}
+
+.pontual-login-page.theme-light .remember-me-checkbox,
+html.light .pontual-login-page .remember-me-checkbox {
+    border-color: #cbd5e1;
+    background: #ffffff;
+}
+
+.pontual-login-page.theme-light .remember-me-checkbox:checked,
+html.light .pontual-login-page .remember-me-checkbox:checked {
+    border-color: transparent;
+    background: linear-gradient(135deg, #f89642, #96183c);
 }
 
 .pontual-login-page.theme-light .login-text, html.light .pontual-login-page .login-text,

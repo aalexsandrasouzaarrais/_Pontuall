@@ -3,9 +3,7 @@ import { BarChart3, Bell, BellRing, Send, X } from 'lucide-react';
 import type { Employee, Shift } from '@/types';
 import {
   getNotificationPermissionStatus,
-  requestWebPushPermission,
-  showPwaNotificationOrFallback,
-  subscribeWebPushIfAvailable,
+  subscribeToWebPush,
 } from '@/shared/services/webPushService';
 import { showPolishedToast } from '@/components/ui/halo-toast';
 import type { Training, TrainingDispatch, TrainingEnrollment } from '../types/training';
@@ -88,26 +86,26 @@ export const ManagerTrainingCommunicationsHub: React.FC<
   };
 
   const handleEnableWebPush = async () => {
-    const status = await requestWebPushPermission();
-    setPushPermission(status);
-    if (status === 'granted') {
-      await subscribeWebPushIfAvailable();
-      await showPwaNotificationOrFallback({
-        title: '🔔 Web Push Ativado no Pontuall',
-        body: 'Alertas de treinamentos, aprovações e ciência agora chegam em tempo real no PWA.',
-        tag: 'pontual-push-enabled',
-      });
+    const res = await subscribeToWebPush();
+    setPushPermission(getNotificationPermissionStatus());
+
+    if (res.ok) {
       showPolishedToast({
-        title: 'Web Push ativado!',
-        description: 'Notificações em tempo real habilitadas no navegador/PWA.',
+        title: 'Web Push real ativado!',
+        description:
+          'Assinatura salva! Alertas de treinamentos e ciência chegam mesmo com o app ou navegador fechados.',
         rimVariant: 'success',
       });
     } else {
       showPolishedToast({
-        title: 'Fallback para o Sino ativo',
+        title:
+          res.errorCode === 'ios_requires_install'
+            ? 'Instale o PWA no iOS para ativar o Push'
+            : 'Fallback para o Sino ativo',
         description:
+          res.error ||
           'Permissão de push não concedida — todos os avisos seguem entregues via TAB_Notificacao.',
-        rimVariant: 'default',
+        rimVariant: res.errorCode === 'ios_requires_install' ? 'default' : 'destructive',
       });
     }
   };
@@ -127,6 +125,7 @@ export const ManagerTrainingCommunicationsHub: React.FC<
         isRh={isRh}
         onShiftCreated={onShiftCreated}
         onNavigateToCalendar={onNavigateToCalendar}
+        onDispatchCreated={handleDispatchCreated}
         renderDispatchActions={(training, remainingSeats) => {
           const countForTraining = dispatches.filter((d) => d.trainingId === training.id).length;
           return (

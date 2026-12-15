@@ -5,6 +5,9 @@ import bcrypt from 'bcryptjs';
 import rateLimit from 'express-rate-limit';
 import {
   AuthenticatedRequest,
+  SESSION_DEFAULT_TTL_SECONDS,
+  SESSION_REMEMBER_TTL_SECONDS,
+  SESSION_RENEW_THRESHOLD_SECONDS,
   signAuthToken,
   getJwtSecret,
   requireAuth,
@@ -100,8 +103,10 @@ const registerLimiter = rateLimit({
 // Login de colaborador ou gestor (suporta e-mail corporativo ou matrícula)
 authRoutes.post('/login', loginLimiter, async (req: Request, res: Response): Promise<void> => {
   try {
-    const { identificador, email, senha, perfil } = req.body || {};
+    const { identificador, email, senha, perfil, rememberMe, manterConectado } = req.body || {};
     const rawIdent = String(identificador ?? email ?? '').trim();
+    const keepConnected = rememberMe === true || manterConectado === true;
+    const ttlSeconds = keepConnected ? SESSION_REMEMBER_TTL_SECONDS : SESSION_DEFAULT_TTL_SECONDS;
 
     if (!rawIdent || !senha || typeof senha !== 'string' || !senha.trim()) {
       res.status(400).json({ error: 'E-mail/matrícula e senha são obrigatórios.' });
@@ -239,20 +244,26 @@ authRoutes.post('/login', loginLimiter, async (req: Request, res: Response): Pro
       }
     }
 
-    const token = signAuthToken({
-      sub: usuario.Idf_Colaborador,
-      email: usuario.Eml_Corporativo,
-      perfil: usuario.Tpo_Perfil,
-      isMasterManager: Boolean(usuario.Flg_Gestor_Master),
-      companyId: usuario.Idf_Empresa || null,
-    });
+    const token = signAuthToken(
+      {
+        sub: usuario.Idf_Colaborador,
+        email: usuario.Eml_Corporativo,
+        perfil: usuario.Tpo_Perfil,
+        isMasterManager: Boolean(usuario.Flg_Gestor_Master),
+        companyId: usuario.Idf_Empresa || null,
+        rememberMe: keepConnected,
+      },
+      ttlSeconds
+    );
 
-    setSessionCookie(req, res, token);
+    setSessionCookie(req, res, token, ttlSeconds, { persistent: keepConnected });
 
     // Retorna os dados do usuário autenticado (sem Des_Senha_Hash) e token JWT
     res.json({
       success: true,
       token,
+      rememberMe: keepConnected,
+      expiresInSeconds: ttlSeconds,
       colaborador: {
         id: usuario.Idf_Colaborador,
         matricula: usuario.Cod_Matricula,
@@ -311,8 +322,43 @@ authRoutes.get('/me', requireAuth, async (req: Request, res: Response): Promise<
       companyCnpj = emp?.Num_CNPJ;
     }
 
+    let gestorIds: string[] = [];
+    if (usuario.Tpo_Perfil === 'colaborador') {
+      const { data: vinculos } = await supabaseAdmin
+        .from('TAB_Gestor_Colaborador')
+        .select('Idf_Gestor')
+        .eq('Idf_Colaborador', usuario.Idf_Colaborador);
+      if (vinculos) {
+        gestorIds = vinculos.map((v: any) => v.Idf_Gestor);
+      }
+    }
+
+    const rememberMe = Boolean(authUser.rememberMe);
+    let refreshedToken: string | undefined;
+
+    if (rememberMe) {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const remainingSec = typeof authUser.exp === 'number' ? authUser.exp - nowSec : 0;
+      if (remainingSec < SESSION_RENEW_THRESHOLD_SECONDS || authUser.authSource === 'cookie') {
+        refreshedToken = signAuthToken(
+          {
+            sub: usuario.Idf_Colaborador,
+            email: usuario.Eml_Corporativo,
+            perfil: usuario.Tpo_Perfil,
+            isMasterManager: Boolean(usuario.Flg_Gestor_Master),
+            companyId: usuario.Idf_Empresa || null,
+            rememberMe: true,
+          },
+          SESSION_REMEMBER_TTL_SECONDS
+        );
+        setSessionCookie(req, res, refreshedToken, SESSION_REMEMBER_TTL_SECONDS, { persistent: true });
+      }
+    }
+
     res.json({
       success: true,
+      rememberMe,
+      ...(refreshedToken ? { token: refreshedToken } : {}),
       colaborador: {
         id: usuario.Idf_Colaborador,
         matricula: usuario.Cod_Matricula,
@@ -326,6 +372,7 @@ authRoutes.get('/me', requireAuth, async (req: Request, res: Response): Promise<
         companyId: usuario.Idf_Empresa,
         companyCnpj,
         isMasterManager: Boolean(usuario.Flg_Gestor_Master),
+        managerIds: gestorIds,
       },
     });
   } catch {
