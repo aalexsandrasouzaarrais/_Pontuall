@@ -88,8 +88,9 @@ export function urlBase64ToUint8Array(base64String: string): Uint8Array {
 }
 
 export function getConfiguredVapidPublicKey(): string {
-  const env = (typeof import.meta !== 'undefined' ? (import.meta as any).env : undefined) || {};
-  return String(env.VITE_VAPID_PUBLIC_KEY || env.VITE_WEB_PUSH_PUBLIC_KEY || '').trim();
+  return String(
+    import.meta.env.VITE_VAPID_PUBLIC_KEY || import.meta.env.VITE_WEB_PUSH_PUBLIC_KEY || ''
+  ).trim();
 }
 
 export function isWebPushSupported(): boolean {
@@ -141,10 +142,11 @@ async function resolveClientAuthToken(): Promise<string | null> {
 }
 
 function buildPushApiEndpoints(action: string): string[] {
-  const env = (typeof import.meta !== 'undefined' ? (import.meta as any).env : undefined) || {};
-  const backendBase = String(env.VITE_BACKEND_URL || env.VITE_API_URL || '').replace(/\/+$/, '');
+  const backendBase = String(
+    import.meta.env.VITE_BACKEND_URL || import.meta.env.VITE_API_URL || ''
+  ).replace(/\/+$/, '');
   const cleanAction = action.replace(/^\/+/, '');
-  const isDev = Boolean(env.DEV);
+  const isDev = Boolean(import.meta.env.DEV);
 
   return [
     ...(backendBase ? [`${backendBase}/api/push/${cleanAction}`] : []),
@@ -164,6 +166,8 @@ async function callPushApi<T extends { ok?: boolean; error?: string }>(
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
 
+  let lastStatus = 0;
+
   for (const endpoint of buildPushApiEndpoints(action)) {
     try {
       const response = await fetch(endpoint, {
@@ -173,6 +177,7 @@ async function callPushApi<T extends { ok?: boolean; error?: string }>(
         ...(method === 'POST' ? { body: JSON.stringify(body || {}) } : {}),
       });
 
+      lastStatus = response.status;
       const json = (await response.json().catch(() => null)) as T | null;
 
       if (response.ok && json) {
@@ -187,22 +192,60 @@ async function callPushApi<T extends { ok?: boolean; error?: string }>(
     }
   }
 
-  return { reached: false, status: 0 };
+  return { reached: false, status: lastStatus };
+}
+
+async function resolveVapidPublicKeyDetailed(overrideKey?: string): Promise<{
+  publicKey: string | null;
+  error?: string;
+  errorCode?: WebPushErrorCode;
+}> {
+  const cleanOverride = String(overrideKey || '').trim();
+  if (cleanOverride) return { publicKey: cleanOverride };
+
+  const envKey = getConfiguredVapidPublicKey();
+  if (envKey) return { publicKey: envKey };
+
+  const apiRes = await callPushApi<{
+    ok?: boolean;
+    configured?: boolean;
+    publicKey?: string | null;
+    reason?: string;
+    error?: string;
+  }>('public-key', 'GET');
+
+  if (apiRes.reached && apiRes.data?.publicKey) {
+    const key = String(apiRes.data.publicKey).trim();
+    if (key) return { publicKey: key };
+  }
+
+  if (apiRes.reached && (apiRes.data?.reason || apiRes.data?.error)) {
+    return {
+      publicKey: null,
+      errorCode: 'missing_vapid_key',
+      error: String(apiRes.data.reason || apiRes.data.error),
+    };
+  }
+
+  if (!apiRes.reached && apiRes.status >= 500) {
+    return {
+      publicKey: null,
+      errorCode: 'server_error',
+      error: `Erro interno no servidor ao consultar a chave pública VAPID (HTTP ${apiRes.status}). Verifique os logs da API.`,
+    };
+  }
+
+  return {
+    publicKey: null,
+    errorCode: 'missing_vapid_key',
+    error:
+      'Chave pública VAPID não configurada. Defina VITE_VAPID_PUBLIC_KEY no frontend ou VAPID_PUBLIC_KEY no servidor.',
+  };
 }
 
 export async function resolveVapidPublicKey(overrideKey?: string): Promise<string | null> {
-  const cleanOverride = String(overrideKey || '').trim();
-  if (cleanOverride) return cleanOverride;
-
-  const envKey = getConfiguredVapidPublicKey();
-  if (envKey) return envKey;
-
-  const apiRes = await callPushApi<{ ok?: boolean; publicKey?: string | null }>('public-key', 'GET');
-  if (apiRes.reached && apiRes.data?.publicKey) {
-    return String(apiRes.data.publicKey).trim() || null;
-  }
-
-  return null;
+  const resolved = await resolveVapidPublicKeyDetailed(overrideKey);
+  return resolved.publicKey;
 }
 
 function uint8ArraysEqual(a: Uint8Array, b: Uint8Array): boolean {
@@ -330,15 +373,17 @@ export async function subscribeToWebPush(options?: {
     };
   }
 
-  const vapidPublicKey = await resolveVapidPublicKey(options?.vapidPublicKey);
-  if (!vapidPublicKey) {
+  const vapidResolution = await resolveVapidPublicKeyDetailed(options?.vapidPublicKey);
+  if (!vapidResolution.publicKey) {
     return {
       ok: false,
-      errorCode: 'missing_vapid_key',
+      errorCode: vapidResolution.errorCode || 'missing_vapid_key',
       error:
+        vapidResolution.error ||
         'Chave pública VAPID não configurada. Defina VITE_VAPID_PUBLIC_KEY no frontend ou VAPID_PUBLIC_KEY no servidor.',
     };
   }
+  const vapidPublicKey = vapidResolution.publicKey;
 
   const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey);
   if (applicationServerKey.length === 0) {
