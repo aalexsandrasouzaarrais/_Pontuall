@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
+import { authenticateRequest, signHs256Jwt } from '../../../../api/auth/_security.js';
 import routerHandler, { resolveTrainingAction } from '../../../../api/training/router.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -150,5 +151,27 @@ describe('Vercel Hobby Limit & Router Único (/api/training/*)', () => {
     vi.fn();
     await routerHandler({ method: 'POST', headers: {}, url: '/api/training/inexistente' }, missingRes);
     expect(missingRes._status).toBe(404);
+  });
+
+  it('usa cookie pontual_session válido como fallback quando Authorization Bearer está inválido ou expirado', async () => {
+    const validJwt = signHs256Jwt({
+      sub: '11111111-1111-4111-8111-111111111111',
+      email: 'colab@empresa.com',
+      perfil: 'colaborador',
+      isMasterManager: false,
+      companyId: '22222222-2222-4222-8222-222222222222',
+    });
+    expect(validJwt).toBeTruthy();
+
+    const auth = await authenticateRequest({
+      headers: {
+        authorization: 'Bearer expired.invalid.token',
+        cookie: `pontual_session=${encodeURIComponent(validJwt!)}`,
+      },
+    });
+
+    expect(auth.status).toBe(200);
+    expect(auth.user?.sub).toBe('11111111-1111-4111-8111-111111111111');
+    expect(auth.user?.authSource).toBe('cookie');
   });
 });
