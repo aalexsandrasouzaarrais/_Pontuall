@@ -1,5 +1,10 @@
-import webpush from 'web-push';
+import * as webpushModule from 'web-push';
 import { getSupabaseAdmin, isUuid } from '../auth/_security.js';
+
+const webpush =
+  typeof webpushModule.setVapidDetails === 'function'
+    ? webpushModule
+    : webpushModule.default;
 
 const BASE64URL_KEY_RE = /^[A-Za-z0-9_-]+=*$/;
 const DEFAULT_VAPID_SUBJECT = 'mailto:suporte@pontuall.com.br';

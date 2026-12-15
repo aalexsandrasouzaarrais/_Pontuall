@@ -9,9 +9,31 @@ import {
 
 describe('Web Push PWA Service', () => {
   afterEach(() => {
+    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
+
+  function stubPushEnvironment() {
+    const registrationMock = {
+      pushManager: {
+        getSubscription: vi.fn().mockResolvedValue(null),
+        subscribe: vi.fn(),
+      },
+    };
+    vi.stubGlobal('window', { PushManager: function PushManager() {} });
+    vi.stubGlobal('navigator', {
+      userAgent: 'VitestBrowser/1.0',
+      serviceWorker: {
+        getRegistration: vi.fn().mockResolvedValue(registrationMock),
+        ready: Promise.resolve(registrationMock),
+      },
+    });
+    vi.stubGlobal('Notification', {
+      permission: 'granted',
+      requestPermission: vi.fn().mockResolvedValue('granted'),
+    });
+  }
 
   it('sanitiza URL de destino das notificações bloqueando origens externas e esquemas perigosos', () => {
     expect(sanitizeNotificationTargetUrl('/treinamentos?tab=analytics')).toBe(
@@ -192,5 +214,49 @@ describe('Web Push PWA Service', () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
       endpoint: 'https://fcm.googleapis.com/fcm/send/sample-token-123',
     });
+  });
+
+  it('retorna server_error com HTTP 500 quando /api/push/public-key falha no servidor', async () => {
+    vi.stubEnv('VITE_VAPID_PUBLIC_KEY', '');
+    vi.stubEnv('VITE_WEB_PUSH_PUBLIC_KEY', '');
+    stubPushEnvironment();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 500,
+        json: async () => null,
+      })
+    );
+
+    const res = await subscribeToWebPush();
+    expect(res.ok).toBe(false);
+    expect(res.errorCode).toBe('server_error');
+    expect(res.error).toContain('HTTP 500');
+  });
+
+  it('exibe o motivo detalhado retornado por /api/push/public-key quando a chave não é retornada', async () => {
+    const serverReason = 'VAPID_SUBJECT inválido (utilize mailto:email@dominio ou URL https://).';
+    vi.stubEnv('VITE_VAPID_PUBLIC_KEY', '');
+    vi.stubEnv('VITE_WEB_PUSH_PUBLIC_KEY', '');
+    stubPushEnvironment();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          configured: false,
+          publicKey: null,
+          reason: serverReason,
+        }),
+      })
+    );
+
+    const res = await subscribeToWebPush();
+    expect(res.ok).toBe(false);
+    expect(res.errorCode).toBe('missing_vapid_key');
+    expect(res.error).toBe(serverReason);
   });
 });
