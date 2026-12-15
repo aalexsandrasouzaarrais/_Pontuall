@@ -1,6 +1,7 @@
 import { Router, Response } from 'express';
 import rateLimit from 'express-rate-limit';
-import { AuthenticatedRequest, requireAuth } from '../../shared/authSecurity.js';
+import { AuthenticatedRequest, isUuid, requireAuth } from '../../shared/authSecurity.js';
+import { supabaseAdmin } from '../../shared/supabase.js';
 import {
   sanitizeRelativePushPath,
   validatePushEndpoint,
@@ -29,6 +30,14 @@ const pushTestLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { ok: false, error: 'Limite de envios de teste Web Push atingido. Tente novamente em instantes.' },
+});
+
+const pushSendLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { ok: false, error: 'Limite de envios Web Push atingido. Aguarde instantes.' },
 });
 
 /**
@@ -172,7 +181,7 @@ pushRoutes.post(
         title,
         body,
         icon: '/icons/pwa-192x192.png',
-        badge: '/icons/pwa-192x192.png',
+        badge: '/icons/push-badge-bell-96.png',
         url,
         tag: `pontual-push-test-${Date.now()}`,
       },
@@ -212,6 +221,112 @@ pushRoutes.post(
       ...stats,
       ok: true,
       message: `Push real enviado para ${stats.sent} inscrição(ões) ativa(s).`,
+    });
+  }
+);
+
+function collectTargetPushIds(body: Record<string, unknown>): string[] {
+  const candidates: string[] = [];
+  if (typeof body.targetEmployeeId === 'string') {
+    candidates.push(body.targetEmployeeId);
+  }
+  if (Array.isArray(body.targetEmployeeIds)) {
+    for (const id of body.targetEmployeeIds) {
+      if (typeof id === 'string') candidates.push(id);
+    }
+  }
+  return Array.from(new Set(candidates.map((id) => id.trim()).filter((id) => isUuid(id)))).slice(
+    0,
+    100
+  );
+}
+
+/**
+ * POST /api/push/send
+ * Dispara notificacao Web Push multi-tenant para colaboradores da mesma empresa.
+ */
+pushRoutes.post(
+  '/send',
+  pushSendLimiter,
+  requireAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const authUser = req.authUser;
+    if (!authUser) {
+      res.status(401).json({ ok: false, error: 'Autenticação obrigatória.' });
+      return;
+    }
+
+    const bodyObj =
+      req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const rawIds = collectTargetPushIds(bodyObj);
+    if (rawIds.length === 0) {
+      res.status(400).json({ ok: false, error: 'Destinatário(s) Web Push inválido(s).' });
+      return;
+    }
+
+    const title = typeof bodyObj.title === 'string' ? bodyObj.title.trim().slice(0, 140) : '';
+    const body = String(bodyObj.body ?? bodyObj.message ?? '')
+      .trim()
+      .slice(0, 400);
+    if (!title && !body) {
+      res
+        .status(400)
+        .json({ ok: false, error: 'Informe o título ou a mensagem da notificação.' });
+      return;
+    }
+
+    const url = sanitizeRelativePushPath(typeof bodyObj.url === 'string' ? bodyObj.url : undefined, '/');
+    const tag =
+      String(bodyObj.tag || 'pontual-notification')
+        .trim()
+        .slice(0, 80) || 'pontual-notification';
+    const requireInteraction = Boolean(bodyObj.requireInteraction);
+
+    const { data: colabs, error: dbErr } = await supabaseAdmin
+      .from('TAB_Colaborador')
+      .select('Idf_Colaborador, Idf_Empresa')
+      .in('Idf_Colaborador', rawIds)
+      .eq('Flg_Ativo', true);
+
+    if (dbErr) {
+      res.status(500).json({ ok: false, error: 'Erro ao validar destinatários da notificação.' });
+      return;
+    }
+
+    const callerCompanyId = authUser.companyId || null;
+    const authorizedIds = (colabs || [])
+      .filter(
+        (row: any) =>
+          row.Idf_Colaborador === authUser.sub ||
+          (callerCompanyId && row.Idf_Empresa === callerCompanyId)
+      )
+      .map((row: any) => String(row.Idf_Colaborador));
+
+    if (authorizedIds.length === 0) {
+      res.status(403).json({
+        ok: false,
+        error: 'Destinatário não autorizado para esta empresa.',
+      });
+      return;
+    }
+
+    const stats = await sendWebPushToEmployees({
+      employeeIds: authorizedIds,
+      companyId: callerCompanyId,
+      payload: {
+        title: title || 'Pontual — Atualização',
+        body: body || title,
+        icon: '/icons/pwa-192x192.png',
+        badge: '/icons/push-badge-bell-96.png',
+        url,
+        tag,
+        requireInteraction,
+      },
+    });
+
+    res.status(200).json({
+      ...stats,
+      ok: Boolean(stats.configured),
     });
   }
 );

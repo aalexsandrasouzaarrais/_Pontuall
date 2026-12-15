@@ -1,4 +1,5 @@
 import { supabase } from '@/shared/services/supabase';
+import { dispatchWebPushNotification } from '@/shared/services/webPushService';
 import { NotificationItem } from '@/types';
 
 function isValidUuid(id?: string): boolean {
@@ -142,6 +143,15 @@ export async function createNotificationSupabase(params: {
       console.warn('Erro ao inserir em TAB_Notificacao:', error.message);
       return null;
     }
+
+    void dispatchWebPushNotification({
+      targetEmployeeId: params.targetEmployeeId,
+      title: params.title,
+      body: params.message,
+      url: '/',
+      tag: `pontual-${params.type || 'system'}-${data?.Idf_Notificacao || Date.now()}`,
+      requireInteraction: Boolean(params.actionRequired),
+    });
 
     return mapRowToNotification(data);
   } catch (err: any) {

@@ -1,7 +1,8 @@
-const CACHE_NAME = 'pontual-pwa-v4';
+const CACHE_NAME = 'pontual-pwa-v5';
 const PRECACHE_URLS = [
   '/manifest.webmanifest',
   '/icons/pwa-192x192.png',
+  '/icons/push-badge-bell-96.png',
   '/icons/pwa-512x512.png',
   '/icons/apple-touch-icon.png',
 ];
@@ -139,7 +140,7 @@ self.addEventListener('message', (event) => {
     const title = String(payload.title || 'Pontual — Notificação').slice(0, 140);
     const body = String(payload.body || '').slice(0, 400);
     const icon = sanitizeNotificationAssetPath(payload.icon, '/icons/pwa-192x192.png');
-    const badge = sanitizeNotificationAssetPath(payload.badge, '/icons/pwa-192x192.png');
+    const badge = sanitizeNotificationAssetPath(payload.badge, '/icons/push-badge-bell-96.png');
     const safeUrl = sanitizeNotificationTargetUrl(payload.url);
 
     event.waitUntil(
@@ -176,7 +177,7 @@ self.addEventListener('push', (event) => {
   const title = String(payload.title || 'Pontual — Atualização').slice(0, 140);
   const body = String(payload.body || 'Você possui uma nova notificação no Pontual.').slice(0, 400);
   const icon = sanitizeNotificationAssetPath(payload.icon, '/icons/pwa-192x192.png');
-  const badge = sanitizeNotificationAssetPath(payload.badge, '/icons/pwa-192x192.png');
+  const badge = sanitizeNotificationAssetPath(payload.badge, '/icons/push-badge-bell-96.png');
   const safeUrl = sanitizeNotificationTargetUrl(payload.url || payload.data?.url);
 
   event.waitUntil(

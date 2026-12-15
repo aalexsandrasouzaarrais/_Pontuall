@@ -71,7 +71,7 @@ export default async function handler(req, res) {
       title,
       body,
       icon: '/icons/pwa-192x192.png',
-      badge: '/icons/pwa-192x192.png',
+      badge: '/icons/push-badge-bell-96.png',
       url,
       tag: `pontual-push-test-${Date.now()}`,
     },
