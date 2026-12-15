@@ -3075,6 +3075,11 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     setChatMessages(prev => [...prev, optimisticMsg]);
 
     try {
+      const hasExplicitChannelMembers = Boolean(
+        activeChatMode === 'channel' &&
+          activeChannelInfo?.members &&
+          activeChannelInfo.members.length > 0
+      );
       await sendChatMessageToSupabase({
         sender_id: senderId,
         sender_name: senderName,
@@ -3085,6 +3090,16 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         replyTo: replyToSend,
         channel: currentChatChannel,
         recipient_id: recipientId,
+        push:
+          activeChatMode === 'direct'
+            ? { enabled: true }
+            : {
+                enabled: true,
+                groupName: activeChannelInfo?.name || null,
+                ...(hasExplicitChannelMembers
+                  ? { recipientIds: activeChannelInfo!.members }
+                  : { broadcastCompany: true }),
+              },
       });
     } catch (err) {
       console.error('Erro ao enviar mensagem no gestor:', err);

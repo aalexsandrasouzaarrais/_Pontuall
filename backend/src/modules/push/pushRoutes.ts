@@ -237,8 +237,88 @@ function collectTargetPushIds(body: Record<string, unknown>): string[] {
   }
   return Array.from(new Set(candidates.map((id) => id.trim()).filter((id) => isUuid(id)))).slice(
     0,
-    100
+    200
   );
+}
+
+const EMPTY_DELIVERY_RESPONSE = {
+  ok: true,
+  configured: true,
+  attempted: 0,
+  sent: 0,
+  failed: 0,
+  removedExpired: 0,
+};
+
+async function resolveAuthorizedPushRecipients(params: {
+  rawIds: string[];
+  broadcastCompany: boolean;
+  excludeSelf: boolean;
+  callerSub: string;
+  callerCompanyId: string | null;
+}): Promise<{ ok: true; authorizedIds: string[] } | { ok: false; status: number; error: string }> {
+  const { rawIds, broadcastCompany, excludeSelf, callerSub, callerCompanyId } = params;
+
+  if (rawIds.length === 0) {
+    if (!broadcastCompany) {
+      return { ok: false, status: 400, error: 'Destinatário(s) Web Push inválido(s).' };
+    }
+    if (!callerCompanyId) {
+      return { ok: false, status: 403, error: 'Empresa não identificada para envio em grupo.' };
+    }
+
+    let query = supabaseAdmin
+      .from('TAB_Colaborador')
+      .select('Idf_Colaborador')
+      .eq('Idf_Empresa', callerCompanyId)
+      .eq('Flg_Ativo', true);
+
+    if (isUuid(callerSub)) {
+      query = query.neq('Idf_Colaborador', callerSub);
+    }
+
+    const { data: colabs, error: dbErr } = await query.limit(200);
+    if (dbErr) {
+      return { ok: false, status: 500, error: 'Erro ao validar destinatários da notificação.' };
+    }
+
+    const authorizedIds = (colabs || [])
+      .map((row: any) => String(row.Idf_Colaborador))
+      .filter((id) => id !== callerSub);
+
+    return { ok: true, authorizedIds };
+  }
+
+  const effectiveIds = excludeSelf ? rawIds.filter((id) => id !== callerSub) : rawIds;
+  if (excludeSelf && effectiveIds.length === 0) {
+    return { ok: true, authorizedIds: [] };
+  }
+
+  const { data: colabs, error: dbErr } = await supabaseAdmin
+    .from('TAB_Colaborador')
+    .select('Idf_Colaborador, Idf_Empresa')
+    .in('Idf_Colaborador', effectiveIds)
+    .eq('Flg_Ativo', true);
+
+  if (dbErr) {
+    return { ok: false, status: 500, error: 'Erro ao validar destinatários da notificação.' };
+  }
+
+  const authorizedIds = (colabs || [])
+    .filter((row: any) =>
+      excludeSelf
+        ? row.Idf_Colaborador !== callerSub &&
+          Boolean(callerCompanyId && row.Idf_Empresa === callerCompanyId)
+        : row.Idf_Colaborador === callerSub ||
+          Boolean(callerCompanyId && row.Idf_Empresa === callerCompanyId)
+    )
+    .map((row: any) => String(row.Idf_Colaborador));
+
+  if (authorizedIds.length === 0) {
+    return { ok: false, status: 403, error: 'Destinatário não autorizado para esta empresa.' };
+  }
+
+  return { ok: true, authorizedIds };
 }
 
 /**
@@ -258,12 +338,6 @@ pushRoutes.post(
 
     const bodyObj =
       req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
-    const rawIds = collectTargetPushIds(bodyObj);
-    if (rawIds.length === 0) {
-      res.status(400).json({ ok: false, error: 'Destinatário(s) Web Push inválido(s).' });
-      return;
-    }
-
     const title = typeof bodyObj.title === 'string' ? bodyObj.title.trim().slice(0, 140) : '';
     const body = String(bodyObj.body ?? bodyObj.message ?? '')
       .trim()
@@ -281,37 +355,31 @@ pushRoutes.post(
         .trim()
         .slice(0, 80) || 'pontual-notification';
     const requireInteraction = Boolean(bodyObj.requireInteraction);
+    const rawIds = collectTargetPushIds(bodyObj);
+    const excludeSelf = Boolean(bodyObj.excludeSelf);
+    const broadcastCompany = Boolean(bodyObj.broadcastCompany);
+    const callerCompanyId = authUser.companyId || null;
 
-    const { data: colabs, error: dbErr } = await supabaseAdmin
-      .from('TAB_Colaborador')
-      .select('Idf_Colaborador, Idf_Empresa')
-      .in('Idf_Colaborador', rawIds)
-      .eq('Flg_Ativo', true);
+    const resolution = await resolveAuthorizedPushRecipients({
+      rawIds,
+      broadcastCompany,
+      excludeSelf,
+      callerSub: authUser.sub,
+      callerCompanyId,
+    });
 
-    if (dbErr) {
-      res.status(500).json({ ok: false, error: 'Erro ao validar destinatários da notificação.' });
+    if (!resolution.ok) {
+      res.status(resolution.status).json({ ok: false, error: resolution.error });
       return;
     }
 
-    const callerCompanyId = authUser.companyId || null;
-    const authorizedIds = (colabs || [])
-      .filter(
-        (row: any) =>
-          row.Idf_Colaborador === authUser.sub ||
-          (callerCompanyId && row.Idf_Empresa === callerCompanyId)
-      )
-      .map((row: any) => String(row.Idf_Colaborador));
-
-    if (authorizedIds.length === 0) {
-      res.status(403).json({
-        ok: false,
-        error: 'Destinatário não autorizado para esta empresa.',
-      });
+    if (resolution.authorizedIds.length === 0) {
+      res.status(200).json(EMPTY_DELIVERY_RESPONSE);
       return;
     }
 
     const stats = await sendWebPushToEmployees({
-      employeeIds: authorizedIds,
+      employeeIds: resolution.authorizedIds,
       companyId: callerCompanyId,
       payload: {
         title: title || 'Pontual — Atualização',

@@ -409,4 +409,34 @@ describe('Web Push PWA Service', () => {
     expect(res.ok).toBe(false);
     expect(res.error).toContain('minimizado durante a contagem de 5s');
   });
+
+  it('envia POST /api/push/send com broadcastCompany e excludeSelf em grupos abertos do chat', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, sent: 3 }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const ok = await dispatchWebPushNotification({
+      broadcastCompany: true,
+      excludeSelf: true,
+      title: 'Ana Silva em #plantao',
+      body: 'Alguém disponível hoje?',
+      url: '/?open=chat',
+      tag: 'pontual-chat-grupo-123',
+    });
+
+    expect(ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/push/send');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      broadcastCompany: true,
+      excludeSelf: true,
+      title: 'Ana Silva em #plantao',
+      body: 'Alguém disponível hoje?',
+      url: '/?open=chat',
+      tag: 'pontual-chat-grupo-123',
+    });
+  });
 });

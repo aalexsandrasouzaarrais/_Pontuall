@@ -673,6 +673,8 @@ export async function subscribeWebPushIfAvailable(
 export async function dispatchWebPushNotification(params: {
   targetEmployeeId?: string;
   targetEmployeeIds?: string[];
+  broadcastCompany?: boolean;
+  excludeSelf?: boolean;
   title: string;
   body: string;
   url?: string;
@@ -692,13 +694,15 @@ export async function dispatchWebPushNotification(params: {
     );
     const title = String(params.title || '').trim();
     const body = String(params.body || '').trim();
-    if (ids.length === 0 || (!title && !body)) {
+    if ((ids.length === 0 && !params.broadcastCompany) || (!title && !body)) {
       return false;
     }
 
     const res = await callPushApi<{ ok?: boolean; sent?: number }>('send', 'POST', {
       ...(ids.length === 1 ? { targetEmployeeId: ids[0] } : {}),
-      targetEmployeeIds: ids,
+      ...(ids.length > 0 ? { targetEmployeeIds: ids } : {}),
+      ...(params.broadcastCompany && ids.length === 0 ? { broadcastCompany: true } : {}),
+      ...(params.excludeSelf ? { excludeSelf: true } : {}),
       title,
       body,
       url: sanitizeNotificationTargetUrl(params.url),

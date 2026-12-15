@@ -213,7 +213,13 @@ self.addEventListener('notificationclick', (event) => {
 
         if (targetClient) {
           targetClient.postMessage({ type: 'PONTUAL_NOTIFICATION_CLICK', data });
-          if (safeUrl !== '/' && targetClient.url !== targetUrl && 'navigate' in targetClient) {
+          let targetPath = safeUrl;
+          let clientPath = '/';
+          try {
+            targetPath = new URL(targetUrl).pathname;
+            clientPath = new URL(targetClient.url).pathname;
+          } catch {}
+          if (safeUrl !== '/' && targetPath !== clientPath && 'navigate' in targetClient) {
             return targetClient
               .navigate(targetUrl)
               .then((navigated) => (navigated || targetClient).focus())
