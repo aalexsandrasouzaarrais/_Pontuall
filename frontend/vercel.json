@@ -37,7 +37,7 @@
     },
     {
       "source": "/api/push/:action",
-      "destination": "/api/training/router?action=push-:action"
+      "destination": "/api/training/router?scope=push&action=:action"
     },
     {
       "source": "/((?!api/|sw\\.js|manifest\\.webmanifest|icons/|lp/).*)",

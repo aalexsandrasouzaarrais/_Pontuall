@@ -21,22 +21,38 @@ const ACTION_HANDLERS = {
   'push-test': pushTestHandler,
 };
 
-export function resolveTrainingAction(req) {
-  const queryAction = req?.query?.action;
-  if (typeof queryAction === 'string' && queryAction.trim()) {
-    return queryAction.trim().toLowerCase();
+function readFirstQueryValue(value) {
+  if (typeof value === 'string') return value.trim().toLowerCase();
+  if (Array.isArray(value) && typeof value[0] === 'string') return value[0].trim().toLowerCase();
+  return '';
+}
+
+function normalizeScopedAction(action, scope) {
+  if (!action || action.includes(':')) return '';
+  if (scope === 'push' && !action.startsWith('push-')) {
+    return `push-${action}`;
   }
-  if (Array.isArray(queryAction) && typeof queryAction[0] === 'string' && queryAction[0].trim()) {
-    return queryAction[0].trim().toLowerCase();
+  return action;
+}
+
+export function resolveTrainingAction(req) {
+  const queryScope = readFirstQueryValue(req?.query?.scope);
+  const queryAction = normalizeScopedAction(readFirstQueryValue(req?.query?.action), queryScope);
+  if (queryAction) {
+    return queryAction;
   }
 
   const rawUrl = typeof req?.url === 'string' ? req.url : '';
   if (rawUrl) {
     try {
       const parsed = new URL(rawUrl, 'http://localhost');
-      const paramAction = parsed.searchParams.get('action');
-      if (paramAction && paramAction.trim()) {
-        return paramAction.trim().toLowerCase();
+      const effectiveScope = queryScope || readFirstQueryValue(parsed.searchParams.get('scope'));
+      const paramAction = normalizeScopedAction(
+        readFirstQueryValue(parsed.searchParams.get('action')),
+        effectiveScope
+      );
+      if (paramAction) {
+        return paramAction;
       }
       const prefix = '/api/training/';
       const idx = parsed.pathname.indexOf(prefix);
@@ -47,7 +63,7 @@ export function resolveTrainingAction(req) {
           ?.trim()
           .toLowerCase();
         if (segment && segment !== 'router') {
-          return segment;
+          return normalizeScopedAction(segment, effectiveScope);
         }
       }
       const pushPrefix = '/api/push/';

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,7 +7,8 @@ import routerHandler, { resolveTrainingAction } from '../../../../api/training/r
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const FRONTEND_API_DIR = path.resolve(__dirname, '../../../../api');
+const FRONTEND_ROOT = path.resolve(__dirname, '../../../..');
+const FRONTEND_API_DIR = path.resolve(FRONTEND_ROOT, 'api');
 
 function listExposedServerlessFunctions(dir: string): string[] {
   const out: string[] = [];
@@ -83,6 +85,48 @@ describe('Vercel Hobby Limit & Router Único (/api/training/*)', () => {
     expect(resolveTrainingAction({ url: '/api/push/subscribe' })).toBe('push-subscribe');
     expect(resolveTrainingAction({ url: '/api/push/unsubscribe' })).toBe('push-unsubscribe');
     expect(resolveTrainingAction({ url: '/api/push/test' })).toBe('push-test');
+    expect(resolveTrainingAction({ query: { scope: 'push', action: 'public-key' } })).toBe(
+      'push-public-key'
+    );
+    expect(
+      resolveTrainingAction({ url: '/api/training/router?scope=push&action=subscribe' })
+    ).toBe('push-subscribe');
+    expect(
+      resolveTrainingAction({
+        query: { scope: 'push', action: 'push-:action' },
+        url: '/api/push/public-key',
+      })
+    ).toBe('push-public-key');
+  });
+
+  it('atende GET /api/training/router?scope=push&action=public-key com status 200', async () => {
+    const pubRes = createMockRes();
+    await routerHandler(
+      {
+        method: 'GET',
+        headers: {},
+        query: { scope: 'push', action: 'public-key' },
+        url: '/api/training/router?scope=push&action=public-key',
+      },
+      pubRes
+    );
+    expect(pubRes._status).toBe(200);
+    expect(pubRes._body).toMatchObject({ ok: true });
+    expect(typeof (pubRes._body as { configured: unknown }).configured).toBe('boolean');
+  });
+
+  it('carrega api/training/router.js e _webPush.js em Node ESM nativo sem erro de import', () => {
+    expect(() =>
+      execFileSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          "import('./api/training/router.js').then((m) => { if (typeof m.default !== 'function') process.exit(2); })",
+        ],
+        { cwd: FRONTEND_ROOT, stdio: 'pipe' }
+      )
+    ).not.toThrow();
   });
 
   it('retorna 200 para OPTIONS e 404 para ações desconhecidas ou propriedades de prototype', async () => {
