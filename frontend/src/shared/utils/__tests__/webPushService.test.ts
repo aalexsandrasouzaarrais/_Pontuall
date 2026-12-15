@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { safeStorage } from '@/shared/utils/safeStorage';
 import {
+  dispatchWebPushNotification,
   sanitizeNotificationTargetUrl,
+  sendTestWebPush,
   showPwaNotificationOrFallback,
   subscribeToWebPush,
   unsubscribeFromWebPush,
@@ -367,5 +369,74 @@ describe('Web Push PWA Service', () => {
     expect(res.ok).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][1].headers.Authorization).toBeUndefined();
+  });
+
+  it('envia POST /api/push/send via dispatchWebPushNotification com destino e payload sanitizado', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, sent: 1 }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const ok = await dispatchWebPushNotification({
+      targetEmployeeId: '11111111-1111-4111-8111-111111111111',
+      title: 'Nova Escala Publicada',
+      body: 'Você foi escalado(a) para amanhã das 08:00 às 17:00.',
+      url: '/',
+      tag: 'pontual-shift-1',
+    });
+
+    expect(ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/push/send');
+    expect(fetchMock.mock.calls[0][1].method).toBe('POST');
+    expect(fetchMock.mock.calls[0][1].keepalive).toBe(true);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      targetEmployeeId: '11111111-1111-4111-8111-111111111111',
+      targetEmployeeIds: ['11111111-1111-4111-8111-111111111111'],
+      title: 'Nova Escala Publicada',
+      body: 'Você foi escalado(a) para amanhã das 08:00 às 17:00.',
+      url: '/',
+      tag: 'pontual-shift-1',
+    });
+  });
+
+  it('retorna mensagem informativa em sendTestWebPush({ delaySeconds: 5 }) quando o navegador pausa a conexão ao minimizar', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Network suspended')));
+
+    const res = await sendTestWebPush({ delaySeconds: 5 });
+    expect(res.ok).toBe(false);
+    expect(res.error).toContain('minimizado durante a contagem de 5s');
+  });
+
+  it('envia POST /api/push/send com broadcastCompany e excludeSelf em grupos abertos do chat', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, sent: 3 }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const ok = await dispatchWebPushNotification({
+      broadcastCompany: true,
+      excludeSelf: true,
+      title: 'Ana Silva em #plantao',
+      body: 'Alguém disponível hoje?',
+      url: '/?open=chat',
+      tag: 'pontual-chat-grupo-123',
+    });
+
+    expect(ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/push/send');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      broadcastCompany: true,
+      excludeSelf: true,
+      title: 'Ana Silva em #plantao',
+      body: 'Alguém disponível hoje?',
+      url: '/?open=chat',
+      tag: 'pontual-chat-grupo-123',
+    });
   });
 });

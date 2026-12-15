@@ -1,4 +1,5 @@
 import { supabase } from '@/shared/services/supabase';
+import { dispatchWebPushNotification } from '@/shared/services/webPushService';
 import { validateUploadFile, validateUploadMagicBytes } from '@/shared/utils/security';
 
 export interface ChatAttachment {
@@ -185,6 +186,118 @@ export function serializeChatMessage(text: string, attachment?: ChatAttachment |
   });
 }
 
+export interface ChatPushOptions {
+  enabled?: boolean;
+  groupName?: string | null;
+  recipientIds?: string[];
+  broadcastCompany?: boolean;
+}
+
+export interface ChatPushNotificationPayload {
+  targetEmployeeIds: string[];
+  broadcastCompany: boolean;
+  title: string;
+  body: string;
+  url: string;
+  tag: string;
+  excludeSelf: true;
+}
+
+const CHAT_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function formatChatPushBody(text: string, attachment?: ChatAttachment | null): string | null {
+  const parsed = parseChatMessage(text, attachment);
+  const cleanText = String(parsed.text || '').replace(/\s+/g, ' ').trim();
+  const truncatedText =
+    cleanText.length > 200 ? `${cleanText.slice(0, 199).trimEnd()}…` : cleanText;
+
+  if (truncatedText && parsed.attachment) {
+    const prefix = parsed.attachment.type === 'image' ? '📷 ' : '📎 ';
+    return `${prefix}${truncatedText}`;
+  }
+  if (truncatedText) {
+    return truncatedText;
+  }
+  if (parsed.attachment) {
+    if (parsed.attachment.type === 'image') {
+      return '📷 Enviou uma imagem';
+    }
+    const cleanName = String(parsed.attachment.name || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    return cleanName ? `📎 Enviou um anexo: ${cleanName}` : '📎 Enviou um anexo';
+  }
+  return null;
+}
+
+/**
+ * Monta o payload de Web Push externo para uma mensagem de chat (1-a-1 ou grupo),
+ * garantindo exclusão do remetente, texto limpo (sem JSON/base64) e tag única.
+ */
+export function buildChatPushNotification(params: {
+  sender_id: string;
+  sender_name: string;
+  text: string;
+  attachment?: ChatAttachment | null;
+  channel?: string;
+  recipient_id?: string | null;
+  push?: ChatPushOptions;
+}): ChatPushNotificationPayload | null {
+  if (params.push?.enabled === false || isSystemControlMessage(params)) {
+    return null;
+  }
+
+  let targetEmployeeIds: string[] = [];
+  let broadcastCompany = false;
+
+  if (params.recipient_id) {
+    if (CHAT_UUID_REGEX.test(params.recipient_id) && params.recipient_id !== params.sender_id) {
+      targetEmployeeIds = [params.recipient_id];
+    }
+  } else if (Array.isArray(params.push?.recipientIds)) {
+    targetEmployeeIds = Array.from(
+      new Set(
+        params.push.recipientIds
+          .map((id) => String(id || '').trim())
+          .filter((id) => CHAT_UUID_REGEX.test(id) && id !== params.sender_id)
+      )
+    );
+  } else if (params.push?.broadcastCompany === true && CHAT_UUID_REGEX.test(params.sender_id)) {
+    broadcastCompany = true;
+  }
+
+  if (targetEmployeeIds.length === 0 && !broadcastCompany) {
+    return null;
+  }
+
+  const body = formatChatPushBody(params.text, params.attachment);
+  if (!body) {
+    return null;
+  }
+
+  const senderName = String(params.sender_name || '').trim() || 'Equipe Pontual';
+  const cleanGroupName = String(params.push?.groupName || '').trim().replace(/^#+/, '');
+  const title = (
+    !params.recipient_id && cleanGroupName
+      ? `${senderName} em #${cleanGroupName}`
+      : `Nova mensagem de ${senderName}`
+  ).slice(0, 140);
+
+  const slug =
+    getDisplayChatChannel(params.channel || 'chat')
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 28) || 'msg';
+
+  return {
+    targetEmployeeIds,
+    broadcastCompany,
+    title,
+    body,
+    url: '/?open=chat',
+    // Timestamp único evita que o navegador suprima alertas consecutivos (renotify padrão false no SW)
+    tag: `pontual-chat-${slug}-${Date.now()}`.slice(0, 80),
+    excludeSelf: true,
+  };
+}
+
 /**
  * Salva a mensagem no Supabase priorizando a coluna dedicada 'attachment'.
  * Se a coluna 'attachment' não existir no banco do usuário ainda, faz o fallback
@@ -200,7 +313,10 @@ export async function sendChatMessageToSupabase(params: {
   replyTo?: ChatReplyInfo | null;
   channel?: string;
   recipient_id?: string | null;
+  push?: ChatPushOptions;
 }): Promise<{ error: any }> {
+  let result: { error: any };
+
   // Se tem anexo ou resposta a uma mensagem específica, grava na coluna dedicada 'attachment'
   if (params.attachment || params.replyTo) {
     const combinedMeta = {
@@ -208,7 +324,7 @@ export async function sendChatMessageToSupabase(params: {
       ...(params.replyTo ? { replyTo: params.replyTo } : {}),
     };
     const attachmentJson = JSON.stringify(combinedMeta);
-    const { error } = await supabase.from('messages').insert([
+    const firstTry = await supabase.from('messages').insert([
       {
         sender_id: params.sender_id,
         sender_name: params.sender_name,
@@ -221,37 +337,59 @@ export async function sendChatMessageToSupabase(params: {
       }
     ]);
 
-    if (!error) {
-      return { error: null };
+    if (!firstTry.error) {
+      result = { error: null };
+    } else {
+      // Fallback: se a coluna attachment ainda não foi criada no banco
+      const fallbackText = serializeChatMessage(params.text, params.attachment, params.replyTo);
+      result = await supabase.from('messages').insert([
+        {
+          sender_id: params.sender_id,
+          sender_name: params.sender_name,
+          sender_role: params.sender_role,
+          sender_avatar: params.sender_avatar,
+          text: fallbackText,
+          channel: params.channel,
+          recipient_id: params.recipient_id,
+        }
+      ]);
     }
-
-    // Fallback: se a coluna attachment ainda não foi criada no banco
-    const fallbackText = serializeChatMessage(params.text, params.attachment, params.replyTo);
-    return await supabase.from('messages').insert([
+  } else {
+    // Mensagem simples de texto
+    result = await supabase.from('messages').insert([
       {
         sender_id: params.sender_id,
         sender_name: params.sender_name,
         sender_role: params.sender_role,
         sender_avatar: params.sender_avatar,
-        text: fallbackText,
+        text: params.text.trim(),
         channel: params.channel,
         recipient_id: params.recipient_id,
       }
     ]);
   }
 
-  // Mensagem simples de texto
-  return await supabase.from('messages').insert([
-    {
-      sender_id: params.sender_id,
-      sender_name: params.sender_name,
-      sender_role: params.sender_role,
-      sender_avatar: params.sender_avatar,
-      text: params.text.trim(),
-      channel: params.channel,
-      recipient_id: params.recipient_id,
+  if (!result.error) {
+    const pushPayload = buildChatPushNotification(params);
+    if (pushPayload) {
+      void dispatchWebPushNotification({
+        ...(pushPayload.targetEmployeeIds.length === 1
+          ? { targetEmployeeId: pushPayload.targetEmployeeIds[0] }
+          : {}),
+        ...(pushPayload.targetEmployeeIds.length > 0
+          ? { targetEmployeeIds: pushPayload.targetEmployeeIds }
+          : {}),
+        ...(pushPayload.broadcastCompany ? { broadcastCompany: true } : {}),
+        excludeSelf: true,
+        title: pushPayload.title,
+        body: pushPayload.body,
+        url: pushPayload.url,
+        tag: pushPayload.tag,
+      });
     }
-  ]);
+  }
+
+  return result;
 }
 
 /**

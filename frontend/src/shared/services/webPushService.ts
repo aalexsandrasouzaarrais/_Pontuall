@@ -253,7 +253,7 @@ async function callPushApi<T extends { ok?: boolean; error?: string }>(
           method,
           credentials: 'include',
           headers,
-          ...(method === 'POST' ? { body: JSON.stringify(body || {}) } : {}),
+          ...(method === 'POST' ? { keepalive: true, body: JSON.stringify(body || {}) } : {}),
         });
 
         lastStatus = response.status;
@@ -620,6 +620,13 @@ export async function sendTestWebPush(options?: {
   });
 
   if (!apiRes.reached) {
+    if (typeof options?.delaySeconds === 'number' && options.delaySeconds > 0) {
+      return {
+        ok: false,
+        error:
+          'A conexão foi pausada quando o app foi minimizado durante a contagem de 5s — se a notificação apareceu na barra do celular, o disparo funcionou normalmente!',
+      };
+    }
     return {
       ok: false,
       error: 'Servidor de API Push indisponível. Inicie o backend/Vercel para disparar Web Push real.',
@@ -660,6 +667,56 @@ export async function subscribeWebPushIfAvailable(
 }
 
 /**
+ * Envia uma notificacao Web Push real para um ou mais colaboradores via API (/api/push/send).
+ * Nao lanca excecoes para nao interromper fluxos de escala ou aprovacoes.
+ */
+export async function dispatchWebPushNotification(params: {
+  targetEmployeeId?: string;
+  targetEmployeeIds?: string[];
+  broadcastCompany?: boolean;
+  excludeSelf?: boolean;
+  title: string;
+  body: string;
+  url?: string;
+  tag?: string;
+  requireInteraction?: boolean;
+}): Promise<boolean> {
+  try {
+    const ids = Array.from(
+      new Set(
+        [
+          ...(params.targetEmployeeId ? [params.targetEmployeeId] : []),
+          ...(Array.isArray(params.targetEmployeeIds) ? params.targetEmployeeIds : []),
+        ]
+          .map((id) => String(id || '').trim())
+          .filter(Boolean)
+      )
+    );
+    const title = String(params.title || '').trim();
+    const body = String(params.body || '').trim();
+    if ((ids.length === 0 && !params.broadcastCompany) || (!title && !body)) {
+      return false;
+    }
+
+    const res = await callPushApi<{ ok?: boolean; sent?: number }>('send', 'POST', {
+      ...(ids.length === 1 ? { targetEmployeeId: ids[0] } : {}),
+      ...(ids.length > 0 ? { targetEmployeeIds: ids } : {}),
+      ...(params.broadcastCompany && ids.length === 0 ? { broadcastCompany: true } : {}),
+      ...(params.excludeSelf ? { excludeSelf: true } : {}),
+      title,
+      body,
+      url: sanitizeNotificationTargetUrl(params.url),
+      ...(params.tag ? { tag: params.tag } : {}),
+      ...(params.requireInteraction ? { requireInteraction: true } : {}),
+    });
+
+    return Boolean(res.reached && res.data?.ok);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Dispara notificacao Web Push via Service Worker do PWA quando autorizado,
  * ou aciona fallback automatico para TAB_Notificacao / Sino in-app.
  */
@@ -684,7 +741,7 @@ export async function showPwaNotificationOrFallback(
         await registration.showNotification(title, {
           body,
           icon: '/icons/pwa-192x192.png',
-          badge: '/icons/pwa-192x192.png',
+          badge: '/icons/push-badge-bell-96.png',
           tag,
           requireInteraction: Boolean(params.requireInteraction),
           data: {

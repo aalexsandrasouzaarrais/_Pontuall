@@ -371,7 +371,7 @@ export async function sendWebPushToEmployees({
     title: String(payload?.title || 'Pontual — Atualização').slice(0, 140),
     body: String(payload?.body || 'Você possui uma nova notificação.').slice(0, 400),
     icon: sanitizeRelativePushPath(payload?.icon, '/icons/pwa-192x192.png'),
-    badge: sanitizeRelativePushPath(payload?.badge, '/icons/pwa-192x192.png'),
+    badge: sanitizeRelativePushPath(payload?.badge, '/icons/push-badge-bell-96.png'),
     url: safeUrl,
     tag: String(payload?.tag || 'pontual-push').slice(0, 80),
     requireInteraction: Boolean(payload?.requireInteraction),

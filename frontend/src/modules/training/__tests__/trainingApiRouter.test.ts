@@ -8,6 +8,7 @@ import {
   validatePushEndpoint,
   validatePushSubscriptionPayload,
 } from '../../../../api/push/_webPush.js';
+import pushSendHandler from '../../../../api/push/_send.js';
 import routerHandler, { resolveTrainingAction } from '../../../../api/training/router.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -87,12 +88,14 @@ describe('Vercel Hobby Limit & Router Único (/api/training/*)', () => {
     expect(resolveTrainingAction({ url: '/api/training/acknowledge/' })).toBe('acknowledge');
     expect(resolveTrainingAction({ url: '/api/training/router' })).toBe('');
     expect(resolveTrainingAction({ url: '/api/push/public-key' })).toBe('push-public-key');
+    expect(resolveTrainingAction({ url: '/api/push/send' })).toBe('push-send');
     expect(resolveTrainingAction({ url: '/api/push/subscribe' })).toBe('push-subscribe');
     expect(resolveTrainingAction({ url: '/api/push/unsubscribe' })).toBe('push-unsubscribe');
     expect(resolveTrainingAction({ url: '/api/push/test' })).toBe('push-test');
     expect(resolveTrainingAction({ query: { scope: 'push', action: 'public-key' } })).toBe(
       'push-public-key'
     );
+    expect(resolveTrainingAction({ query: { scope: 'push', action: 'send' } })).toBe('push-send');
     expect(
       resolveTrainingAction({ url: '/api/training/router?scope=push&action=subscribe' })
     ).toBe('push-subscribe');
@@ -127,7 +130,7 @@ describe('Vercel Hobby Limit & Router Único (/api/training/*)', () => {
         [
           '--input-type=module',
           '-e',
-          "import('./api/training/router.js').then((m) => { if (typeof m.default !== 'function') process.exit(2); })",
+          "Promise.all([import('./api/training/router.js'), import('./api/push/_send.js')]).then(([r, s]) => { if (typeof r.default !== 'function' || typeof s.default !== 'function') process.exit(2); })",
         ],
         { cwd: FRONTEND_ROOT, stdio: 'pipe' }
       )
@@ -217,5 +220,76 @@ describe('Vercel Hobby Limit & Router Único (/api/training/*)', () => {
       },
     });
     expect(subPayload.ok).toBe(true);
+  });
+
+  it('mantém o ícone de sino 96x96 válido e transparente para badge de Web Push no Android', () => {
+    const badgePath = path.resolve(FRONTEND_ROOT, 'public/icons/push-badge-bell-96.png');
+    expect(fs.existsSync(badgePath)).toBe(true);
+    const buf = fs.readFileSync(badgePath);
+    expect(Array.from(buf.subarray(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+    expect(buf.subarray(12, 16).toString('ascii')).toBe('IHDR');
+    expect(buf.readUInt32BE(16)).toBe(96);
+    expect(buf.readUInt32BE(20)).toBe(96);
+    expect(buf[25]).toBe(6);
+  });
+
+  it('trata excludeSelf e broadcastCompany com segurança multi-tenant em POST /api/push/send', async () => {
+    const callerId = '11111111-1111-4111-8111-111111111111';
+    const tokenWithCompany = signHs256Jwt({
+      sub: callerId,
+      email: 'colab@empresa.com',
+      perfil: 'colaborador',
+      isMasterManager: false,
+      companyId: '22222222-2222-4222-8222-222222222222',
+    });
+
+    const selfOnlyRes = createMockRes();
+    await pushSendHandler(
+      {
+        method: 'POST',
+        headers: {
+          'x-forwarded-for': '127.0.0.10',
+          authorization: `Bearer ${tokenWithCompany}`,
+        },
+        body: {
+          targetEmployeeId: callerId,
+          excludeSelf: true,
+          title: 'Ana em #equipe',
+          body: 'Mensagem de teste',
+        },
+      },
+      selfOnlyRes
+    );
+    expect(selfOnlyRes._status).toBe(200);
+    expect(selfOnlyRes._body).toMatchObject({ ok: true, attempted: 0, sent: 0 });
+
+    const tokenWithoutCompany = signHs256Jwt({
+      sub: callerId,
+      email: 'colab@empresa.com',
+      perfil: 'colaborador',
+      isMasterManager: false,
+    });
+    const missingCompanyRes = createMockRes();
+    await pushSendHandler(
+      {
+        method: 'POST',
+        headers: {
+          'x-forwarded-for': '127.0.0.11',
+          authorization: `Bearer ${tokenWithoutCompany}`,
+        },
+        body: {
+          broadcastCompany: true,
+          excludeSelf: true,
+          title: 'Ana em #equipe',
+          body: 'Mensagem sem empresa',
+        },
+      },
+      missingCompanyRes
+    );
+    expect(missingCompanyRes._status).toBe(403);
+    expect(missingCompanyRes._body).toMatchObject({
+      ok: false,
+      error: 'Empresa não identificada para envio em grupo.',
+    });
   });
 });

@@ -547,6 +547,7 @@ export async function dispatchTrainingAnnouncement(params: {
       text: fullMessage,
       channel: scopedGroup,
       recipient_id: null,
+      push: { enabled: false },
     });
     if (isUuid(sender.id)) {
       await supabase
@@ -888,6 +889,7 @@ export async function notifyDirectEnrollment(params: {
                 text: `📌 Olá, ${target.name}! ${actorName} inscreveu você em "${params.training.title}". ${whereInfo}. Acesse o Pontuall para confirmar ciência.`,
                 channel: directChannel,
                 recipient_id: target.id,
+                push: { enabled: false },
               });
             })
         );
