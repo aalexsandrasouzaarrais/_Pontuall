@@ -127,32 +127,106 @@ export async function requestWebPushPermission(): Promise<WebPushPermissionStatu
   }
 }
 
-async function resolveClientAuthToken(): Promise<string | null> {
-  const localToken = safeStorage.getItem('pontual_auth_token');
-  if (localToken) return localToken;
+function buildApiPaths(relativePath: string): string[] {
+  const normalized = relativePath.startsWith('/') ? relativePath : `/${relativePath}`;
+  const backendBase = String(
+    import.meta.env.VITE_BACKEND_URL || import.meta.env.VITE_API_URL || ''
+  ).replace(/\/+$/, '');
+  const isDev = Boolean(import.meta.env.DEV);
+
+  return [
+    ...(backendBase ? [`${backendBase}${normalized}`] : []),
+    normalized,
+    ...(isDev ? [`http://localhost:5000${normalized}`] : []),
+  ];
+}
+
+function buildPushApiEndpoints(action: string): string[] {
+  const cleanAction = action.replace(/^\/+/, '');
+  return buildApiPaths(`/api/push/${cleanAction}`);
+}
+
+function isJwtLikelyExpired(token: string, skewSeconds = 30): boolean {
+  try {
+    const parts = String(token || '').split('.');
+    if (parts.length !== 3 || !parts[1]) return false;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '==='.slice((base64.length + 3) % 4);
+    const jsonStr =
+      typeof atob === 'function'
+        ? atob(padded)
+        : Buffer.from(padded, 'base64').toString('utf8');
+    const payload = JSON.parse(jsonStr);
+    return (
+      typeof payload?.exp === 'number' &&
+      payload.exp <= Math.floor(Date.now() / 1000) + skewSeconds
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function resolveClientAuthToken(options?: {
+  forceRefresh?: boolean;
+}): Promise<string | null> {
+  if (!options?.forceRefresh) {
+    const localToken = safeStorage.getItem('pontual_auth_token');
+    if (localToken && !isJwtLikelyExpired(localToken, 30)) {
+      return localToken;
+    }
+  }
 
   try {
     const { data } = await supabase.auth.getSession();
-    if (data?.session?.access_token) {
-      return data.session.access_token;
+    const sessionToken = data?.session?.access_token;
+    if (sessionToken) {
+      if (
+        (options?.forceRefresh || isJwtLikelyExpired(sessionToken, 60)) &&
+        typeof supabase.auth.refreshSession === 'function'
+      ) {
+        const { data: refreshed } = await supabase.auth.refreshSession();
+        if (refreshed?.session?.access_token) {
+          return refreshed.session.access_token;
+        }
+      }
+      if (!isJwtLikelyExpired(sessionToken, 30)) {
+        return sessionToken;
+      }
     }
   } catch {}
+
+  if (options?.forceRefresh && typeof fetch !== 'undefined') {
+    for (const endpoint of buildApiPaths('/api/auth/me')) {
+      try {
+        const res = await fetch(endpoint, {
+          method: 'GET',
+          credentials: 'include',
+        });
+        if (res.ok) {
+          const json = await res.json().catch(() => null);
+          if (json?.success) {
+            const refreshed =
+              typeof json.token === 'string' && json.token.trim() ? json.token.trim() : null;
+            if (refreshed) {
+              safeStorage.setItem('pontual_auth_token', refreshed);
+            }
+            return refreshed;
+          }
+        }
+      } catch {
+        // Tenta próximo endpoint /api/auth/me
+      }
+    }
+  }
 
   return null;
 }
 
-function buildPushApiEndpoints(action: string): string[] {
-  const backendBase = String(
-    import.meta.env.VITE_BACKEND_URL || import.meta.env.VITE_API_URL || ''
-  ).replace(/\/+$/, '');
-  const cleanAction = action.replace(/^\/+/, '');
-  const isDev = Boolean(import.meta.env.DEV);
-
-  return [
-    ...(backendBase ? [`${backendBase}/api/push/${cleanAction}`] : []),
-    `/api/push/${cleanAction}`,
-    ...(isDev ? [`http://localhost:5000/api/push/${cleanAction}`] : []),
-  ];
+function formatPushAuthError(serverError?: string): string {
+  const serverMsg = String(serverError || '').trim();
+  return serverMsg
+    ? `${serverMsg} Saia da conta e entre novamente para renovar a sessão.`
+    : 'Sessão inválida ou expirada. Saia da conta e entre novamente para vincular o Push.';
 }
 
 async function callPushApi<T extends { ok?: boolean; error?: string }>(
@@ -160,39 +234,59 @@ async function callPushApi<T extends { ok?: boolean; error?: string }>(
   method: 'GET' | 'POST',
   body?: Record<string, unknown>
 ): Promise<{ reached: boolean; status: number; data?: T }> {
-  const token = await resolveClientAuthToken();
-  const headers: Record<string, string> = {
-    ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  const cleanAction = action.replace(/^\/+/, '');
+  const requiresAuth = cleanAction !== 'public-key';
+
+  const executeRequest = async (
+    token: string | null
+  ): Promise<{ reached: boolean; status: number; data?: T }> => {
+    const headers: Record<string, string> = {
+      ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+
+    let lastStatus = 0;
+
+    for (const endpoint of buildPushApiEndpoints(cleanAction)) {
+      try {
+        const response = await fetch(endpoint, {
+          method,
+          credentials: 'include',
+          headers,
+          ...(method === 'POST' ? { body: JSON.stringify(body || {}) } : {}),
+        });
+
+        lastStatus = response.status;
+        const json = (await response.json().catch(() => null)) as T | null;
+
+        if (response.ok && json) {
+          return { reached: true, status: response.status, data: json };
+        }
+
+        if ([400, 401, 403, 404, 409, 429, 502, 503].includes(response.status) && json) {
+          return { reached: true, status: response.status, data: json };
+        }
+      } catch {
+        // Tenta proximo endpoint configurado
+      }
+    }
+
+    return { reached: false, status: lastStatus };
   };
 
-  let lastStatus = 0;
+  const initialToken = requiresAuth ? await resolveClientAuthToken() : null;
+  const firstRes = await executeRequest(initialToken);
 
-  for (const endpoint of buildPushApiEndpoints(action)) {
-    try {
-      const response = await fetch(endpoint, {
-        method,
-        credentials: 'include',
-        headers,
-        ...(method === 'POST' ? { body: JSON.stringify(body || {}) } : {}),
-      });
-
-      lastStatus = response.status;
-      const json = (await response.json().catch(() => null)) as T | null;
-
-      if (response.ok && json) {
-        return { reached: true, status: response.status, data: json };
-      }
-
-      if ([400, 401, 403, 404, 409, 429, 502, 503].includes(response.status) && json) {
-        return { reached: true, status: response.status, data: json };
-      }
-    } catch {
-      // Tenta proximo endpoint configurado
+  if (requiresAuth && firstRes.reached && firstRes.status === 401) {
+    const refreshedToken = await resolveClientAuthToken({ forceRefresh: true });
+    if ((refreshedToken && refreshedToken !== initialToken) || Boolean(initialToken)) {
+      const nextToken =
+        refreshedToken && refreshedToken !== initialToken ? refreshedToken : null;
+      return executeRequest(nextToken);
     }
   }
 
-  return { reached: false, status: lastStatus };
+  return firstRes;
 }
 
 async function resolveVapidPublicKeyDetailed(overrideKey?: string): Promise<{
@@ -395,6 +489,7 @@ export async function subscribeToWebPush(options?: {
   }
 
   let subscription: PushSubscription | null = null;
+  let createdNewSubscription = false;
   try {
     subscription = await registration.pushManager.getSubscription();
     if (subscription?.options?.applicationServerKey) {
@@ -410,6 +505,7 @@ export async function subscribeToWebPush(options?: {
         userVisibleOnly: true,
         applicationServerKey: applicationServerKey as BufferSource,
       });
+      createdNewSubscription = true;
     }
   } catch (err: any) {
     return {
@@ -428,6 +524,9 @@ export async function subscribeToWebPush(options?: {
   });
 
   if (!apiRes.reached) {
+    if (createdNewSubscription) {
+      await subscription.unsubscribe().catch(() => false);
+    }
     return {
       ok: false,
       errorCode: 'server_error',
@@ -436,14 +535,20 @@ export async function subscribeToWebPush(options?: {
   }
 
   if (apiRes.status === 401) {
+    if (createdNewSubscription) {
+      await subscription.unsubscribe().catch(() => false);
+    }
     return {
       ok: false,
       errorCode: 'auth_required',
-      error: apiRes.data?.error || 'Faça login novamente para vincular o Push à sua conta.',
+      error: formatPushAuthError(apiRes.data?.error),
     };
   }
 
   if (!apiRes.data?.ok) {
+    if (createdNewSubscription) {
+      await subscription.unsubscribe().catch(() => false);
+    }
     return {
       ok: false,
       errorCode: 'server_error',
@@ -518,6 +623,14 @@ export async function sendTestWebPush(options?: {
     return {
       ok: false,
       error: 'Servidor de API Push indisponível. Inicie o backend/Vercel para disparar Web Push real.',
+    };
+  }
+
+  if (apiRes.status === 401) {
+    return {
+      ...apiRes.data,
+      ok: false,
+      error: formatPushAuthError(apiRes.data?.error),
     };
   }
 
