@@ -869,29 +869,8 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
             </div>
           )
         ) : (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-              {partitionedTrainings.main.map(renderTrainingCard)}
-            </div>
-
-            {partitionedTrainings.archivedPastCount > 0 && (
-              <div
-                className={`rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs ${cardBg}`}
-              >
-                <span className="opacity-80">
-                  Exibindo os treinamentos no prazo e os 2 encerrados mais recentes.{' '}
-                  <strong>Mais {partitionedTrainings.archivedPastCount} treinamento(s) anterior(es)</strong> disponíveis no Histórico.
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setSubTab('history')}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-[#9F243C] hover:bg-[#881d32] text-white cursor-pointer"
-                >
-                  <History className="w-3.5 h-3.5" />
-                  <span>Abrir Histórico</span>
-                </button>
-              </div>
-            )}
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+            {partitionedTrainings.main.map(renderTrainingCard)}
           </div>
         )
       ) : subTab === 'approvals' ? (
