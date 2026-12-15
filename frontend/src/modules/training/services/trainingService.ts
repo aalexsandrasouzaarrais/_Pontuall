@@ -262,8 +262,8 @@ async function createLinkedCalendarShiftForEnrollment(params: {
         ? params.training.location || 'Presencial'
         : 'Online — Google Meet',
     workplaceLocation: resolvedWorkplaceLocation,
-    projectTag: params.training.program,
-    notes: `${params.training.program} • ${
+    projectTag: 'Treinamento',
+    notes: `${
       params.training.modality === 'meet_ao_vivo' ? 'Ao vivo via Google Meet' : 'Presencial'
     }${params.training.isMandatory ? ' • Obrigatório' : ''}`,
     color: {

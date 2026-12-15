@@ -277,10 +277,10 @@ export function buildTrainingDispatchCopy(
   const cleanAppUrl = appUrl ? appUrl.trim().replace(/\/+$/, '') : '';
   const enrollLinkLine = cleanAppUrl ? `🔗 Inscreva-se no Pontuall: ${cleanAppUrl}` : null;
 
-  const headline = `[${training.program}] ${training.title}`;
+  const headline = `Treinamento: ${training.title}`;
 
   const lines = [
-    `🎓 *Treinamento Ao Vivo (${training.program})*`,
+    `🎓 *Treinamento*`,
     `📌 *${training.title}*`,
     `🗓️ Data/Hora: ${startLabel}${endTimeLabel ? ` às ${endTimeLabel}` : ''}`,
     `📍 Modalidade: ${modalityLabel}`,
@@ -294,9 +294,9 @@ export function buildTrainingDispatchCopy(
   return {
     headline,
     chatCardText: lines.join('\n'),
-    pushTitle: `🎓 ${training.program}: ${training.title}`,
+    pushTitle: `🎓 Treinamento: ${training.title}`,
     pushBody: `${startLabel} • ${seatsSummary}. Prazo até ${regEndLabel}.`,
-    emailSubject: `[Pontuall ${training.program}] ${training.title} — ${seatsSummary}`,
+    emailSubject: `[Pontuall] ${training.title} — ${seatsSummary}`,
     seatsSummary,
   };
 }

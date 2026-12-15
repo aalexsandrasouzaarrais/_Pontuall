@@ -6,7 +6,6 @@ import {
   Clock,
   ExternalLink,
   GraduationCap,
-  History,
   MapPin,
   Search,
   ShieldAlert,
@@ -50,7 +49,7 @@ interface EmployeeTrainingViewProps {
   onOpenCalendar?: () => void;
 }
 
-type FilterMode = 'all' | 'mine' | 'mandatory' | 'meet_ao_vivo' | 'presencial' | 'history';
+type FilterMode = 'all' | 'mine' | 'mandatory' | 'meet_ao_vivo' | 'presencial';
 
 const STATUS_BADGE_MAP: Record<EnrollmentStatus, { label: string; dark: string; light: string }> = {
   pendente_lider: {
@@ -172,16 +171,14 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
   );
 
   const hasMandatoryTrainings = useMemo(
-    () => activeEmployeeTrainings.some((t) => t.isMandatory),
-    [activeEmployeeTrainings]
+    () => partitionedTrainings.main.some((t) => t.isMandatory),
+    [partitionedTrainings.main]
   );
 
   const filteredTrainings = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const baseList =
-      filterMode === 'history'
-        ? partitionedTrainings.past
-        : filterMode === 'mine'
+      filterMode === 'mine'
         ? [...partitionedTrainings.inTime, ...partitionedTrainings.past]
         : partitionedTrainings.main;
 
@@ -351,7 +348,7 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
               }`}
             >
               <span className="w-3.5 h-0.5 rounded-full bg-[#9F243C]" />
-              <span>MOVEON & CONECTA · TREINAMENTOS AO VIVO</span>
+              <span>TREINAMENTOS · GOOGLE MEET & PRESENCIAL</span>
             </div>
 
             <h1
@@ -379,31 +376,6 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
             <p className={`text-xs sm:text-sm leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
               Acompanhe vagas disponíveis, veja colegas já inscritos, solicite participação e acesse o link oficial do Google Meet direto pela sua escala.
             </p>
-          </div>
-
-          <div
-            className={`flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl border self-start lg:self-center ${
-              isDark ? 'bg-[#0e0f12] border-[#282a33]' : 'bg-slate-100 border-slate-200'
-            }`}
-          >
-            <div
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 ${
-                isDark ? 'text-slate-300' : 'text-slate-700'
-              }`}
-            >
-              <GraduationCap className="w-3.5 h-3.5 text-[#F59242]" />
-              <span>Minhas Inscrições: {myEnrollmentByTraining.size}</span>
-            </div>
-            {onOpenCalendar && activeEmployee.contractType !== 'PJ' && (
-              <button
-                type="button"
-                onClick={onOpenCalendar}
-                className="px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer bg-[#9F243C] hover:bg-[#881d32] text-white shadow-md shadow-[#9F243C]/25"
-              >
-                <Calendar className="w-3.5 h-3.5" />
-                <span>Ver Minha Escala</span>
-              </button>
-            )}
           </div>
         </div>
       </div>
@@ -483,13 +455,6 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
               ...(hasMandatoryTrainings ? [{ id: 'mandatory' as FilterMode, label: 'Obrigatórios' }] : []),
               { id: 'meet_ao_vivo', label: 'Google Meet' },
               { id: 'presencial', label: 'Presencial' },
-              {
-                id: 'history',
-                label:
-                  partitionedTrainings.past.length > 0
-                    ? `Histórico (${partitionedTrainings.past.length})`
-                    : 'Histórico',
-              },
             ] as { id: FilterMode; label: string }[]
           ).map((f) => {
             const active = filterMode === f.id;
@@ -498,7 +463,7 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
                 key={f.id}
                 type="button"
                 onClick={() => setFilterMode(f.id)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                   active
                     ? 'bg-[#9F243C] text-white shadow-md shadow-[#9F243C]/25'
                     : isDark
@@ -506,8 +471,7 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {f.id === 'history' && <History className="w-3.5 h-3.5" />}
-                <span>{f.label}</span>
+                {f.label}
               </button>
             );
           })}
@@ -539,7 +503,7 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
           <GraduationCap className="w-10 h-10 mx-auto opacity-40" />
           <p className="font-bold text-sm">Nenhum treinamento encontrado para os filtros selecionados.</p>
           <p className="text-xs opacity-70">
-            Quando o gestor ou RH publicar uma turma ao vivo no MoveOn/Conecta, ela aparecerá aqui.
+            Quando o gestor ou RH publicar uma nova turma de treinamento, ela aparecerá aqui.
           </p>
         </div>
       ) : (

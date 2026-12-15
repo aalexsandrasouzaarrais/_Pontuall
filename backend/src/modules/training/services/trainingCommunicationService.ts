@@ -232,7 +232,7 @@ export function buildDispatchCopy(params: {
 
   const cleanAppUrl = sanitizeHttpUrl(appUrl);
   const lines = [
-    `🎓 *Treinamento Ao Vivo (${training.Tpo_Programa})*`,
+    `🎓 *Treinamento*`,
     `📌 *${training.Nme_Titulo}*`,
     `🗓️ Data/Hora: ${startLabel}${endTimeLabel ? ` às ${endTimeLabel}` : ''}`,
     `📍 Modalidade: ${modalityLabel}`,
@@ -257,9 +257,9 @@ export function buildDispatchCopy(params: {
     regEndLabel,
     mandatoryRoles,
     chatCardText: lines.join('\n'),
-    pushTitle: `🎓 ${training.Tpo_Programa}: ${training.Nme_Titulo}`,
+    pushTitle: `🎓 Treinamento: ${training.Nme_Titulo}`,
     pushBody: `${startLabel} • ${seatsSummary}. Prazo até ${regEndLabel}.`,
-    emailSubject: `[Pontuall ${training.Tpo_Programa}] ${training.Nme_Titulo} — ${seatsSummary}`,
+    emailSubject: `[Pontuall] ${training.Nme_Titulo} — ${seatsSummary}`,
   };
 }
 
@@ -279,7 +279,6 @@ export function buildDispatchEmailHtml(params: {
 
   const safeRecipient = escapeHtml(params.recipientName || 'Colaborador(a)');
   const safeTitle = escapeHtml(params.training.Nme_Titulo);
-  const safeProgram = escapeHtml(params.training.Tpo_Programa);
   const safeModality = escapeHtml(copy.modalityLabel);
   const safeWhen = escapeHtml(
     `${copy.startLabel}${copy.endTimeLabel ? ` às ${copy.endTimeLabel}` : ''}`
@@ -313,7 +312,7 @@ export function buildDispatchEmailHtml(params: {
         <tr><td style="height:5px;background:#670D20;"></td></tr>
         <tr><td style="padding:22px 28px;border-bottom:1px solid #f1f5f9;">
           <span style="color:#670D20;font-weight:800;font-size:18px;">PONTUAL</span>
-          <span style="color:#64748b;font-size:12px;margin-left:8px;">| Treinamentos Ao Vivo • ${safeProgram}</span>
+          <span style="color:#64748b;font-size:12px;margin-left:8px;">| Treinamentos</span>
         </td></tr>
         <tr><td style="padding:26px 28px;">
           <p style="margin:0 0 12px;font-size:15px;">Olá, <strong>${safeRecipient}</strong>,</p>
@@ -322,7 +321,6 @@ export function buildDispatchEmailHtml(params: {
           ${safeDesc ? `<p style="margin:0 0 16px;font-size:14px;color:#475569;line-height:1.5;">${safeDesc}</p>` : ''}
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #670D20;border-radius:8px;margin-bottom:18px;">
             <tr><td style="padding:16px 18px;font-size:13.5px;line-height:1.7;color:#334155;">
-              <div><strong>Programa:</strong> ${safeProgram}</div>
               <div><strong>Modalidade:</strong> ${safeModality}</div>
               <div><strong>Data e Horário:</strong> ${safeWhen}</div>
               <div><strong>Vagas Disponíveis:</strong> <span style="color:#96183C;font-weight:800;">${safeSeats}</span></div>
@@ -354,7 +352,6 @@ export function buildWorkflowNotificationEmailHtml(params: {
   const safeHeadline = escapeHtml(params.headline);
   const safeBadge = escapeHtml(params.badge);
   const safeTitle = escapeHtml(params.training.Nme_Titulo);
-  const safeProgram = escapeHtml(params.training.Tpo_Programa);
   const safeWhen = escapeHtml(formatDateTimePtBr(params.training.Dta_Inicio));
   const safeWhere = escapeHtml(
     params.training.Tpo_Modalidade === 'meet_ao_vivo'
@@ -372,7 +369,7 @@ export function buildWorkflowNotificationEmailHtml(params: {
     `Olá, ${params.recipientName || 'Colaborador(a)'}!`,
     params.headline,
     ...params.bodyParagraphs,
-    `Turma: [${params.training.Tpo_Programa}] ${params.training.Nme_Titulo} (${formatDateTimePtBr(params.training.Dta_Inicio)})`,
+    `Turma: ${params.training.Nme_Titulo} (${formatDateTimePtBr(params.training.Dta_Inicio)})`,
   ].join('\n\n');
 
   const html = `<!DOCTYPE html>
@@ -392,7 +389,7 @@ export function buildWorkflowNotificationEmailHtml(params: {
           <h2 style="margin:0 0 14px;font-size:19px;color:#0f172a;">${safeHeadline}</h2>
           ${paragraphsHtml}
           <div style="margin:16px 0 20px;padding:14px 16px;background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #F59242;border-radius:8px;font-size:13px;line-height:1.6;">
-            <div><strong>Treinamento:</strong> [${safeProgram}] ${safeTitle}</div>
+            <div><strong>Treinamento:</strong> ${safeTitle}</div>
             <div><strong>Data/Hora:</strong> ${safeWhen}</div>
             <div><strong>Link / Local:</strong> ${safeWhere}</div>
           </div>
@@ -405,7 +402,7 @@ export function buildWorkflowNotificationEmailHtml(params: {
 </html>`;
 
   return {
-    subject: `[Pontuall ${params.training.Tpo_Programa}] ${params.headline}`,
+    subject: `[Pontuall] ${params.headline}`,
     text,
     html,
   };
@@ -439,7 +436,6 @@ export function buildExecutiveSummaryEmailHtml(payload: {
 }): { subject: string; text: string; html: string } {
   const safePeriod = escapeHtml(payload.periodLabel || 'Período Selecionado');
   const safeDept = escapeHtml(payload.departmentLabel || 'Todas as Filiais');
-  const safeProg = escapeHtml(payload.programLabel || 'Todos os Programas');
   const safeSender = escapeHtml(payload.senderName || 'Gestão de Pessoas');
 
   const deptRowsHtml = (payload.topDepartments || [])
@@ -456,10 +452,10 @@ export function buildExecutiveSummaryEmailHtml(payload: {
     )
     .join('');
 
-  const subject = `Relatório Executivo People Analytics — Treinamentos Ao Vivo (${payload.periodLabel})`;
+  const subject = `Relatório Executivo People Analytics — Treinamentos (${payload.periodLabel})`;
   const text = [
-    `Relatório Executivo — Treinamentos Ao Vivo (Pontuall)`,
-    `Período: ${payload.periodLabel} | Filial: ${payload.departmentLabel} | Programa: ${payload.programLabel}`,
+    `Relatório Executivo — Treinamentos (Pontuall)`,
+    `Período: ${payload.periodLabel} | Filial: ${payload.departmentLabel}`,
     `Turmas: ${payload.kpis.totalTrainings} | Ocupação: ${payload.kpis.occupancyRatePercent}% (${payload.kpis.totalSeatsFilled}/${payload.kpis.totalSeatsOffered})`,
     `Compliance Obrigatórios: ${payload.kpis.mandatoryCompliancePercent}%`,
     `Presença Média Meet: ${payload.kpis.avgMeetAttendancePercent}% | No-Show: ${payload.kpis.noShowCount} (${payload.kpis.noShowRatePercent}%)`,
@@ -477,8 +473,8 @@ export function buildExecutiveSummaryEmailHtml(payload: {
         <tr><td style="height:5px;background:#670D20;"></td></tr>
         <tr><td style="padding:22px 28px;border-bottom:1px solid #f1f5f9;">
           <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#96183C;letter-spacing:0.8px;">Diretoria • People Analytics</div>
-          <h2 style="margin:6px 0 4px;font-size:20px;color:#0f172a;">Treinamentos Ao Vivo (MoveOn &amp; Conecta)</h2>
-          <div style="font-size:12.5px;color:#64748b;">Período: ${safePeriod} • Filial: ${safeDept} • Programa: ${safeProg}</div>
+          <h2 style="margin:6px 0 4px;font-size:20px;color:#0f172a;">Treinamentos (Ao Vivo &amp; Presencial)</h2>
+          <div style="font-size:12.5px;color:#64748b;">Período: ${safePeriod} • Filial: ${safeDept}</div>
         </td></tr>
         <tr><td style="padding:24px 28px;">
           <table role="presentation" width="100%" cellspacing="8" cellpadding="0" style="margin-bottom:20px;">
@@ -815,7 +811,7 @@ export async function insertChatMessageDual(params: {
         {
           id: scopedChannel,
           name: 'Treinamentos Ao Vivo',
-          description: 'Divulgação de turmas MoveOn, Conecta e Liderança',
+          description: 'Divulgação de turmas de treinamento',
           badge: 'Treinos',
           created_by: params.senderName || 'RH / Gestão',
         },

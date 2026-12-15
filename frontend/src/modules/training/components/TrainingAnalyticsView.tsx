@@ -39,7 +39,6 @@ import type {
   TrainingEnrollment,
   TrainingModality,
   TrainingPenalty,
-  TrainingProgram,
 } from '../types/training';
 import type {
   ManagerEmployeeLink,
@@ -276,7 +275,6 @@ export const TrainingAnalyticsView: React.FC<TrainingAnalyticsViewProps> = ({
         (c) => `
         <tr>
           <td>${escapeHtmlText(c.title)}</td>
-          <td>${escapeHtmlText(c.program)}</td>
           <td>${escapeHtmlText(c.modality === 'meet_ao_vivo' ? 'Google Meet' : 'Presencial')}</td>
           <td style="text-align:right">${escapeHtmlText(`${c.occupiedSeats}/${c.maxSeats} (${c.occupancyPercent}%)`)}</td>
           <td style="text-align:right">${escapeHtmlText(`${c.avgWatchedPercent}%`)}</td>
@@ -324,7 +322,7 @@ export const TrainingAnalyticsView: React.FC<TrainingAnalyticsViewProps> = ({
 </head>
 <body>
   <h1>Relatório Executivo — People Analytics de Treinamentos Ao Vivo</h1>
-  <div class="meta">Pontuall • MoveOn / Conecta / Liderança • Período: ${escapeHtmlText(periodLabel)} • Filial: ${escapeHtmlText(filters.department === 'all' ? 'Todas' : filters.department)} • Gerado em ${escapeHtmlText(new Date().toLocaleString('pt-BR'))}</div>
+  <div class="meta">Pontuall • Treinamentos • Período: ${escapeHtmlText(periodLabel)} • Filial: ${escapeHtmlText(filters.department === 'all' ? 'Todas' : filters.department)} • Gerado em ${escapeHtmlText(new Date().toLocaleString('pt-BR'))}</div>
   <div class="grid">
     <div class="kpi">
       <div class="kpi-label">Ocupação das Turmas</div>
@@ -349,8 +347,8 @@ export const TrainingAnalyticsView: React.FC<TrainingAnalyticsViewProps> = ({
   </table>
   <h2>Turmas Ao Vivo &amp; Presenciais</h2>
   <table>
-    <thead><tr><th>Turma</th><th>Programa</th><th>Modalidade</th><th style="text-align:right">Ocupação</th><th style="text-align:right">Média Meet</th><th style="text-align:right">No-Show</th><th style="text-align:right">Fechamento</th></tr></thead>
-    <tbody>${classRowsHtml || '<tr><td colspan="7">Sem turmas no filtro atual.</td></tr>'}</tbody>
+    <thead><tr><th>Turma</th><th>Modalidade</th><th style="text-align:right">Ocupação</th><th style="text-align:right">Média Meet</th><th style="text-align:right">No-Show</th><th style="text-align:right">Fechamento</th></tr></thead>
+    <tbody>${classRowsHtml || '<tr><td colspan="6">Sem turmas no filtro atual.</td></tr>'}</tbody>
   </table>
 </body>
 </html>`;
@@ -397,7 +395,7 @@ export const TrainingAnalyticsView: React.FC<TrainingAnalyticsViewProps> = ({
             ? `${filters.startDate || 'Início'} a ${filters.endDate || 'Atual'}`
             : 'Todo o período',
         departmentLabel: filters.department === 'all' ? 'Todas as Filiais' : filters.department,
-        programLabel: filters.program === 'all' ? 'MoveOn + Conecta + Liderança' : filters.program,
+        programLabel: 'Treinamentos',
         kpis: {
           totalTrainings: report.occupancy.totalTrainings,
           occupancyRatePercent: report.occupancy.occupancyRatePercent,
@@ -543,7 +541,7 @@ export const TrainingAnalyticsView: React.FC<TrainingAnalyticsViewProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
           <div>
             <label className="text-[10px] font-bold uppercase opacity-65 block mb-1">Início</label>
             <input
@@ -583,24 +581,6 @@ export const TrainingAnalyticsView: React.FC<TrainingAnalyticsViewProps> = ({
                   {d}
                 </option>
               ))}
-            </select>
-          </div>
-          <div>
-            <label className="text-[10px] font-bold uppercase opacity-65 block mb-1">Programa</label>
-            <select
-              value={filters.program}
-              onChange={(e) =>
-                setFilters((prev) => ({
-                  ...prev,
-                  program: e.target.value as 'all' | TrainingProgram,
-                }))
-              }
-              className={`w-full px-2.5 py-1.5 rounded-xl border text-xs ${inputClass}`}
-            >
-              <option value="all">Todos</option>
-              <option value="MoveOn">MoveOn</option>
-              <option value="Conecta">Conecta</option>
-              <option value="Lideranca">Liderança</option>
             </select>
           </div>
           <div>
@@ -727,7 +707,7 @@ export const TrainingAnalyticsView: React.FC<TrainingAnalyticsViewProps> = ({
             {report.developmentHours.totalHours}h
           </div>
           <p className="text-xs opacity-75">
-            Meet: {report.developmentHours.meetHours}h • Presencial: {report.developmentHours.inPersonHours}h (MoveOn / Conecta)
+            Meet: {report.developmentHours.meetHours}h • Presencial: {report.developmentHours.inPersonHours}h
           </p>
         </div>
       </div>
@@ -813,7 +793,7 @@ export const TrainingAnalyticsView: React.FC<TrainingAnalyticsViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className={`rounded-2xl border p-5 ${cardClass}`}>
           <div className="mb-3">
-            <h3 className="font-extrabold text-sm">Horas de Desenvolvimento (MoveOn / Conecta / Liderança)</h3>
+            <h3 className="font-extrabold text-sm">Horas de Desenvolvimento por Departamento</h3>
             <p className="text-[11px] opacity-70">
               Volume de horas efetivamente cursadas por departamento
             </p>
@@ -834,13 +814,12 @@ export const TrainingAnalyticsView: React.FC<TrainingAnalyticsViewProps> = ({
                   <YAxis tick={{ fill: tickColor, fontSize: 11 }} />
                   <Tooltip content={<AnalyticsTooltip isDark={isDark} unit="h" />} />
                   <Legend wrapperStyle={{ fontSize: '11px' }} />
-                  <Bar dataKey="moveOnHours" name="MoveOn" stackId="h" fill="#96183C" />
-                  <Bar dataKey="conectaHours" name="Conecta" stackId="h" fill="#F59242" />
+                  <Bar dataKey="meetHours" name="Google Meet (Ao Vivo)" stackId="h" fill="#96183C" />
                   <Bar
-                    dataKey="liderancaHours"
-                    name="Liderança"
+                    dataKey="inPersonHours"
+                    name="Presencial"
                     stackId="h"
-                    fill="#38bdf8"
+                    fill="#F59242"
                     radius={[4, 4, 0, 0]}
                   />
                 </BarChart>
@@ -927,7 +906,7 @@ export const TrainingAnalyticsView: React.FC<TrainingAnalyticsViewProps> = ({
             <thead>
               <tr className="border-b border-slate-500/20 opacity-70">
                 <th className="py-2 pr-3">Turma</th>
-                <th className="py-2 pr-3">Programa / Modalidade</th>
+                <th className="py-2 pr-3">Modalidade</th>
                 <th className="py-2 pr-3">Data</th>
                 <th className="py-2 pr-3">Ocupação</th>
                 <th className="py-2 pr-3">Média Meet</th>
@@ -948,8 +927,7 @@ export const TrainingAnalyticsView: React.FC<TrainingAnalyticsViewProps> = ({
                     )}
                   </td>
                   <td className="py-2.5 pr-3">
-                    <div>{row.program}</div>
-                    <div className="text-[11px] opacity-65">
+                    <div className="font-medium">
                       {row.modality === 'meet_ao_vivo' ? 'Google Meet' : 'Presencial'}
                     </div>
                   </td>
