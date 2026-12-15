@@ -842,6 +842,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     setMessages((prev) => [...prev, optimisticMsg]);
 
     try {
+      const hasExplicitGroupMembers = Boolean(
+        chatType === 'group' && activeGroup?.members && activeGroup.members.length > 0
+      );
       const { error } = await sendChatMessageToSupabase({
         sender_id: currentEmployee.id,
         sender_name: currentEmployee.name,
@@ -852,6 +855,16 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         replyTo: replyToSend,
         channel: currentChannel,
         recipient_id: directRecipient,
+        push:
+          chatType === 'direct'
+            ? { enabled: true }
+            : {
+                enabled: true,
+                groupName: activeGroup?.name || null,
+                ...(hasExplicitGroupMembers
+                  ? { recipientIds: activeGroup!.members }
+                  : { broadcastCompany: true }),
+              },
       });
 
       if (error) {

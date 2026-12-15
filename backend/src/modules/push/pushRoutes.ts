@@ -1,6 +1,7 @@
 import { Router, Response } from 'express';
 import rateLimit from 'express-rate-limit';
-import { AuthenticatedRequest, requireAuth } from '../../shared/authSecurity.js';
+import { AuthenticatedRequest, isUuid, requireAuth } from '../../shared/authSecurity.js';
+import { supabaseAdmin } from '../../shared/supabase.js';
 import {
   sanitizeRelativePushPath,
   validatePushEndpoint,
@@ -29,6 +30,14 @@ const pushTestLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { ok: false, error: 'Limite de envios de teste Web Push atingido. Tente novamente em instantes.' },
+});
+
+const pushSendLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { ok: false, error: 'Limite de envios Web Push atingido. Aguarde instantes.' },
 });
 
 /**
@@ -172,7 +181,7 @@ pushRoutes.post(
         title,
         body,
         icon: '/icons/pwa-192x192.png',
-        badge: '/icons/pwa-192x192.png',
+        badge: '/icons/push-badge-bell-96.png',
         url,
         tag: `pontual-push-test-${Date.now()}`,
       },
@@ -212,6 +221,180 @@ pushRoutes.post(
       ...stats,
       ok: true,
       message: `Push real enviado para ${stats.sent} inscrição(ões) ativa(s).`,
+    });
+  }
+);
+
+function collectTargetPushIds(body: Record<string, unknown>): string[] {
+  const candidates: string[] = [];
+  if (typeof body.targetEmployeeId === 'string') {
+    candidates.push(body.targetEmployeeId);
+  }
+  if (Array.isArray(body.targetEmployeeIds)) {
+    for (const id of body.targetEmployeeIds) {
+      if (typeof id === 'string') candidates.push(id);
+    }
+  }
+  return Array.from(new Set(candidates.map((id) => id.trim()).filter((id) => isUuid(id)))).slice(
+    0,
+    200
+  );
+}
+
+const EMPTY_DELIVERY_RESPONSE = {
+  ok: true,
+  configured: true,
+  attempted: 0,
+  sent: 0,
+  failed: 0,
+  removedExpired: 0,
+};
+
+async function resolveAuthorizedPushRecipients(params: {
+  rawIds: string[];
+  broadcastCompany: boolean;
+  excludeSelf: boolean;
+  callerSub: string;
+  callerCompanyId: string | null;
+}): Promise<{ ok: true; authorizedIds: string[] } | { ok: false; status: number; error: string }> {
+  const { rawIds, broadcastCompany, excludeSelf, callerSub, callerCompanyId } = params;
+
+  if (rawIds.length === 0) {
+    if (!broadcastCompany) {
+      return { ok: false, status: 400, error: 'Destinatário(s) Web Push inválido(s).' };
+    }
+    if (!callerCompanyId) {
+      return { ok: false, status: 403, error: 'Empresa não identificada para envio em grupo.' };
+    }
+
+    let query = supabaseAdmin
+      .from('TAB_Colaborador')
+      .select('Idf_Colaborador')
+      .eq('Idf_Empresa', callerCompanyId)
+      .eq('Flg_Ativo', true);
+
+    if (isUuid(callerSub)) {
+      query = query.neq('Idf_Colaborador', callerSub);
+    }
+
+    const { data: colabs, error: dbErr } = await query.limit(200);
+    if (dbErr) {
+      return { ok: false, status: 500, error: 'Erro ao validar destinatários da notificação.' };
+    }
+
+    const authorizedIds = (colabs || [])
+      .map((row: any) => String(row.Idf_Colaborador))
+      .filter((id) => id !== callerSub);
+
+    return { ok: true, authorizedIds };
+  }
+
+  const effectiveIds = excludeSelf ? rawIds.filter((id) => id !== callerSub) : rawIds;
+  if (excludeSelf && effectiveIds.length === 0) {
+    return { ok: true, authorizedIds: [] };
+  }
+
+  const { data: colabs, error: dbErr } = await supabaseAdmin
+    .from('TAB_Colaborador')
+    .select('Idf_Colaborador, Idf_Empresa')
+    .in('Idf_Colaborador', effectiveIds)
+    .eq('Flg_Ativo', true);
+
+  if (dbErr) {
+    return { ok: false, status: 500, error: 'Erro ao validar destinatários da notificação.' };
+  }
+
+  const authorizedIds = (colabs || [])
+    .filter((row: any) =>
+      excludeSelf
+        ? row.Idf_Colaborador !== callerSub &&
+          Boolean(callerCompanyId && row.Idf_Empresa === callerCompanyId)
+        : row.Idf_Colaborador === callerSub ||
+          Boolean(callerCompanyId && row.Idf_Empresa === callerCompanyId)
+    )
+    .map((row: any) => String(row.Idf_Colaborador));
+
+  if (authorizedIds.length === 0) {
+    return { ok: false, status: 403, error: 'Destinatário não autorizado para esta empresa.' };
+  }
+
+  return { ok: true, authorizedIds };
+}
+
+/**
+ * POST /api/push/send
+ * Dispara notificacao Web Push multi-tenant para colaboradores da mesma empresa.
+ */
+pushRoutes.post(
+  '/send',
+  pushSendLimiter,
+  requireAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const authUser = req.authUser;
+    if (!authUser) {
+      res.status(401).json({ ok: false, error: 'Autenticação obrigatória.' });
+      return;
+    }
+
+    const bodyObj =
+      req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const title = typeof bodyObj.title === 'string' ? bodyObj.title.trim().slice(0, 140) : '';
+    const body = String(bodyObj.body ?? bodyObj.message ?? '')
+      .trim()
+      .slice(0, 400);
+    if (!title && !body) {
+      res
+        .status(400)
+        .json({ ok: false, error: 'Informe o título ou a mensagem da notificação.' });
+      return;
+    }
+
+    const url = sanitizeRelativePushPath(typeof bodyObj.url === 'string' ? bodyObj.url : undefined, '/');
+    const tag =
+      String(bodyObj.tag || 'pontual-notification')
+        .trim()
+        .slice(0, 80) || 'pontual-notification';
+    const requireInteraction = Boolean(bodyObj.requireInteraction);
+    const rawIds = collectTargetPushIds(bodyObj);
+    const excludeSelf = Boolean(bodyObj.excludeSelf);
+    const broadcastCompany = Boolean(bodyObj.broadcastCompany);
+    const callerCompanyId = authUser.companyId || null;
+
+    const resolution = await resolveAuthorizedPushRecipients({
+      rawIds,
+      broadcastCompany,
+      excludeSelf,
+      callerSub: authUser.sub,
+      callerCompanyId,
+    });
+
+    if (!resolution.ok) {
+      res.status(resolution.status).json({ ok: false, error: resolution.error });
+      return;
+    }
+
+    if (resolution.authorizedIds.length === 0) {
+      res.status(200).json(EMPTY_DELIVERY_RESPONSE);
+      return;
+    }
+
+    const stats = await sendWebPushToEmployees({
+      employeeIds: resolution.authorizedIds,
+      companyId: callerCompanyId,
+      payload: {
+        title: title || 'Pontual — Atualização',
+        body: body || title,
+        icon: '/icons/pwa-192x192.png',
+        badge: '/icons/push-badge-bell-96.png',
+        url,
+        tag,
+        requireInteraction,
+      },
+    });
+
+    res.status(200).json({
+      ...stats,
+      ok: Boolean(stats.configured),
     });
   }
 );

@@ -5,6 +5,7 @@ import notifyHandler from './_notify.js';
 import acknowledgeHandler from './_acknowledge.js';
 import executiveSummaryHandler from './_executiveSummary.js';
 import pushPublicKeyHandler from '../push/_publicKey.js';
+import pushSendHandler from '../push/_send.js';
 import pushSubscribeHandler from '../push/_subscribe.js';
 import pushUnsubscribeHandler from '../push/_unsubscribe.js';
 import pushTestHandler from '../push/_test.js';
@@ -16,6 +17,7 @@ const ACTION_HANDLERS = {
   acknowledge: acknowledgeHandler,
   'executive-summary': executiveSummaryHandler,
   'push-public-key': pushPublicKeyHandler,
+  'push-send': pushSendHandler,
   'push-subscribe': pushSubscribeHandler,
   'push-unsubscribe': pushUnsubscribeHandler,
   'push-test': pushTestHandler,

@@ -583,6 +583,47 @@ function AppContent() {
     isChatOpen: isChatModalOpen || isChatViewActive || (currentRole === 'employee' && employeeTab === 'chat'),
   });
 
+  // Abre o Chat automaticamente ao tocar em uma notificação Web Push (?open=chat ou evento do Service Worker)
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || !isAuthenticated) return;
+
+    const openChatScreen = () => {
+      if (currentRole === 'manager') {
+        setManagerActiveTab('chat');
+      } else {
+        setEmployeeTab('chat');
+      }
+      resetUnreadChatCount();
+    };
+
+    try {
+      const currentUrl = new URL(window.location.href);
+      if (currentUrl.searchParams.get('open') === 'chat') {
+        openChatScreen();
+        currentUrl.searchParams.delete('open');
+        const cleanSearch = currentUrl.searchParams.toString();
+        const cleanUrl = `${currentUrl.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${currentUrl.hash}`;
+        window.history.replaceState({}, '', cleanUrl);
+      }
+    } catch {}
+
+    if (!('serviceWorker' in navigator)) return;
+
+    const handleServiceWorkerMessage = (event: MessageEvent) => {
+      if (
+        event.data?.type === 'PONTUAL_NOTIFICATION_CLICK' &&
+        String(event.data?.data?.url || '').includes('open=chat')
+      ) {
+        openChatScreen();
+      }
+    };
+
+    navigator.serviceWorker.addEventListener('message', handleServiceWorkerMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', handleServiceWorkerMessage);
+    };
+  }, [isAuthenticated, currentRole, resetUnreadChatCount]);
+
   // Restaura sessão persistida via cookie HttpOnly ("Manter conectado") ou valida sessão ativa no servidor
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
