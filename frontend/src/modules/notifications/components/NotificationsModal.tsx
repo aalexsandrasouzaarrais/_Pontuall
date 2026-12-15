@@ -529,24 +529,9 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className={`px-6 sm:px-7 py-4 border-t flex items-center justify-between gap-3 ${
+        <div className={`px-6 sm:px-7 py-4 border-t flex items-center justify-end gap-3 ${
           isLightTheme ? 'bg-white border-slate-200' : 'bg-[#0C0D10] border-[#292C35]'
         }`}>
-
-          {/* Status de sincronização */}
-          <div className="flex flex-wrap items-center gap-2.5">
-
-            <div className="w-3.5 h-3.5 rounded-full border border-[#10B981] flex items-center justify-center">
-              <div className="w-1.5 h-1.5 rounded-full bg-[#10B981] animate-pulse" />
-            </div>
-
-            <span className={`text-xs sm:text-[13px] font-medium ${isLightTheme ? 'text-slate-500' : 'text-[#7B8495]'}`}>
-              {pushEnv?.hasActiveSubscription
-                ? 'Sincronização em tempo real + Web Push ativo'
-                : 'Tempo real no sino (fallback automático ativo)'}
-            </span>
-
-          </div>
 
           {/* Botão Fechar */}
           <button

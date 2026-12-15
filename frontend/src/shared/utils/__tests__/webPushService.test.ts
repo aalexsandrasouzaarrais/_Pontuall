@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { safeStorage } from '@/shared/utils/safeStorage';
 import {
   sanitizeNotificationTargetUrl,
   showPwaNotificationOrFallback,
@@ -7,8 +8,18 @@ import {
   urlBase64ToUint8Array,
 } from '@/shared/services/webPushService';
 
+function makeFakeJwtWithExp(expSec: number): string {
+  const encode = (obj: Record<string, unknown>) =>
+    Buffer.from(JSON.stringify(obj), 'utf8').toString('base64url');
+  return `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode({
+    sub: '11111111-1111-4111-8111-111111111111',
+    exp: expSec,
+  })}.sig`;
+}
+
 describe('Web Push PWA Service', () => {
   afterEach(() => {
+    safeStorage.clearSession();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -258,5 +269,103 @@ describe('Web Push PWA Service', () => {
     expect(res.ok).toBe(false);
     expect(res.errorCode).toBe('missing_vapid_key');
     expect(res.error).toBe(serverReason);
+  });
+
+  it('desfaz assinatura recém-criada no navegador quando POST /api/push/subscribe retorna 401', async () => {
+    const sampleSubJson = {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/sample-token-401',
+      keys: {
+        p256dh: 'B'.repeat(80),
+        auth: 'A'.repeat(22),
+      },
+    };
+    const unsubscribeMock = vi.fn().mockResolvedValue(true);
+    const subscribeMock = vi.fn().mockResolvedValue({
+      endpoint: sampleSubJson.endpoint,
+      unsubscribe: unsubscribeMock,
+      toJSON: () => sampleSubJson,
+    });
+    const registrationMock = {
+      pushManager: {
+        getSubscription: vi.fn().mockResolvedValue(null),
+        subscribe: subscribeMock,
+      },
+    };
+
+    vi.stubGlobal('window', { PushManager: function PushManager() {} });
+    vi.stubGlobal('navigator', {
+      userAgent: 'VitestBrowser/1.0',
+      serviceWorker: {
+        getRegistration: vi.fn().mockResolvedValue(registrationMock),
+        ready: Promise.resolve(registrationMock),
+      },
+    });
+    vi.stubGlobal('Notification', {
+      permission: 'granted',
+      requestPermission: vi.fn().mockResolvedValue('granted'),
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 401,
+        json: async () => ({ ok: false, error: 'Sessão inválida ou expirada.' }),
+      })
+    );
+
+    const res = await subscribeToWebPush({ vapidPublicKey: 'SGVsbG8' });
+    expect(res.ok).toBe(false);
+    expect(res.errorCode).toBe('auth_required');
+    expect(res.error).toContain('Saia da conta e entre novamente');
+    expect(unsubscribeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignora token JWT local expirado ao enviar POST /api/push/subscribe', async () => {
+    const sampleSubJson = {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/sample-token-cookie',
+      keys: {
+        p256dh: 'B'.repeat(80),
+        auth: 'A'.repeat(22),
+      },
+    };
+    safeStorage.setItem(
+      'pontual_auth_token',
+      makeFakeJwtWithExp(Math.floor(Date.now() / 1000) - 3600)
+    );
+
+    const registrationMock = {
+      pushManager: {
+        getSubscription: vi.fn().mockResolvedValue(null),
+        subscribe: vi.fn().mockResolvedValue({
+          endpoint: sampleSubJson.endpoint,
+          unsubscribe: vi.fn().mockResolvedValue(true),
+          toJSON: () => sampleSubJson,
+        }),
+      },
+    };
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, subscribed: true }),
+    });
+
+    vi.stubGlobal('window', { PushManager: function PushManager() {} });
+    vi.stubGlobal('navigator', {
+      userAgent: 'VitestBrowser/1.0',
+      serviceWorker: {
+        getRegistration: vi.fn().mockResolvedValue(registrationMock),
+        ready: Promise.resolve(registrationMock),
+      },
+    });
+    vi.stubGlobal('Notification', {
+      permission: 'granted',
+      requestPermission: vi.fn().mockResolvedValue('granted'),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await subscribeToWebPush({ vapidPublicKey: 'SGVsbG8' });
+    expect(res.ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBeUndefined();
   });
 });
