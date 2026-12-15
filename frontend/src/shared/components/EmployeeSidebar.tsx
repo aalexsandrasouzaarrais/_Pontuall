@@ -89,6 +89,12 @@ export const EmployeeSidebar: React.FC<EmployeeSidebarProps> = ({
           icon: <GraduationCap className="w-5 h-5" />,
         },
         {
+          id: "requests",
+          label: "Folgas & Licenças",
+          shortLabel: "Folgas",
+          icon: <CalendarDays className="w-5 h-5" />,
+        },
+        {
           id: "chat",
           label: "Chat",
           shortLabel: "Chat",
@@ -225,7 +231,7 @@ export const EmployeeSidebar: React.FC<EmployeeSidebarProps> = ({
               <Bell className="w-5 h-5 transition-transform duration-200 hover:scale-110" />
               {unreadCount > 0 && (
                 <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 bg-gradient-to-br from-[#96183C] to-[#F89847] text-white rounded-full text-[9px] font-black flex items-center justify-center shadow-xs">
-                  {unreadCount}
+                  {unreadCount > 99 ? "99+" : unreadCount}
                 </span>
               )}
             </div>

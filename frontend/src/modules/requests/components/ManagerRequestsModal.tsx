@@ -1,17 +1,21 @@
 import { formatDateBR, formatDateTimeBR } from '@/shared/utils/dateUtils';
 import React, { useState } from 'react';
-import { X, Check, ArrowLeftRight, FileText, CheckCircle2, Clock, Briefcase, Link as LinkIcon, ExternalLink, Eye, AlertCircle } from 'lucide-react';
-import { TimeOffRequest, AbsenceJustification, PjDeliverableReport } from '@/types';
+import { X, ArrowLeftRight, FileText, CheckCircle2, Clock, Briefcase, Link as LinkIcon, ExternalLink, Eye, AlertTriangle, Paperclip } from 'lucide-react';
+import { TimeOffRequest, AbsenceJustification, PjDeliverableReport, Shift } from '@/types';
 import { sanitizeSafeUrl } from '@/shared/utils/security';
+import { openDocumentSafe } from '@/shared/services/storageService';
+import { getTimeOffTypeMeta } from '@/shared/utils/timeOffTypes';
+import { findConflictingShiftsInPeriod, formatTimeOffPeriodBR } from '../domain/timeOffDomain';
 
 interface ManagerRequestsModalProps {
   isOpen: boolean;
   onClose: () => void;
   requests: TimeOffRequest[];
   justifications: AbsenceJustification[];
+  shifts?: Shift[];
   pjReports?: PjDeliverableReport[];
-  onApproveRequest: (id: string) => void;
-  onRejectRequest: (id: string) => void;
+  onApproveRequest: (id: string, customFeedback?: string, removeShiftIds?: string[]) => void;
+  onRejectRequest: (id: string, customFeedback?: string) => void;
   onApproveJustification: (id: string) => void;
   onRejectJustification: (id: string) => void;
   onApprovePjReport?: (id: string) => void;
@@ -24,6 +28,7 @@ export const ManagerRequestsModal: React.FC<ManagerRequestsModalProps> = ({
   onClose,
   requests,
   justifications,
+  shifts = [],
   pjReports = [],
   onApproveRequest,
   onRejectRequest,
@@ -84,7 +89,14 @@ export const ManagerRequestsModal: React.FC<ManagerRequestsModalProps> = ({
               </div>
             ) : (
               <div className="space-y-2">
-                {pendingRequests.map(req => (
+                {pendingRequests.map(req => {
+                  const isTimeOff = req.type === 'time_off';
+                  const timeOffMeta = getTimeOffTypeMeta(req.timeOffType);
+                  const conflictingShifts = isTimeOff
+                    ? findConflictingShiftsInPeriod(req.employeeId, req.date, req.endDate, shifts)
+                    : [];
+
+                  return (
                   <div key={req.id} className="bg-[#21212B] p-3 rounded-xl border border-white/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex items-start gap-2.5">
                       <img src={req.employeeAvatar} alt={req.employeeName} className="w-8 h-8 rounded-full object-cover" />
@@ -92,7 +104,7 @@ export const ManagerRequestsModal: React.FC<ManagerRequestsModalProps> = ({
                         <div className="text-xs font-bold text-white flex items-center gap-1.5 flex-wrap">
                           <span>{req.employeeName}</span>
                           <span className="text-[10px] px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-300 font-mono">
-                            {req.type === 'swap' ? '🔄 Troca de Turno' : '🏖️ Folga'}
+                            {req.type === 'swap' ? '🔄 Troca de Turno' : `🏖️ ${timeOffMeta.label}`}
                           </span>
                           {req.type === 'swap' && (
                             <span className="text-[10px] px-2 py-0.2 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-semibold flex items-center gap-1">
@@ -102,7 +114,12 @@ export const ManagerRequestsModal: React.FC<ManagerRequestsModalProps> = ({
                           )}
                         </div>
                         <p className="text-xs text-slate-300 mt-1 flex items-center gap-1.5 flex-wrap">
-                          <span>Data: <strong className="font-mono text-white">{formatDateBR(req.date)}</strong></span>
+                          <span>
+                            {isTimeOff ? 'Período:' : 'Data:'}{' '}
+                            <strong className="font-mono text-white">
+                              {isTimeOff ? formatTimeOffPeriodBR(req.date, req.endDate) : formatDateBR(req.date)}
+                            </strong>
+                          </span>
                           {req.shiftStartTime && req.shiftEndTime && (
                             <span className="text-amber-300 font-mono font-semibold">({req.shiftStartTime} às {req.shiftEndTime})</span>
                           )}
@@ -113,25 +130,58 @@ export const ManagerRequestsModal: React.FC<ManagerRequestsModalProps> = ({
                         <p className="text-[11px] text-slate-400 italic mt-0.5">
                           "{req.reason}"
                         </p>
+                        {req.documentUrl && (
+                          <button
+                            type="button"
+                            onClick={() => openDocumentSafe(req.documentUrl, req.documentName)}
+                            className="inline-flex items-center gap-1 mt-1 text-[10px] font-mono text-amber-300 bg-amber-500/15 hover:bg-amber-500/25 px-2 py-0.5 rounded border border-amber-500/30 cursor-pointer"
+                          >
+                            <Paperclip className="w-3 h-3" />
+                            <span>{req.documentName || 'Ver comprovante'}</span>
+                          </button>
+                        )}
+                        {conflictingShifts.length > 0 && (
+                          <p className="text-[11px] text-amber-300 mt-1 flex items-center gap-1">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                            <span>{conflictingShifts.length} turno(s) escalado(s) neste período</span>
+                          </p>
+                        )}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0">
+                    <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0 flex-wrap justify-end">
                       <button
                         onClick={() => onRejectRequest(req.id)}
                         className="px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 transition-colors cursor-pointer"
                       >
                         Recusar
                       </button>
-                      <button
-                        onClick={() => onApproveRequest(req.id)}
-                        className="px-3 py-1 rounded-lg text-xs font-bold bg-[#E2F952] hover:bg-[#D4F639] text-black font-black transition-colors cursor-pointer"
-                      >
-                        Aprovar
-                      </button>
+                      {conflictingShifts.length > 0 ? (
+                        <button
+                          onClick={() =>
+                            onApproveRequest(
+                              req.id,
+                              undefined,
+                              conflictingShifts.map((s) => s.id)
+                            )
+                          }
+                          className="px-3 py-1 rounded-lg text-xs font-bold bg-[#E2F952] hover:bg-[#D4F639] text-black font-black transition-colors cursor-pointer"
+                          title="Aprovar folga e remover os turnos escalados neste período"
+                        >
+                          Aprovar e Desescalar ({conflictingShifts.length})
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => onApproveRequest(req.id)}
+                          className="px-3 py-1 rounded-lg text-xs font-bold bg-[#E2F952] hover:bg-[#D4F639] text-black font-black transition-colors cursor-pointer"
+                        >
+                          Aprovar
+                        </button>
+                      )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

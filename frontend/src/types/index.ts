@@ -2,6 +2,37 @@ export type UserRole = 'EMPLOYEE' | 'MANAGER' | 'RH' | 'ADMIN';
 
 export type ContractType = 'CLT' | 'PJ' | 'TEMPORARIO';
 
+export type OvertimePolicy = 'hibrido' | 'banco_horas' | 'pagamento';
+
+export type OvertimeDestination = 'banco_horas' | 'pagamento_50' | 'pagamento_100';
+
+export type TimeBankMovementType =
+  | 'credito_he'
+  | 'debito_atraso'
+  | 'debito_saida_antecipada'
+  | 'compensacao_folga'
+  | 'pagamento_folha'
+  | 'ajuste_manual'
+  | 'expiracao';
+
+export interface TimeBankMovement {
+  id: string;
+  companyId?: string;
+  employeeId: string;
+  shiftId?: string;
+  requestId?: string;
+  referenceDate: string; // YYYY-MM-DD
+  type: TimeBankMovementType;
+  minutes: number; // Assinado: positivo = crédito, negativo = débito/compensação/baixa
+  destination?: OvertimeDestination;
+  multiplier?: number;
+  expiresAt?: string; // YYYY-MM-DD
+  reason?: string;
+  createdById?: string;
+  createdAt?: string;
+  isSynthetic?: boolean;
+}
+
 export interface Employee {
   id: string;
   name: string;
@@ -25,6 +56,8 @@ export interface Employee {
   isRh?: boolean; // Se é do perfil RH (Administrador Geral da Empresa)
   roleType?: 'rh' | 'gestor' | 'colaborador'; // Perfil estruturado em 3 níveis
   managerIds?: string[]; // IDs dos Gestores vinculados a este colaborador (M:N)
+  overtimePolicy?: OvertimePolicy; // Política padrão de hora extra ('hibrido' | 'banco_horas' | 'pagamento')
+  timeBankExpiryMonths?: number; // Prazo padrão de compensação no Banco de Horas (ex: 6 ou 12 meses)
 }
 
 export interface PjReportLink {
@@ -157,6 +190,21 @@ export interface ShiftTemplate {
   }[];
 }
 
+export type TimeOffCategory =
+  | 'folga_compensatoria'
+  | 'day_off'
+  | 'ferias'
+  | 'licenca_maternidade'
+  | 'licenca_paternidade'
+  | 'licenca_medica'
+  | 'licenca_casamento'
+  | 'licenca_luto'
+  | 'folga_eleitoral'
+  | 'doacao_sangue'
+  | 'licenca_nao_remunerada'
+  | 'abono_gestor'
+  | 'outros';
+
 export interface TimeOffRequest {
   id: string;
   employeeId: string;
@@ -164,6 +212,13 @@ export interface TimeOffRequest {
   employeeAvatar: string;
   type: 'time_off' | 'swap';
   date: string;
+  endDate?: string;
+  timeOffType?: TimeOffCategory;
+  daysCount?: number;
+  createdById?: string;
+  documentName?: string;
+  documentType?: string;
+  documentUrl?: string;
   shiftId?: string;
   shiftStartTime?: string;
   shiftEndTime?: string;

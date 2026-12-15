@@ -1,11 +1,13 @@
 import { supabase } from '@/shared/services/supabase';
-import { Employee, ContractType } from '@/types';
+import { Employee, ContractType, OvertimePolicy } from '@/types';
 import { safeStorage } from '@/shared/utils/safeStorage';
 import { quotePostgrestValue } from '@/shared/utils/security';
 import bcrypt from 'bcryptjs';
 
 export const SAFE_COLABORADOR_COLUMNS =
   'Idf_Colaborador, Idf_Empresa, Cod_Matricula, Nme_Colaborador, Eml_Corporativo, Eml_Secundario, Tpo_Perfil, Tpo_Cargo, Des_Departamento, Des_Avatar_Url, Num_Telefone, Num_Horas_Semanais, Flg_Gestor_Master, Flg_Ativo, Tpo_Contrato, Dta_Inicio_Contrato, Dta_Fim_Contrato, Num_Cota_Horas_Mensal, Vlr_Hora_Pj';
+export const SAFE_COLABORADOR_EXTENDED_COLUMNS =
+  `${SAFE_COLABORADOR_COLUMNS}, Tpo_Politica_Hora_Extra, Num_Prazo_Banco_Meses`;
 export const SAFE_COLABORADOR_BASE_COLUMNS =
   'Idf_Colaborador, Idf_Empresa, Cod_Matricula, Nme_Colaborador, Eml_Corporativo, Eml_Secundario, Tpo_Perfil, Tpo_Cargo, Des_Departamento, Des_Avatar_Url, Num_Telefone, Num_Horas_Semanais, Flg_Gestor_Master, Flg_Ativo';
 
@@ -175,7 +177,14 @@ export function mapBneToEmployee(row: any): Employee {
     contractStartDate: row.Dta_Inicio_Contrato ? row.Dta_Inicio_Contrato.split('T')[0] : (row.contractStartDate || undefined),
     contractEndDate: row.Dta_Fim_Contrato ? row.Dta_Fim_Contrato.split('T')[0] : (row.contractEndDate || undefined),
     monthlyHoursQuota: pjParams.monthlyHoursQuota,
-    hourlyRate: pjParams.hourlyRate
+    hourlyRate: pjParams.hourlyRate,
+    overtimePolicy: (row.Tpo_Politica_Hora_Extra as OvertimePolicy) || (row.overtimePolicy as OvertimePolicy) || undefined,
+    timeBankExpiryMonths:
+      row.Num_Prazo_Banco_Meses !== undefined && row.Num_Prazo_Banco_Meses !== null
+        ? Number(row.Num_Prazo_Banco_Meses)
+        : row.timeBankExpiryMonths !== undefined
+          ? Number(row.timeBankExpiryMonths)
+          : undefined,
   };
 }
 
@@ -258,10 +267,21 @@ export async function getColaboradorByIdSupabase(colaboradorId: string): Promise
   try {
     let { data, error } = await supabase
       .from('TAB_Colaborador')
-      .select(SAFE_COLABORADOR_COLUMNS)
+      .select(SAFE_COLABORADOR_EXTENDED_COLUMNS)
       .eq('Idf_Colaborador', colaboradorId)
       .eq('Flg_Ativo', true)
       .maybeSingle();
+
+    if (error && (error.code === '42703' || error.message?.includes('does not exist'))) {
+      const retry = await supabase
+        .from('TAB_Colaborador')
+        .select(SAFE_COLABORADOR_COLUMNS)
+        .eq('Idf_Colaborador', colaboradorId)
+        .eq('Flg_Ativo', true)
+        .maybeSingle();
+      data = retry.data as any;
+      error = retry.error;
+    }
 
     if (error && (error.code === '42703' || error.message?.includes('does not exist'))) {
       const retry = await supabase
@@ -328,7 +348,12 @@ export async function getColaboradoresSupabase(filter?: { companyId?: string; ge
       }
     }
 
-    let { data, error } = await buildColabQuery(SAFE_COLABORADOR_COLUMNS);
+    let { data, error } = await buildColabQuery(SAFE_COLABORADOR_EXTENDED_COLUMNS);
+    if (error && (error.code === '42703' || error.message?.includes('does not exist'))) {
+      const retry = await buildColabQuery(SAFE_COLABORADOR_COLUMNS);
+      data = retry.data as any;
+      error = retry.error;
+    }
     if (error && (error.code === '42703' || error.message?.includes('does not exist'))) {
       const retry = await buildColabQuery(SAFE_COLABORADOR_BASE_COLUMNS);
       data = retry.data as any;

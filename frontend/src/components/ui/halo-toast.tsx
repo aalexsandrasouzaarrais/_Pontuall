@@ -34,7 +34,7 @@ import { Button } from "@/components/ui/button"
 
 const paddingClass = {
   none: "",
-  sm: "p-4",
+  sm: "p-3 sm:p-4",
   md: "p-6",
   lg: "p-8",
 } as const
@@ -556,7 +556,7 @@ export function PolishedToastSurface({
           <div className="min-w-0 flex-1 space-y-1">
             <StaggeredGlyphLine
               as="p"
-              className="font-semibold text-white text-sm sm:text-[15px] leading-snug tracking-tight antialiased"
+              className="font-semibold text-white text-sm sm:text-[15px] leading-snug tracking-tight antialiased break-words"
               messageKey={messageKey}
               reduceMotion={reduceMotion}
               text={title}
@@ -564,7 +564,7 @@ export function PolishedToastSurface({
             {description ? (
               <StaggeredGlyphLine
                 as="p"
-                className="text-pretty text-zinc-300 dark:text-zinc-400 text-xs sm:text-[13px] leading-relaxed"
+                className="text-pretty text-zinc-300 dark:text-zinc-400 text-xs sm:text-[13px] leading-relaxed break-words"
                 delayChildrenSec={bodyDelaySec}
                 messageKey={messageKey}
                 reduceMotion={reduceMotion}
@@ -638,7 +638,7 @@ export function showPolishedToast(options: PolishedToastOptions) {
       duration: duration ?? 5000,
       ...rest,
       className: cn(
-        "flex w-full max-w-sm sm:max-w-md border-none bg-transparent p-0 shadow-none pointer-events-auto",
+        "flex w-full max-w-full sm:max-w-md border-none bg-transparent p-0 shadow-none pointer-events-auto",
         "[&_[data-content]]:w-full [&_[data-title]]:w-full",
         toastClassName
       ),
@@ -689,6 +689,20 @@ export function PolishedToaster({
         }
         [data-sonner-toaster].polished-sonner [data-sonner-toast] > * {
           transition: none !important;
+        }
+        @media (max-width: 639px) {
+          [data-sonner-toaster].polished-sonner {
+            top: calc(env(safe-area-inset-top, 0px) + 12px) !important;
+            left: 12px !important;
+            right: 12px !important;
+            width: calc(100vw - 24px) !important;
+            max-width: calc(100vw - 24px) !important;
+            transform: none !important;
+          }
+          [data-sonner-toaster].polished-sonner [data-sonner-toast] {
+            width: 100% !important;
+            max-width: 100% !important;
+          }
         }
       `}</style>
     </>

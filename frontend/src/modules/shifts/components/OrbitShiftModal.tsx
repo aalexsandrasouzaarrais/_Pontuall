@@ -1361,7 +1361,9 @@ export const OrbitShiftModal: React.FC<OrbitShiftModalProps> = ({
                 </div>
                 <div className="flex-1 text-xs">
                   <p className="font-bold text-sm mb-0.5">
-                    {absenceConflict.type === 'time_off' ? '🏖️ Colaborador em Folga / Férias' : '📋 Justificativa de Ausência Registrada'}
+                    {absenceConflict.type === 'time_off'
+                      ? `🏖️ Colaborador em ${absenceConflict.timeOffLabel || 'Folga / Férias'}`
+                      : '📋 Justificativa de Ausência Registrada'}
                   </p>
                   <p className="leading-relaxed font-medium">
                     {absenceConflict.message}

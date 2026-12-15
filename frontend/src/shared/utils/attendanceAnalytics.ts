@@ -2,6 +2,7 @@ import {
   AbsenceJustification,
   ContractType,
   Employee,
+  OvertimeDestination,
   PjDeliverableReport,
   Shift,
   TimeOffRequest,
@@ -16,6 +17,12 @@ import {
   toLocalDateString,
 } from './dateUtils';
 import { resolveAttendanceReportStatusAndObs } from './attendanceUtils';
+import {
+  exceedsCltDailyOvertimeCap,
+  parseOvertimeStatusFromNotes,
+  resolveDefaultOvertimeDestination,
+  resolveOvertimeRatePercent,
+} from './overtimeUtils';
 
 export type PeriodPreset =
   | '7d'
@@ -50,6 +57,13 @@ export type ShiftClassificationCategory =
   | 'justified'
   | 'pending';
 
+export type OvertimeStatusKind =
+  | 'none'
+  | 'pending'
+  | 'homologated'
+  | 'adjusted'
+  | 'forgetfulness';
+
 export interface ClassifiedShiftRecord {
   shift: Shift;
   employee?: Employee;
@@ -60,13 +74,20 @@ export interface ClassifiedShiftRecord {
   cleanObs: string;
   isDecisionPending: boolean;
   scheduledMinutes: number;
+  rawWorkedMinutes: number;
+  effectiveWorkedMinutes: number;
   workedMinutes: number;
   balanceMinutes: number;
   lateMinutes: number;
   earlyLeaveMinutes: number;
+  exitExtraMinutes: number;
   overtimeMinutes: number;
   overtimeHomologatedMinutes: number;
   overtimePendingMinutes: number;
+  overtimeStatus: OvertimeStatusKind;
+  overtimeDestination?: OvertimeDestination;
+  overtimeRatePercent?: 50 | 100;
+  exceedsDailyCltCap: boolean;
   deficitMinutes: number;
   isOvertimeHomologated: boolean;
   isOvertimeAdjusted: boolean;
@@ -146,7 +167,7 @@ export interface EmployeeRankingItem {
 
 export interface ProactiveAlertItem {
   id: string;
-  kind: 'recurrence_absence' | 'recurrence_late' | 'contract_expiring' | 'pj_quota';
+  kind: 'recurrence_absence' | 'recurrence_late' | 'contract_expiring' | 'pj_quota' | 'overtime_cap';
   severity: 'high' | 'medium';
   title: string;
   description: string;
@@ -195,6 +216,10 @@ export interface DashboardKpis {
   netBalanceMinutes: number;
   overtimeHomologatedMinutes: number;
   overtimePendingMinutes: number;
+  overtimeBankMinutes: number;
+  overtimePayroll50Minutes: number;
+  overtimePayroll100Minutes: number;
+  overtimeCapExceededCount: number;
   overtimeAdjustedCount: number;
   deficitMinutes: number;
   gpsTotalPunches: number;
@@ -398,15 +423,14 @@ export function classifyShiftAttendance(params: {
   const category = categoryMap[resolved.status];
 
   const scheduledMinutes = calculateScheduledMinutes(shift);
-  const workedMinutes =
+  const rawWorkedMinutes =
     shift.checkInTime && shift.checkOutTime ? calculateWorkedMinutes(shift) : 0;
 
   const notes = shift.notes || '';
   const lowerNotes = notes.toLowerCase();
+  const parsed = parseOvertimeStatusFromNotes(notes);
   const isForgetfulness = lowerNotes.includes('esquecimento');
-  const isDelayAbonado =
-    notes.includes('[ABONO GESTOR: Atraso') ||
-    notes.includes('Esquecimento de Entrada Homologado');
+  const isDelayAbonado = parsed.isDelayAbonado;
 
   // Atraso na entrada (sem valores inventados)
   let lateMinutes = 0;
@@ -420,7 +444,7 @@ export function classifyShiftAttendance(params: {
     const m = notes.match(/\[Atraso (\d+)m/);
     if (m) lateMinutes = Number(m[1]) || 0;
   }
-  if (isDelayAbonado || (isForgetfulness && lowerNotes.includes('esquecimento de entrada'))) {
+  if (isDelayAbonado || parsed.isForgetfulnessEntry) {
     lateMinutes = 0;
   }
 
@@ -436,41 +460,90 @@ export function classifyShiftAttendance(params: {
     const m = notes.match(/\[Sa[íi]da Antecipada (\d+)m/);
     if (m) earlyLeaveMinutes = Number(m[1]) || 0;
   }
+  if (parsed.isEarlyLeaveAbonado) {
+    earlyLeaveMinutes = 0;
+  }
 
-  // Hora extra real
-  const isOvertimeHomologated = notes.includes('[HOMOLOGADO GESTOR: Hora Extra');
+  // Diferença bruta após horário de saída (útil para sinalizar compensação de atraso no mesmo dia)
+  let exitExtraMinutes = 0;
+  if (shift.endTime && shift.checkOutTime) {
+    const tolOut = evaluatePunchTolerance(shift.endTime, shift.checkOutTime, 'saida', 10);
+    if (tolOut.isOvertime) {
+      exitExtraMinutes = tolOut.diffMinutes;
+    }
+  }
+  if (exitExtraMinutes === 0 && notes) {
+    const heMatch = notes.match(/\[HE \+(\d+)m/);
+    if (heMatch) exitExtraMinutes = Number(heMatch[1]) || 0;
+  }
+
+  // Decisão do gestor sobre Hora Extra / Esquecimento de Saída
+  const hasApprovedOvertimeJust = shiftJusts.some(
+    (j) =>
+      j.status === 'approved' &&
+      /hora extra/i.test(j.reason || '') &&
+      !/esquecimento/i.test(j.reason || '')
+  );
+  const hasRejectedOvertimeJust = shiftJusts.some(
+    (j) =>
+      j.status === 'rejected' &&
+      /hora extra/i.test(j.reason || '') &&
+      !/esquecimento/i.test(j.reason || '')
+  );
+
+  const isOvertimeHomologated = parsed.isOvertimeHomologated || hasApprovedOvertimeJust;
   const isOvertimeAdjusted =
-    notes.includes('AJUSTE GESTOR') || notes.includes('Hora Extra Não Homologada');
+    parsed.isOvertimeAdjusted || (!isOvertimeHomologated && hasRejectedOvertimeJust);
+  const isForgetfulnessExitOutcome =
+    parsed.isForgetfulnessExit &&
+    (exitExtraMinutes > 0 || (scheduledMinutes > 0 && rawWorkedMinutes > scheduledMinutes));
 
+  const effectiveWorkedMinutes =
+    (isForgetfulnessExitOutcome || isOvertimeAdjusted) &&
+    scheduledMinutes > 0 &&
+    rawWorkedMinutes > scheduledMinutes
+      ? scheduledMinutes
+      : rawWorkedMinutes;
+  const workedMinutes = effectiveWorkedMinutes;
+
+  // Hora extra líquida real
   let overtimeMinutes = 0;
-  if (!isForgetfulness && !isOvertimeAdjusted) {
+  if (!isForgetfulnessExitOutcome && !isOvertimeAdjusted) {
     if (shift.checkInTime && shift.checkOutTime && scheduledMinutes > 0) {
-      const bal = workedMinutes - scheduledMinutes;
+      const bal = rawWorkedMinutes - scheduledMinutes;
       if (bal > 10) {
         overtimeMinutes = bal;
       }
-    } else if (shift.endTime && shift.checkOutTime) {
-      const tolOut = evaluatePunchTolerance(shift.endTime, shift.checkOutTime, 'saida', 10);
-      if (tolOut.isOvertime) {
-        overtimeMinutes = tolOut.diffMinutes;
-      }
-    }
-    if (overtimeMinutes === 0 && notes) {
-      const heMatch = notes.match(/\[HE \+(\d+)m/);
-      if (heMatch) overtimeMinutes = Number(heMatch[1]) || 0;
+    } else if (exitExtraMinutes > 0) {
+      overtimeMinutes = exitExtraMinutes;
     }
   }
 
-  const isOvertimePending =
-    overtimeMinutes > 0 && !isOvertimeHomologated && !isOvertimeAdjusted;
-  const overtimeHomologatedMinutes = isOvertimeHomologated ? overtimeMinutes : 0;
-  const overtimePendingMinutes = isOvertimePending ? overtimeMinutes : 0;
+  const overtimeStatus: OvertimeStatusKind = isForgetfulnessExitOutcome
+    ? 'forgetfulness'
+    : isOvertimeAdjusted
+      ? 'adjusted'
+      : overtimeMinutes > 0
+        ? isOvertimeHomologated
+          ? 'homologated'
+          : 'pending'
+        : 'none';
+
+  const isOvertimePending = overtimeStatus === 'pending';
+  const overtimeHomologatedMinutes = overtimeStatus === 'homologated' ? overtimeMinutes : 0;
+  const overtimePendingMinutes = overtimeStatus === 'pending' ? overtimeMinutes : 0;
+  const overtimeRatePercent = overtimeMinutes > 0 ? resolveOvertimeRatePercent(dateIso) : undefined;
+  const overtimeDestination =
+    overtimeStatus === 'homologated'
+      ? parsed.destination || resolveDefaultOvertimeDestination(dateIso, employee?.overtimePolicy)
+      : undefined;
+  const exceedsDailyCltCap = exceedsCltDailyOvertimeCap(overtimeMinutes);
 
   let deficitMinutes = 0;
   if (category === 'absent') {
     deficitMinutes = scheduledMinutes;
   } else if (shift.checkInTime && shift.checkOutTime && scheduledMinutes > 0) {
-    const bal = workedMinutes - scheduledMinutes;
+    const bal = effectiveWorkedMinutes - scheduledMinutes;
     if (bal < -10) {
       deficitMinutes = Math.abs(bal);
     }
@@ -480,9 +553,9 @@ export function classifyShiftAttendance(params: {
 
   let balanceMinutes = 0;
   if (shift.checkInTime && shift.checkOutTime && scheduledMinutes > 0) {
-    const rawBal = workedMinutes - scheduledMinutes;
+    const rawBal = effectiveWorkedMinutes - scheduledMinutes;
     if (Math.abs(rawBal) > 10) {
-      balanceMinutes = isForgetfulness && isOvertimeAdjusted ? 0 : rawBal;
+      balanceMinutes = rawBal;
     }
   }
 
@@ -508,13 +581,20 @@ export function classifyShiftAttendance(params: {
     cleanObs: resolved.cleanObs,
     isDecisionPending: resolved.isDecisionPending,
     scheduledMinutes,
+    rawWorkedMinutes,
+    effectiveWorkedMinutes,
     workedMinutes,
     balanceMinutes,
     lateMinutes,
     earlyLeaveMinutes,
+    exitExtraMinutes,
     overtimeMinutes,
     overtimeHomologatedMinutes,
     overtimePendingMinutes,
+    overtimeStatus,
+    overtimeDestination,
+    overtimeRatePercent,
+    exceedsDailyCltCap,
     deficitMinutes,
     isOvertimeHomologated,
     isOvertimeAdjusted,
@@ -537,6 +617,10 @@ function summarizeClassified(records: ClassifiedShiftRecord[]) {
   let totalWorkedMinutes = 0;
   let overtimeHomologatedMinutes = 0;
   let overtimePendingMinutes = 0;
+  let overtimeBankMinutes = 0;
+  let overtimePayroll50Minutes = 0;
+  let overtimePayroll100Minutes = 0;
+  let overtimeCapExceededCount = 0;
   let overtimeAdjustedCount = 0;
   let deficitMinutes = 0;
   let gpsTotalPunches = 0;
@@ -554,10 +638,20 @@ function summarizeClassified(records: ClassifiedShiftRecord[]) {
     totalLateMinutes += r.lateMinutes;
     if (r.category !== 'pending') {
       totalScheduledMinutes += r.scheduledMinutes;
-      totalWorkedMinutes += r.workedMinutes;
+      totalWorkedMinutes += r.effectiveWorkedMinutes;
     }
     overtimeHomologatedMinutes += r.overtimeHomologatedMinutes;
     overtimePendingMinutes += r.overtimePendingMinutes;
+    if (r.overtimeStatus === 'homologated') {
+      if (r.overtimeDestination === 'pagamento_100') {
+        overtimePayroll100Minutes += r.overtimeHomologatedMinutes;
+      } else if (r.overtimeDestination === 'pagamento_50') {
+        overtimePayroll50Minutes += r.overtimeHomologatedMinutes;
+      } else {
+        overtimeBankMinutes += r.overtimeHomologatedMinutes;
+      }
+    }
+    if (r.exceedsDailyCltCap) overtimeCapExceededCount++;
     if (r.isOvertimeAdjusted) overtimeAdjustedCount++;
     deficitMinutes += r.deficitMinutes;
     if (r.isForgetfulness) forgetfulnessCount++;
@@ -596,6 +690,10 @@ function summarizeClassified(records: ClassifiedShiftRecord[]) {
     netBalanceMinutes: totalWorkedMinutes - totalScheduledMinutes,
     overtimeHomologatedMinutes,
     overtimePendingMinutes,
+    overtimeBankMinutes,
+    overtimePayroll50Minutes,
+    overtimePayroll100Minutes,
+    overtimeCapExceededCount,
     overtimeAdjustedCount,
     deficitMinutes,
     gpsTotalPunches,
@@ -1183,6 +1281,26 @@ export function computeManagerAnalytics(params: {
         employeeName: pj.employee.name,
         department: pj.employee.department || 'Geral',
       });
+    }
+  }
+
+  for (const [empId, recs] of empRecMap.entries()) {
+    const capExceededRecs = recs.filter((r) => r.exceedsDailyCltCap);
+    if (capExceededRecs.length > 0) {
+      const emp = empMap.get(empId);
+      if (emp) {
+        const maxOt = Math.max(...capExceededRecs.map((r) => r.overtimeMinutes));
+        alerts.push({
+          id: `alert-otcap-${emp.id}`,
+          kind: 'overtime_cap',
+          severity: 'high',
+          title: `${capExceededRecs.length} turno(s) acima de 2h extras/dia (CLT Art. 59)`,
+          description: `${emp.name} atingiu até +${maxOt} min extras em um único dia (limite legal CLT: 120 min/dia).`,
+          employeeId: emp.id,
+          employeeName: emp.name,
+          department: emp.department || 'Geral',
+        });
+      }
     }
   }
 

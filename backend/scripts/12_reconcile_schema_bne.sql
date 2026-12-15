@@ -152,3 +152,13 @@ BEGIN
       ADD COLUMN IF NOT EXISTS recipient_id TEXT;
   END IF;
 END $$;
+
+-- 8. Reconciliação de TAB_Solicitacao_Colaborador (períodos, tipos de folga e comprovante)
+ALTER TABLE IF EXISTS public."TAB_Solicitacao_Colaborador"
+  ADD COLUMN IF NOT EXISTS "Dta_Fim" DATE NULL,
+  ADD COLUMN IF NOT EXISTS "Tpo_Folga" VARCHAR(50) NULL,
+  ADD COLUMN IF NOT EXISTS "Num_Dias_Folga" INTEGER NULL,
+  ADD COLUMN IF NOT EXISTS "Idf_Criado_Por" UUID NULL,
+  ADD COLUMN IF NOT EXISTS "Nme_Documento" VARCHAR(255) NULL,
+  ADD COLUMN IF NOT EXISTS "Tpo_Documento" VARCHAR(100) NULL,
+  ADD COLUMN IF NOT EXISTS "Des_Url_Documento" TEXT NULL;
