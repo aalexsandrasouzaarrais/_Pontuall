@@ -10,6 +10,14 @@ const BASE64URL_KEY_RE = /^[A-Za-z0-9_-]+=*$/;
 const DEFAULT_VAPID_SUBJECT = 'mailto:suporte@pontuall.com.br';
 let configuredSignature = null;
 
+function isPrivateIpv4Octets(a, b) {
+  if (a === 10 || a === 127 || a === 0) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  return false;
+}
+
 function isPrivateOrLocalHostname(hostname) {
   const host = String(hostname || '').replace(/^\[|\]$/g, '').trim().toLowerCase();
   if (!host) return true;
@@ -18,32 +26,39 @@ function isPrivateOrLocalHostname(hostname) {
     host === 'localhost' ||
     host.endsWith('.localhost') ||
     host.endsWith('.local') ||
-    host === '0.0.0.0' ||
-    host === '::1' ||
-    host === '::'
+    host === '0.0.0.0'
   ) {
     return true;
   }
 
-  if (
-    host.startsWith('fc') ||
-    host.startsWith('fd') ||
-    host.startsWith('fe80:') ||
-    host.startsWith('::ffff:127.') ||
-    host.startsWith('::ffff:10.') ||
-    host.startsWith('::ffff:192.168.')
-  ) {
-    return true;
+  // IPv6 loopback / ULA (fc00::/7) / link-local (fe80::/10) / IPv4-mapped privado (decimal e hex normalizado pela URL API)
+  if (host.includes(':')) {
+    if (
+      host === '::1' ||
+      host === '::' ||
+      /^f[cd][0-9a-f]{2}:/i.test(host) ||
+      /^fe[89ab][0-9a-f]:/i.test(host)
+    ) {
+      return true;
+    }
+
+    const mappedDotted = /^::ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/i.exec(host);
+    if (mappedDotted && isPrivateIpv4Octets(Number(mappedDotted[1]), Number(mappedDotted[2]))) {
+      return true;
+    }
+
+    const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(host);
+    if (mappedHex) {
+      const hi = parseInt(mappedHex[1], 16);
+      if (isPrivateIpv4Octets((hi >> 8) & 0xff, hi & 0xff)) {
+        return true;
+      }
+    }
   }
 
   const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   if (ipv4Match) {
-    const a = Number(ipv4Match[1]);
-    const b = Number(ipv4Match[2]);
-    if (a === 10 || a === 127 || a === 0) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
+    return isPrivateIpv4Octets(Number(ipv4Match[1]), Number(ipv4Match[2]));
   }
 
   return false;

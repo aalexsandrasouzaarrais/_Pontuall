@@ -4,6 +4,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { authenticateRequest, signHs256Jwt } from '../../../../api/auth/_security.js';
+import {
+  validatePushEndpoint,
+  validatePushSubscriptionPayload,
+} from '../../../../api/push/_webPush.js';
 import routerHandler, { resolveTrainingAction } from '../../../../api/training/router.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -173,5 +177,45 @@ describe('Vercel Hobby Limit & Router Único (/api/training/*)', () => {
     expect(auth.status).toBe(200);
     expect(auth.user?.sub).toBe('11111111-1111-4111-8111-111111111111');
     expect(auth.user?.authSource).toBe('cookie');
+  });
+
+  it('aceita endpoints Web Push públicos (como fcm.googleapis.com) e rejeita hosts locais/IPv6 privados', () => {
+    const publicEndpoints = [
+      'https://fcm.googleapis.com/fcm/send/sample-token-123',
+      'https://updates.push.services.mozilla.com/wpush/v2/sample',
+      'https://web.push.apple.com/QBSAMPLE',
+      'https://wns2-bl2p.notify.windows.com/w/?token=abc',
+      'https://fd-push.example.com/sub',
+    ];
+    for (const url of publicEndpoints) {
+      expect(validatePushEndpoint(url)).toBe(url);
+    }
+
+    const blockedEndpoints = [
+      'http://fcm.googleapis.com/fcm/send/sample',
+      'https://localhost/push',
+      'https://127.0.0.1/push',
+      'https://192.168.1.10/push',
+      'https://10.0.0.1/push',
+      'https://[::1]/push',
+      'https://[fc00::1]/push',
+      'https://[fd12:3456::1]/push',
+      'https://[fe80::1]/push',
+      'https://[::ffff:127.0.0.1]/push',
+    ];
+    for (const url of blockedEndpoints) {
+      expect(validatePushEndpoint(url)).toBeNull();
+    }
+
+    const subPayload = validatePushSubscriptionPayload({
+      subscription: {
+        endpoint: 'https://fcm.googleapis.com/fcm/send/sample-token-123',
+        keys: {
+          p256dh: 'B'.repeat(87),
+          auth: 'A'.repeat(22),
+        },
+      },
+    });
+    expect(subPayload.ok).toBe(true);
   });
 });
