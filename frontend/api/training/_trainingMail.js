@@ -1,11 +1,16 @@
 import {
+  buildSmtpTransporter,
+  cacheMailTransporter,
   escapeHtml,
   getMailTransporter,
   getSmtpUser,
   getSupabaseAdmin,
+  isRetryableSmtpError,
   isUuid,
   isValidEmail,
   maskEmail,
+  resetMailTransporter,
+  resolveSmtpConfig,
 } from '../auth/_security.js';
 import { sendWebPushToEmployees } from '../push/_webPush.js';
 
@@ -414,39 +419,155 @@ export function resolveCollaboratorEmail(row) {
   return null;
 }
 
+export function describeSmtpFailure(err) {
+  const code = String(err?.code || '').trim().toUpperCase();
+  const responseCode = err?.responseCode ? String(err.responseCode).trim() : '';
+  const rawResp = String(err?.response || err?.message || '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const combined = [code, responseCode, rawResp].filter(Boolean).join(' ');
+  const scrubbedDetail = rawResp
+    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[e-mail]')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 110);
+
+  if (
+    /5\.4\.5|daily\s+(user\s+)?sending\s+(limit|quota)|sending\s+limit\s+exceeded|too\s+many\s+messages/i.test(
+      combined
+    )
+  ) {
+    return {
+      errorCode: responseCode === '550' || /5\.4\.5/.test(combined) ? '550 5.4.5' : code || responseCode || 'SMTP_DAILY_LIMIT',
+      errorMessage:
+        'Limite diário de envios da conta SMTP/Gmail atingido (550 5.4.5). Aguarde o reset de 24h ou configure outro remetente/provedor SMTP.',
+    };
+  }
+
+  if (
+    code === 'EAUTH' ||
+    responseCode === '535' ||
+    /5\.7\.8|invalid login|username and password not accepted|authentication failed/i.test(combined)
+  ) {
+    return {
+      errorCode: code || responseCode || 'EAUTH',
+      errorMessage:
+        'Autenticação SMTP recusada (535/EAUTH). Verifique EMAIL_USER e a Senha de App em EMAIL_PASS.',
+    };
+  }
+
+  if (isRetryableSmtpError(err)) {
+    const netTag = code || 'NETWORK';
+    return {
+      errorCode: netTag,
+      errorMessage: `Não foi possível conectar ao servidor SMTP (${netTag}). Verifique SMTP_HOST, SMTP_PORT e conectividade.`,
+    };
+  }
+
+  if (code === 'EENVELOPE' || ['501', '550', '551', '553'].includes(responseCode)) {
+    const tag = [code, responseCode].filter(Boolean).join(' ') || 'EENVELOPE';
+    return {
+      errorCode: tag,
+      errorMessage: `Envelope SMTP recusado (${tag})${
+        scrubbedDetail ? `: ${scrubbedDetail}` : '. Verifique remetente EMAIL_USER e destinatários.'
+      }`,
+    };
+  }
+
+  const tag = [code, responseCode].filter(Boolean).join(' ') || 'SMTP_ERROR';
+  return {
+    errorCode: tag,
+    errorMessage: `Falha ao enviar e-mail pelo SMTP (${tag}${scrubbedDetail ? `: ${scrubbedDetail}` : ''}).`,
+  };
+}
+
 export async function sendMailSafe({ to, bcc, subject, text, html }) {
   const transporter = getMailTransporter();
   const sender = getSmtpUser();
   if (!transporter || !sender) {
-    return { sent: false, simulated: true, errorCode: 'SMTP_NOT_CONFIGURED' };
+    return {
+      sent: false,
+      simulated: true,
+      errorCode: 'SMTP_NOT_CONFIGURED',
+      errorMessage: 'Variáveis SMTP (EMAIL_USER / EMAIL_PASS) não configuradas no servidor.',
+    };
   }
 
+  if (!isValidEmail(sender)) {
+    return {
+      sent: false,
+      simulated: false,
+      errorCode: 'INVALID_SMTP_USER',
+      errorMessage: 'Variável EMAIL_USER não contém um endereço de e-mail válido.',
+    };
+  }
+
+  const toList = Array.from(
+    new Set(
+      (Array.isArray(to) ? to : [to])
+        .map((e) => String(e || '').trim())
+        .filter((e) => isValidEmail(e))
+    )
+  );
+  const bccList = Array.from(
+    new Set(
+      (bcc || [])
+        .map((e) => String(e || '').trim())
+        .filter((e) => isValidEmail(e))
+    )
+  );
+  if (toList.length === 0 && bccList.length === 0) {
+    return {
+      sent: false,
+      simulated: false,
+      errorCode: 'NO_VALID_RECIPIENT',
+      errorMessage: 'Nenhum destinatário possui e-mail válido cadastrado.',
+    };
+  }
+
+  const mailOptions = {
+    from: `"Pontual Gestão de Pessoas" <${sender}>`,
+    replyTo: `"Suporte Pontual" <${sender}>`,
+    to: toList.length > 0 ? toList.join(', ') : sender,
+    ...(bccList.length > 0 ? { bcc: bccList.join(', ') } : {}),
+    subject,
+    text,
+    html,
+  };
+
   try {
-    const toList = (Array.isArray(to) ? to : [to]).filter((e) => isValidEmail(e));
-    const bccList = (bcc || []).filter((e) => isValidEmail(e));
-    if (toList.length === 0 && bccList.length === 0) {
-      return { sent: false, simulated: false, errorCode: 'NO_VALID_RECIPIENT' };
-    }
-
-    const info = await transporter.sendMail({
-      from: `"Pontual Gestão de Pessoas" <${sender}>`,
-      replyTo: `"Suporte Pontual" <${sender}>`,
-      to: toList.length > 0 ? toList.join(', ') : sender,
-      ...(bccList.length > 0 ? { bcc: bccList.join(', ') } : {}),
-      subject,
-      text,
-      html,
-    });
-
+    const info = await transporter.sendMail(mailOptions);
     return { sent: true, simulated: false, messageId: info.messageId };
   } catch (err) {
-    const errorCode = String(err?.code || err?.responseCode || err?.message || 'SMTP_ERROR').slice(0, 80);
+    const cfg = resolveSmtpConfig();
+    if (!cfg.hasExplicitPort && cfg.port === 465 && isRetryableSmtpError(err)) {
+      resetMailTransporter();
+      try {
+        const fallbackTransporter = buildSmtpTransporter({
+          host: cfg.host,
+          port: 587,
+          secure: false,
+          user: cfg.user,
+          pass: cfg.pass,
+        });
+        const info = await fallbackTransporter.sendMail(mailOptions);
+        cacheMailTransporter(fallbackTransporter, `${cfg.host}:587:false:${cfg.user}`);
+        return { sent: true, simulated: false, messageId: info.messageId };
+      } catch (fallbackErr) {
+        err = fallbackErr;
+      }
+    }
+
+    const { errorCode, errorMessage } = describeSmtpFailure(err);
     console.warn(
       '[TrainingMail Vercel] Falha ao enviar e-mail:',
-      maskEmail(Array.isArray(to) ? to[0] : to),
+      maskEmail(toList[0] || bccList[0] || sender),
       errorCode
     );
-    return { sent: false, simulated: false, errorCode };
+    return { sent: false, simulated: false, errorCode, errorMessage };
   }
 }
 
@@ -466,6 +587,7 @@ export async function sendMailBatchTracked(messages) {
   let failed = 0;
   let simulated = false;
   let firstErrorCode = '';
+  let firstErrorMessage = '';
 
   for (const msg of list) {
     const res = await sendMailSafe(msg);
@@ -475,6 +597,7 @@ export async function sendMailBatchTracked(messages) {
       failed += 1;
       if (res.simulated) simulated = true;
       if (!firstErrorCode && res.errorCode) firstErrorCode = res.errorCode;
+      if (!firstErrorMessage && res.errorMessage) firstErrorMessage = res.errorMessage;
     }
   }
 
@@ -482,9 +605,12 @@ export async function sendMailBatchTracked(messages) {
   if (sent === 0) {
     reason = simulated
       ? 'Variáveis SMTP (EMAIL_USER / EMAIL_PASS) não configuradas no servidor.'
-      : `Falha ao enviar e-mail pelo SMTP${firstErrorCode ? ` (${firstErrorCode})` : ''}. Verifique Senha de App e provedor.`;
+      : firstErrorMessage ||
+        `Falha ao enviar e-mail pelo SMTP${firstErrorCode ? ` (${firstErrorCode})` : ''}. Verifique Senha de App e provedor.`;
   } else if (failed > 0) {
-    reason = `${sent} e-mail(s) enviado(s); ${failed} falha(s)${firstErrorCode ? ` (${firstErrorCode})` : ''}.`;
+    reason = `${sent} e-mail(s) enviado(s); ${failed} falha(s)${
+      firstErrorMessage ? `: ${firstErrorMessage}` : firstErrorCode ? ` (${firstErrorCode})` : ''
+    }`;
   }
 
   return {

@@ -125,6 +125,7 @@ export const ManagerTrainingCommunicationsHub: React.FC<
         isRh={isRh}
         onShiftCreated={onShiftCreated}
         onNavigateToCalendar={onNavigateToCalendar}
+        onDispatchCreated={handleDispatchCreated}
         renderDispatchActions={(training, remainingSeats) => {
           const countForTraining = dispatches.filter((d) => d.trainingId === training.id).length;
           return (

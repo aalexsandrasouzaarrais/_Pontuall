@@ -24,6 +24,7 @@ import { sanitizeSafeUrl } from '@/shared/utils/security';
 import { getTodayDateString } from '@/shared/utils/dateUtils';
 import {
   Training,
+  TrainingDispatch,
   TrainingEnrollment,
   TrainingModality,
   TrainingPenalty,
@@ -46,6 +47,7 @@ import {
   updateTraining,
 } from '../services/trainingService';
 import {
+  dispatchTrainingAnnouncement,
   notifyDirectEnrollment,
   notifyEnrollmentDecision,
 } from '../services/trainingDispatchService';
@@ -70,6 +72,7 @@ interface ManagerTrainingViewProps {
   renderDispatchActions?: (training: Training, remainingSeats: number) => React.ReactNode;
   /** Slot reservado para a Parte 2 (People Analytics Diretoria) */
   renderAnalyticsTab?: (ctx: ManagerTrainingAnalyticsContext) => React.ReactNode;
+  onDispatchCreated?: (dispatch: TrainingDispatch) => void;
 }
 
 type ManagerSubTab = 'courses' | 'approvals' | 'penalties' | 'analytics' | 'history';
@@ -93,6 +96,7 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
   onShiftCreated,
   renderDispatchActions,
   renderAnalyticsTab,
+  onDispatchCreated,
 }) => {
   const companyId = activeEmployee?.companyId || employees[0]?.companyId || 'default';
 
@@ -122,6 +126,7 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
   const [windowDays, setWindowDays] = useState(15);
   const [maxSeats, setMaxSeats] = useState(20);
   const [minPercent, setMinPercent] = useState(80);
+  const [autoDispatchOnCreate, setAutoDispatchOnCreate] = useState(true);
 
   // Modal de reprovação justificada
   const [rejectTarget, setRejectTarget] = useState<{
@@ -238,14 +243,39 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
         mandatoryRoles: [],
       });
 
-      if (!res.ok) {
+      if (!res.ok || !res.training) {
         setFeedback({ type: 'error', text: res.error || 'Não foi possível criar o treinamento.' });
         return;
       }
 
+      let feedbackText = `Turma "${res.training.title}" publicada com ${maxSeats} vaga(s) (sem lista de espera).`;
+      if (autoDispatchOnCreate) {
+        const dispRes = await dispatchTrainingAnnouncement({
+          training: res.training,
+          enrollments: [],
+          employees,
+          sender: activeEmployee || null,
+          channels: ['chat', 'email', 'push'],
+          targetDepartment: 'all',
+          remainingSeatsOverride: res.training.maxSeats,
+        });
+        if (dispRes.dispatch) {
+          onDispatchCreated?.(dispRes.dispatch);
+        }
+        if (!dispRes.ok) {
+          feedbackText = `Turma "${res.training.title}" publicada com ${maxSeats} vaga(s), mas a divulgação automática não foi concluída: ${dispRes.error || 'tente divulgar manualmente.'}`;
+        } else if (dispRes.emailStats && dispRes.emailStats.sent === 0 && dispRes.emailStats.reason) {
+          feedbackText = `Turma "${res.training.title}" publicada e divulgada no sistema, mas o e-mail não foi disparado: ${dispRes.emailStats.reason}`;
+        } else if (dispRes.emailStats && dispRes.emailStats.failed > 0 && dispRes.emailStats.reason) {
+          feedbackText = `Turma "${res.training.title}" publicada e divulgada (${dispRes.emailStats.reason})`;
+        } else {
+          feedbackText = `Turma "${res.training.title}" publicada com ${maxSeats} vaga(s) e divulgada para a equipe (${dispRes.channelsSent.join(' + ').toUpperCase()}).`;
+        }
+      }
+
       setFeedback({
         type: 'success',
-        text: `Turma "${res.training?.title}" publicada com ${maxSeats} vaga(s) (sem lista de espera).`,
+        text: feedbackText,
       });
       setIsCreateOpen(false);
       setTitle('');
@@ -358,20 +388,28 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
       onShiftCreated,
     });
 
+    let emailNote = '';
     if (res.enrolledCount > 0 && pendingBatchCandidates.length > 0) {
-      await notifyDirectEnrollment({
+      const notifRes = await notifyDirectEnrollment({
         training,
         targetEmployees: pendingBatchCandidates.slice(0, res.enrolledCount),
         actor: activeEmployee || null,
         resetAcknowledgment: true,
       });
+      if (
+        notifRes?.emailStats &&
+        (notifRes.emailStats.sent === 0 || notifRes.emailStats.failed > 0) &&
+        notifRes.emailStats.reason
+      ) {
+        emailNote = ` (Aviso de e-mail: ${notifRes.emailStats.reason})`;
+      }
     }
 
     setFeedback({
       type: res.enrolledCount > 0 ? 'success' : 'error',
       text:
         res.enrolledCount > 0
-          ? `${res.enrolledCount} colaborador(es) obrigatório(s) inscrito(s) e escalado(s) no calendário.`
+          ? `${res.enrolledCount} colaborador(es) obrigatório(s) inscrito(s) e escalado(s) no calendário.${emailNote}`
           : `Nenhum colaborador elegível inscrito (${res.skippedCount} ignorado(s) ou já inscritos).`,
     });
     await loadWorkspace();
@@ -1240,6 +1278,29 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
                   }`}
                 />
               </div>
+
+              <label
+                className={`flex items-start gap-2.5 rounded-xl border p-3 cursor-pointer transition-colors ${
+                  isDark
+                    ? 'bg-white/5 border-white/10 text-slate-200 hover:bg-white/10'
+                    : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={autoDispatchOnCreate}
+                  onChange={(e) => setAutoDispatchOnCreate(e.target.checked)}
+                  className="mt-0.5 accent-[#96183C] rounded cursor-pointer"
+                />
+                <span className="space-y-0.5">
+                  <span className="block font-bold">
+                    Divulgar automaticamente ao publicar (Chat + E-mail + Push)
+                  </span>
+                  <span className="block opacity-75">
+                    Avisa todos os colaboradores ativos assim que a turma for criada.
+                  </span>
+                </span>
+              </label>
             </div>
 
             <div className="px-6 py-4 border-t border-white/10 flex justify-end gap-2">

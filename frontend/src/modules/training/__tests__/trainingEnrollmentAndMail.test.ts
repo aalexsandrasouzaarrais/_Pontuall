@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Employee } from '@/types';
 import type { Training } from '../types/training';
 
@@ -24,7 +24,15 @@ vi.mock('@/modules/shifts/services/shiftService', () => ({
 }));
 
 import { enrollEmployeeInTraining } from '../services/trainingService';
-import { resolveCollaboratorEmail } from '../../../../api/training/_trainingMail.js';
+import {
+  describeSmtpFailure,
+  resolveCollaboratorEmail,
+} from '../../../../api/training/_trainingMail.js';
+import {
+  cleanSmtpEnv,
+  isRetryableSmtpError,
+  resolveSmtpConfig,
+} from '../../../../api/auth/_security.js';
 
 const TRAINING_UUID = '11111111-1111-4111-8111-111111111111';
 const COMPANY_UUID = '22222222-2222-4222-8222-222222222222';
@@ -240,5 +248,78 @@ describe('Correção de inscrição na RPC e resolução de e-mail', () => {
         Eml_Secundario: 'tambem-invalido',
       })
     ).toBeNull();
+  });
+});
+
+describe('Diagnóstico e resiliência SMTP de treinamentos', () => {
+  const originalEnv = { ...process.env };
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+  });
+
+  it('traduz erro Gmail EENVELOPE 550 5.4.5 para mensagem clara de limite diário', () => {
+    const diag = describeSmtpFailure({
+      code: 'EENVELOPE',
+      responseCode: 550,
+      response:
+        '550-5.4.5 Daily user sending limit exceeded. For more information on Gmail sending limits go to https://support.google.com/a/answer/166852',
+    });
+
+    expect(diag.errorCode).toBe('550 5.4.5');
+    expect(diag.errorMessage).toContain('550 5.4.5');
+    expect(diag.errorMessage).toMatch(/limite diário/i);
+  });
+
+  it('traduz falha EAUTH / 535 para aviso de credenciais e Senha de App', () => {
+    const diag = describeSmtpFailure({
+      code: 'EAUTH',
+      responseCode: 535,
+      response: '535-5.7.8 Username and Password not accepted',
+    });
+
+    expect(diag.errorCode).toBe('EAUTH');
+    expect(diag.errorMessage).toContain('535/EAUTH');
+    expect(diag.errorMessage).toMatch(/Senha de App/i);
+  });
+
+  it('oculta endereços de e-mail crus ao formatar falha de envelope SMTP', () => {
+    const diag = describeSmtpFailure({
+      code: 'EENVELOPE',
+      responseCode: 553,
+      response: '553 5.1.2 Recipient destino@empresa.com rejected by server',
+    });
+
+    expect(diag.errorMessage).not.toContain('destino@empresa.com');
+    expect(diag.errorMessage).toContain('[e-mail]');
+    expect(diag.errorMessage).toContain('EENVELOPE 553');
+  });
+
+  it('identifica erros de rede/TLS retentáveis vs erros permanentes de envelope/auth', () => {
+    expect(isRetryableSmtpError({ code: 'ETIMEDOUT' })).toBe(true);
+    expect(isRetryableSmtpError({ code: 'ECONNECTION' })).toBe(true);
+    expect(isRetryableSmtpError({ code: 'EENVELOPE' })).toBe(false);
+    expect(isRetryableSmtpError({ code: 'EAUTH' })).toBe(false);
+  });
+
+  it('limpa aspas em variáveis SMTP, remove espaços da Senha de App Gmail e infere secure=false na porta 587', () => {
+    expect(cleanSmtpEnv('"pontual@gmail.com"')).toBe('pontual@gmail.com');
+    expect(cleanSmtpEnv("'pontual@gmail.com'")).toBe('pontual@gmail.com');
+
+    process.env.EMAIL_USER = '"pontual.escalas@gmail.com"';
+    process.env.EMAIL_PASS = '"abcd efgh ijkl mnop"';
+    process.env.SMTP_HOST = '"smtp.gmail.com"';
+    process.env.SMTP_PORT = '587';
+    delete process.env.SMTP_SECURE;
+
+    const cfg = resolveSmtpConfig();
+    expect(cfg).toEqual({
+      user: 'pontual.escalas@gmail.com',
+      pass: 'abcdefghijklmnop',
+      host: 'smtp.gmail.com',
+      port: 587,
+      secure: false,
+      hasExplicitPort: true,
+    });
   });
 });
