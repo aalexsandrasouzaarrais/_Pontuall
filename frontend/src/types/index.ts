@@ -197,7 +197,7 @@ export interface NotificationItem {
   id: string;
   title: string;
   message: string;
-  type: 'shift_change' | 'approval' | 'justification' | 'reminder' | 'system' | 'swap';
+  type: 'shift_change' | 'approval' | 'justification' | 'reminder' | 'system' | 'swap' | 'training';
   timestamp: string;
   read: boolean;
   actionRequired?: boolean;

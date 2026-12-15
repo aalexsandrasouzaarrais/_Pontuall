@@ -3,6 +3,7 @@ import { safeStorage } from '@/shared/utils/safeStorage';
 import { toLocalDateString } from '@/shared/utils/dateUtils';
 import { sanitizeSafeUrl } from '@/shared/utils/security';
 import { createShiftSupabase, deleteShiftSupabase } from '@/modules/shifts/services/shiftService';
+import { findWorkplaceByName } from '@/shared/services/workplaceService';
 import { Employee, Shift } from '@/types';
 import {
   AttendanceOrigin,
@@ -22,6 +23,7 @@ import {
   computeRemainingSeats,
   deriveTrainingStatus,
   extractGoogleMeetCode,
+  isPhysicalWorkplace,
   isRoleMandatoryForTraining,
   validateLeaderDecision,
   VISIBLE_PARTICIPANT_STATUSES,
@@ -237,6 +239,12 @@ async function createLinkedCalendarShiftForEnrollment(params: {
   const startTime = extractTimeHHMM(params.training.startAt, '09:00');
   const endTime = extractTimeHHMM(params.training.endAt, '11:00');
   const safeMeet = sanitizeTrainingMeetUrl(params.training.meetUrl);
+  const matchedWorkplace =
+    params.training.modality === 'presencial' && params.training.location
+      ? findWorkplaceByName(params.training.location)
+      : undefined;
+  const resolvedWorkplaceLocation =
+    matchedWorkplace && isPhysicalWorkplace(matchedWorkplace) ? matchedWorkplace : undefined;
 
   const candidate: Partial<Shift> = {
     employeeId: params.employee.id,
@@ -253,8 +261,9 @@ async function createLinkedCalendarShiftForEnrollment(params: {
       params.training.modality === 'presencial'
         ? params.training.location || 'Presencial'
         : 'Online — Google Meet',
-    projectTag: params.training.program,
-    notes: `${params.training.program} • ${
+    workplaceLocation: resolvedWorkplaceLocation,
+    projectTag: 'Treinamento',
+    notes: `${
       params.training.modality === 'meet_ao_vivo' ? 'Ao vivo via Google Meet' : 'Presencial'
     }${params.training.isMandatory ? ' • Obrigatório' : ''}`,
     color: {
@@ -285,6 +294,7 @@ async function createLinkedCalendarShiftForEnrollment(params: {
       title: candidate.title,
       meetingLink: candidate.meetingLink,
       workplace: candidate.workplace,
+      workplaceLocation: resolvedWorkplaceLocation,
       projectTag: candidate.projectTag,
       notes: candidate.notes,
       color: candidate.color,
@@ -413,7 +423,7 @@ export async function createTraining(
     modality: input.modality,
     meetUrl: cleanMeetUrl,
     meetRoomCode: meetCode,
-    location: input.modality === 'presencial' ? input.location?.trim() || 'Presencial' : undefined,
+    location: input.modality === 'presencial' ? input.location?.trim().slice(0, 200) || undefined : undefined,
     startAt: new Date(startMs).toISOString(),
     endAt: new Date(endMs).toISOString(),
     enrollmentStartAt,
@@ -552,6 +562,139 @@ export async function updateTraining(
   }
 }
 
+async function persistEnrollmentDirectSupabase(params: {
+  training: Training;
+  employee: Employee;
+  enrolledById?: string | null;
+  isManagerDirect: boolean;
+  leaderJustification?: string;
+  targetStatus: EnrollmentStatus;
+  linkedShift: Shift | null;
+}): Promise<{ ok: boolean; inscricaoId?: string; tableMissing?: boolean; error?: string }> {
+  const nowIso = new Date().toISOString();
+
+  const { data: trRow, error: trErr } = await supabase
+    .from('TAB_Treinamento')
+    .select('Idf_Treinamento, Idf_Empresa, Num_Max_Vagas, Tpo_Status')
+    .eq('Idf_Treinamento', params.training.id)
+    .eq('Idf_Empresa', params.training.companyId)
+    .eq('Flg_Ativo', true)
+    .maybeSingle();
+
+  if (trErr) {
+    if (isMissingDatabaseObjectError(trErr)) {
+      return { ok: false, tableMissing: true };
+    }
+    return { ok: false, error: trErr.message || 'Erro ao consultar treinamento.' };
+  }
+
+  if (!trRow) {
+    return { ok: false, error: 'Treinamento não encontrado ou inativo.' };
+  }
+
+  if (trRow.Tpo_Status === 'cancelado' || trRow.Tpo_Status === 'encerrado') {
+    return { ok: false, error: 'Este treinamento não está mais recebendo inscrições.' };
+  }
+
+  const { data: existingRows, error: enrErr } = await supabase
+    .from('TAB_Treinamento_Inscricao')
+    .select('Idf_Inscricao, Idf_Colaborador, Tpo_Status')
+    .eq('Idf_Treinamento', params.training.id)
+    .eq('Idf_Empresa', params.training.companyId);
+
+  if (enrErr) {
+    if (isMissingDatabaseObjectError(enrErr)) {
+      return { ok: false, tableMissing: true };
+    }
+    return { ok: false, error: enrErr.message || 'Erro ao consultar vagas ocupadas.' };
+  }
+
+  const rows = existingRows || [];
+  const occupyingStatuses = new Set(['pendente_lider', 'confirmado', 'presente', 'noshow']);
+  const existingMine = rows.find((r) => r.Idf_Colaborador === params.employee.id);
+  if (existingMine && occupyingStatuses.has(String(existingMine.Tpo_Status || ''))) {
+    return { ok: false, error: 'Colaborador já possui inscrição registrada neste treinamento.' };
+  }
+
+  const occupiedCount = rows.filter((r) => occupyingStatuses.has(String(r.Tpo_Status || ''))).length;
+  const maxSeats = Math.max(1, Number(trRow.Num_Max_Vagas || params.training.maxSeats || 1));
+  if (occupiedCount >= maxSeats) {
+    await supabase
+      .from('TAB_Treinamento')
+      .update({ Tpo_Status: 'lotado', Dta_Atualizacao: nowIso })
+      .eq('Idf_Treinamento', params.training.id)
+      .eq('Tpo_Status', 'aberto');
+    return { ok: false, error: 'Vagas esgotadas para esta turma (sem lista de espera).' };
+  }
+
+  const turnoId = params.linkedShift && isUuid(params.linkedShift.id) ? params.linkedShift.id : null;
+  const actorUuid = isUuid(params.enrolledById) ? params.enrolledById : params.employee.id;
+  let inscricaoId: string | null = null;
+
+  if (existingMine?.Idf_Inscricao) {
+    const { data: updatedRow, error: updErr } = await supabase
+      .from('TAB_Treinamento_Inscricao')
+      .update({
+        Tpo_Status: params.targetStatus,
+        Idf_Inscrito_Por: actorUuid,
+        Idf_Lider_Aprovador: params.isManagerDirect ? actorUuid : null,
+        Idf_Turno_Vinculado: turnoId,
+        Des_Justificativa_Lider: params.isManagerDirect ? params.leaderJustification || null : null,
+        Des_Justificativa_Ausencia: null,
+        Flg_Ciente_Colaborador: params.isManagerDirect,
+        Dta_Inscricao: nowIso,
+        Dta_Decisao: params.isManagerDirect ? nowIso : null,
+      })
+      .eq('Idf_Inscricao', existingMine.Idf_Inscricao)
+      .select('Idf_Inscricao')
+      .single();
+
+    if (updErr || !updatedRow?.Idf_Inscricao) {
+      return { ok: false, error: updErr?.message || 'Não foi possível atualizar a inscrição.' };
+    }
+    inscricaoId = updatedRow.Idf_Inscricao;
+  } else {
+    const { data: insertedRow, error: insErr } = await supabase
+      .from('TAB_Treinamento_Inscricao')
+      .insert({
+        Idf_Empresa: params.training.companyId,
+        Idf_Treinamento: params.training.id,
+        Idf_Colaborador: params.employee.id,
+        Idf_Inscrito_Por: actorUuid,
+        Idf_Lider_Aprovador: params.isManagerDirect ? actorUuid : null,
+        Idf_Turno_Vinculado: turnoId,
+        Tpo_Status: params.targetStatus,
+        Des_Justificativa_Lider: params.isManagerDirect ? params.leaderJustification || null : null,
+        Flg_Ciente_Colaborador: params.isManagerDirect,
+        Dta_Inscricao: nowIso,
+        Dta_Decisao: params.isManagerDirect ? nowIso : null,
+      })
+      .select('Idf_Inscricao')
+      .single();
+
+    if (insErr) {
+      if (isMissingDatabaseObjectError(insErr)) {
+        return { ok: false, tableMissing: true };
+      }
+      return { ok: false, error: insErr.message || 'Não foi possível gravar a inscrição no banco.' };
+    }
+    inscricaoId = insertedRow?.Idf_Inscricao || null;
+  }
+
+  if (!inscricaoId) {
+    return { ok: false, error: 'Falha ao obter identificador da inscrição gravada.' };
+  }
+
+  if (occupiedCount + 1 >= maxSeats) {
+    await supabase
+      .from('TAB_Treinamento')
+      .update({ Tpo_Status: 'lotado', Dta_Atualizacao: nowIso })
+      .eq('Idf_Treinamento', params.training.id);
+  }
+
+  return { ok: true, inscricaoId };
+}
+
 export async function enrollEmployeeInTraining(params: {
   training: Training;
   employee: Employee;
@@ -641,27 +784,54 @@ export async function enrollEmployeeInTraining(params: {
       p_justificativa_lider: params.leaderJustification || null,
     });
 
-    if (rpcErr) {
-      if (isMissingDatabaseObjectError(rpcErr)) {
-        const rec = saveLocalEnrollment();
-        return { ok: true, enrollment: rec };
-      }
-      return { ok: false, error: rpcErr.message || 'Erro ao reservar vaga.' };
-    }
+    let inscricaoId: string | null = null;
 
-    if (!rpcRes?.ok) {
+    if (rpcErr) {
+      if (!isMissingDatabaseObjectError(rpcErr)) {
+        if (linkedShift && isUuid(linkedShift.id)) {
+          await deleteShiftSupabase(linkedShift.id);
+        }
+        return { ok: false, error: rpcErr.message || 'Erro ao reservar vaga.' };
+      }
+    } else if (!rpcRes?.ok) {
       if (linkedShift && isUuid(linkedShift.id)) {
         await deleteShiftSupabase(linkedShift.id);
       }
       return { ok: false, error: rpcRes?.error || 'Não foi possível reservar vaga no treinamento.' };
+    } else if (isUuid(rpcRes.inscricao_id)) {
+      inscricaoId = rpcRes.inscricao_id as string;
+      if (linkedShift && isUuid(linkedShift.id)) {
+        await supabase
+          .from('TAB_Treinamento_Inscricao')
+          .update({ Idf_Turno_Vinculado: linkedShift.id })
+          .eq('Idf_Inscricao', inscricaoId);
+      }
     }
 
-    const inscricaoId = rpcRes.inscricao_id as string;
-    if (linkedShift && isUuid(linkedShift.id)) {
-      await supabase
-        .from('TAB_Treinamento_Inscricao')
-        .update({ Idf_Turno_Vinculado: linkedShift.id })
-        .eq('Idf_Inscricao', inscricaoId);
+    // Protecao contra o bug antigo da RPC (retornava ok=true com inscricao_id=null) ou RPC ausente:
+    // grava diretamente em TAB_Treinamento_Inscricao antes de considerar fallback local.
+    if (!inscricaoId) {
+      const directRes = await persistEnrollmentDirectSupabase({
+        training: params.training,
+        employee: params.employee,
+        enrolledById: params.enrolledById,
+        isManagerDirect: Boolean(params.isManagerDirect),
+        leaderJustification: params.leaderJustification,
+        targetStatus,
+        linkedShift,
+      });
+
+      if (directRes.ok && directRes.inscricaoId) {
+        inscricaoId = directRes.inscricaoId;
+      } else if (directRes.tableMissing) {
+        const rec = saveLocalEnrollment();
+        return { ok: true, enrollment: rec };
+      } else {
+        if (linkedShift && isUuid(linkedShift.id)) {
+          await deleteShiftSupabase(linkedShift.id);
+        }
+        return { ok: false, error: directRes.error || 'Não foi possível registrar a inscrição no banco.' };
+      }
     }
 
     return {

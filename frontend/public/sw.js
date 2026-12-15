@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pontual-pwa-v2';
+const CACHE_NAME = 'pontual-pwa-v4';
 const PRECACHE_URLS = [
   '/manifest.webmanifest',
   '/icons/pwa-192x192.png',
@@ -104,10 +104,129 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+function sanitizeNotificationTargetUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return '/';
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) {
+    return '/';
+  }
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) {
+    return '/';
+  }
+  return trimmed;
+}
+
+function sanitizeNotificationAssetPath(rawPath, fallback = '/icons/pwa-192x192.png') {
+  if (typeof rawPath !== 'string') return fallback;
+  const trimmed = rawPath.trim();
+  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) {
+    return fallback;
+  }
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) {
+    return fallback;
+  }
+  return trimmed;
+}
+
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
+    return;
   }
+
+  if (event.data && event.data.type === 'SHOW_LOCAL_PUSH' && event.data.payload) {
+    const payload = event.data.payload;
+    const title = String(payload.title || 'Pontual — Notificação').slice(0, 140);
+    const body = String(payload.body || '').slice(0, 400);
+    const icon = sanitizeNotificationAssetPath(payload.icon, '/icons/pwa-192x192.png');
+    const badge = sanitizeNotificationAssetPath(payload.badge, '/icons/pwa-192x192.png');
+    const safeUrl = sanitizeNotificationTargetUrl(payload.url);
+
+    event.waitUntil(
+      self.registration.showNotification(title, {
+        body,
+        icon,
+        badge,
+        tag: String(payload.tag || 'pontual-training-alert').slice(0, 80),
+        requireInteraction: Boolean(payload.requireInteraction),
+        data: {
+          url: safeUrl,
+          trainingId: payload.trainingId || null,
+          enrollmentId: payload.enrollmentId || null,
+        },
+      })
+    );
+  }
+});
+
+self.addEventListener('push', (event) => {
+  let payload = {};
+  if (event.data) {
+    try {
+      payload = event.data.json();
+    } catch {
+      try {
+        payload = { body: event.data.text() };
+      } catch {
+        payload = {};
+      }
+    }
+  }
+
+  const title = String(payload.title || 'Pontual — Atualização').slice(0, 140);
+  const body = String(payload.body || 'Você possui uma nova notificação no Pontual.').slice(0, 400);
+  const icon = sanitizeNotificationAssetPath(payload.icon, '/icons/pwa-192x192.png');
+  const badge = sanitizeNotificationAssetPath(payload.badge, '/icons/pwa-192x192.png');
+  const safeUrl = sanitizeNotificationTargetUrl(payload.url || payload.data?.url);
+
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon,
+      badge,
+      tag: String(payload.tag || 'pontual-push').slice(0, 80),
+      requireInteraction: Boolean(payload.requireInteraction),
+      data: {
+        ...(payload.data && typeof payload.data === 'object' ? payload.data : {}),
+        url: safeUrl,
+      },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const data = event.notification.data || {};
+  const safeUrl = sanitizeNotificationTargetUrl(data.url);
+  const targetUrl = new URL(safeUrl, self.location.origin).href;
+
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: 'window', includeUncontrolled: true })
+      .then((clientList) => {
+        const sameOriginClients = clientList.filter(
+          (client) => client.url && client.url.startsWith(self.location.origin) && 'focus' in client
+        );
+        const exactClient = sameOriginClients.find((client) => client.url === targetUrl);
+        const targetClient = exactClient || sameOriginClients[0];
+
+        if (targetClient) {
+          targetClient.postMessage({ type: 'PONTUAL_NOTIFICATION_CLICK', data });
+          if (safeUrl !== '/' && targetClient.url !== targetUrl && 'navigate' in targetClient) {
+            return targetClient
+              .navigate(targetUrl)
+              .then((navigated) => (navigated || targetClient).focus())
+              .catch(() => targetClient.focus());
+          }
+          return targetClient.focus();
+        }
+
+        if (self.clients.openWindow) {
+          return self.clients.openWindow(targetUrl);
+        }
+        return undefined;
+      })
+  );
 });
 
 function isViteDevRequest(url) {

@@ -9,6 +9,8 @@ export interface AuthTokenPayload {
   perfil: string;
   isMasterManager: boolean;
   companyId: string | null;
+  rememberMe?: boolean;
+  authSource?: 'bearer' | 'cookie' | 'supabase';
   iat?: number;
   exp?: number;
 }
@@ -33,6 +35,9 @@ const FORBIDDEN_EMAIL_CHARS_RE = /[\r\n,;<>()\s]/;
 const UUID_STRICT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const SESSION_COOKIE_NAME = 'pontual_session';
+export const SESSION_DEFAULT_TTL_SECONDS = 8 * 3600;
+export const SESSION_REMEMBER_TTL_SECONDS = 30 * 24 * 3600;
+export const SESSION_RENEW_THRESHOLD_SECONDS = 15 * 24 * 3600;
 
 export function parseCookies(cookieHeader?: string): Record<string, string> {
   const cookies: Record<string, string> = {};
@@ -57,14 +62,25 @@ function isHttpsRequest(req: Request): boolean {
   return process.env.NODE_ENV === 'production' || req.secure || xfProto.split(',').some(p => p.trim() === 'https');
 }
 
-export function setSessionCookie(req: Request, res: Response, token: string, ttlSeconds = 8 * 3600): void {
+export function setSessionCookie(
+  req: Request,
+  res: Response,
+  token: string,
+  ttlSeconds = SESSION_DEFAULT_TTL_SECONDS,
+  options?: { persistent?: boolean }
+): void {
+  const persistent = Boolean(options?.persistent);
   const parts = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'HttpOnly',
     'Path=/',
     'SameSite=Lax',
-    `Max-Age=${Math.max(1, Math.floor(ttlSeconds))}`,
   ];
+  if (persistent) {
+    const safeTtl = Math.max(1, Math.floor(ttlSeconds));
+    parts.push(`Max-Age=${safeTtl}`);
+    parts.push(`Expires=${new Date(Date.now() + safeTtl * 1000).toUTCString()}`);
+  }
   if (isHttpsRequest(req)) {
     parts.push('Secure');
   }
@@ -189,7 +205,7 @@ function fromBase64Url(input: string): Buffer {
   return Buffer.from(padded, 'base64');
 }
 
-export function signAuthToken(payload: AuthTokenPayload, ttlSeconds = 8 * 3600): string {
+export function signAuthToken(payload: AuthTokenPayload, ttlSeconds = SESSION_DEFAULT_TTL_SECONDS): string {
   const now = Math.floor(Date.now() / 1000);
   const fullPayload: AuthTokenPayload = {
     ...payload,
@@ -273,6 +289,9 @@ async function resolveAuthenticatedUser(
           perfil: activeColab.Tpo_Perfil,
           isMasterManager: Boolean(activeColab.Flg_Gestor_Master),
           companyId: activeColab.Idf_Empresa || null,
+          rememberMe: decoded.rememberMe === true,
+          exp: decoded.exp,
+          authSource: bearerToken ? 'bearer' : 'cookie',
         },
       };
     }
@@ -314,6 +333,8 @@ async function resolveAuthenticatedUser(
         perfil: colab.Tpo_Perfil,
         isMasterManager: Boolean(colab.Flg_Gestor_Master),
         companyId: colab.Idf_Empresa || null,
+        rememberMe: false,
+        authSource: 'supabase',
       },
     };
   } catch {

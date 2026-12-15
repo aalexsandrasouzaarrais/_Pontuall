@@ -26,14 +26,20 @@ import {
   canEnrollInTraining,
   computeRemainingSeats,
   isRoleMandatoryForTraining,
+  partitionTrainingsForMainAndHistory,
   VISIBLE_PARTICIPANT_STATUSES,
 } from '../domain/enrollmentRules';
+import { isPendingAcknowledgmentVisible } from '../domain/dispatchRules';
 import { canCancelWithoutPenalty, getActiveSuspensionSummary } from '../domain/noShowPolicy';
 import {
   cancelEnrollmentWithJustification,
   enrollEmployeeInTraining,
   fetchTrainingWorkspace,
 } from '../services/trainingService';
+import {
+  confirmEnrollmentAcknowledgment,
+  notifyEnrollmentRequested,
+} from '../services/trainingDispatchService';
 
 interface EmployeeTrainingViewProps {
   activeEmployee: Employee;
@@ -111,6 +117,7 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [busyTrainingId, setBusyTrainingId] = useState<string | null>(null);
+  const [acknowledgingId, setAcknowledgingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Modal de cancelamento antecipado justificado
@@ -153,10 +160,29 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
     return map;
   }, [enrollments, activeEmployee.id]);
 
+  const activeEmployeeTrainings = useMemo(
+    () => trainings.filter((t) => t.active && t.status !== 'cancelado'),
+    [trainings]
+  );
+
+  const partitionedTrainings = useMemo(
+    () => partitionTrainingsForMainAndHistory(activeEmployeeTrainings),
+    [activeEmployeeTrainings]
+  );
+
+  const hasMandatoryTrainings = useMemo(
+    () => partitionedTrainings.main.some((t) => t.isMandatory),
+    [partitionedTrainings.main]
+  );
+
   const filteredTrainings = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return trainings.filter((t) => {
-      if (!t.active || t.status === 'cancelado') return false;
+    const baseList =
+      filterMode === 'mine'
+        ? [...partitionedTrainings.inTime, ...partitionedTrainings.past]
+        : partitionedTrainings.main;
+
+    return baseList.filter((t) => {
       const myEnr = myEnrollmentByTraining.get(t.id);
       const isMandatoryForMe = t.isMandatory || isRoleMandatoryForTraining(activeEmployee.role, t);
 
@@ -167,13 +193,19 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
 
       if (q) {
         const hitTitle = t.title.toLowerCase().includes(q);
-        const hitProg = t.program.toLowerCase().includes(q);
         const hitDesc = (t.description || '').toLowerCase().includes(q);
-        if (!hitTitle && !hitProg && !hitDesc) return false;
+        const hitLocation = (t.location || '').toLowerCase().includes(q);
+        if (!hitTitle && !hitDesc && !hitLocation) return false;
       }
       return true;
     });
-  }, [trainings, myEnrollmentByTraining, filterMode, searchQuery, activeEmployee.role]);
+  }, [
+    partitionedTrainings,
+    myEnrollmentByTraining,
+    filterMode,
+    searchQuery,
+    activeEmployee.role,
+  ]);
 
   const handleSelfEnroll = async (training: Training) => {
     setBusyTrainingId(training.id);
@@ -192,14 +224,51 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
       if (!res.ok) {
         setFeedback({ type: 'error', text: res.error || 'Não foi possível concluir a solicitação.' });
       } else {
+        const notifRes = await notifyEnrollmentRequested({
+          training,
+          employee: activeEmployee,
+        });
+        const emailSkippedNote =
+          notifRes?.emailStats && notifRes.emailStats.sent === 0 && notifRes.emailStats.reason
+            ? ` (Aviso: notificação enviada no sistema, mas o e-mail não disparou — ${notifRes.emailStats.reason})`
+            : '';
         setFeedback({
           type: 'success',
-          text: `Inscrição solicitada para "${training.title}". Aguardando aprovação do seu líder.`,
+          text: `Inscrição solicitada para "${training.title}". Aguardando aprovação do seu líder.${emailSkippedNote}`,
         });
         await loadWorkspace();
       }
     } finally {
       setBusyTrainingId(null);
+    }
+  };
+
+  const handleConfirmAcknowledgment = async (
+    enrollment: TrainingEnrollment,
+    training: Training
+  ) => {
+    setAcknowledgingId(enrollment.id);
+    setFeedback(null);
+    try {
+      const res = await confirmEnrollmentAcknowledgment({
+        enrollmentId: enrollment.id,
+        employeeId: activeEmployee.id,
+        companyId: activeEmployee.companyId,
+      });
+      if (!res.ok) {
+        setFeedback({
+          type: 'error',
+          text: res.error || 'Não foi possível confirmar ciência agora.',
+        });
+      } else {
+        setFeedback({
+          type: 'success',
+          text: `Ciência confirmada para "${training.title}".`,
+        });
+        await loadWorkspace();
+      }
+    } finally {
+      setAcknowledgingId(null);
     }
   };
 
@@ -279,7 +348,7 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
               }`}
             >
               <span className="w-3.5 h-0.5 rounded-full bg-[#9F243C]" />
-              <span>MOVEON & CONECTA · TREINAMENTOS AO VIVO</span>
+              <span>TREINAMENTOS · GOOGLE MEET & PRESENCIAL</span>
             </div>
 
             <h1
@@ -307,31 +376,6 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
             <p className={`text-xs sm:text-sm leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
               Acompanhe vagas disponíveis, veja colegas já inscritos, solicite participação e acesse o link oficial do Google Meet direto pela sua escala.
             </p>
-          </div>
-
-          <div
-            className={`flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl border self-start lg:self-center ${
-              isDark ? 'bg-[#0e0f12] border-[#282a33]' : 'bg-slate-100 border-slate-200'
-            }`}
-          >
-            <div
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 ${
-                isDark ? 'text-slate-300' : 'text-slate-700'
-              }`}
-            >
-              <GraduationCap className="w-3.5 h-3.5 text-[#F59242]" />
-              <span>Minhas Inscrições: {myEnrollmentByTraining.size}</span>
-            </div>
-            {onOpenCalendar && activeEmployee.contractType !== 'PJ' && (
-              <button
-                type="button"
-                onClick={onOpenCalendar}
-                className="px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer bg-[#9F243C] hover:bg-[#881d32] text-white shadow-md shadow-[#9F243C]/25"
-              >
-                <Calendar className="w-3.5 h-3.5" />
-                <span>Ver Minha Escala</span>
-              </button>
-            )}
           </div>
         </div>
       </div>
@@ -408,7 +452,7 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
             [
               { id: 'all', label: 'Todos' },
               { id: 'mine', label: 'Meus Inscritos' },
-              { id: 'mandatory', label: 'Obrigatórios' },
+              ...(hasMandatoryTrainings ? [{ id: 'mandatory' as FilterMode, label: 'Obrigatórios' }] : []),
               { id: 'meet_ao_vivo', label: 'Google Meet' },
               { id: 'presencial', label: 'Presencial' },
             ] as { id: FilterMode; label: string }[]
@@ -439,7 +483,7 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Buscar curso ou programa..."
+            placeholder="Buscar curso ou local..."
             className={`w-full pl-9 pr-3 py-2 rounded-xl border text-xs outline-none ${
               isDark
                 ? 'bg-white/5 border-white/10 text-white placeholder:text-slate-500'
@@ -459,7 +503,7 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
           <GraduationCap className="w-10 h-10 mx-auto opacity-40" />
           <p className="font-bold text-sm">Nenhum treinamento encontrado para os filtros selecionados.</p>
           <p className="text-xs opacity-70">
-            Quando o gestor ou RH publicar uma turma ao vivo no MoveOn/Conecta, ela aparecerá aqui.
+            Quando o gestor ou RH publicar uma nova turma de treinamento, ela aparecerá aqui.
           </p>
         </div>
       ) : (
@@ -495,15 +539,6 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
                   {/* Top Badges */}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                          isDark
-                            ? 'bg-[#96183C]/25 text-[#F89847] border-[#96183C]/40'
-                            : 'bg-rose-50 text-[#96183C] border-rose-200'
-                        }`}
-                      >
-                        {training.program}
-                      </span>
                       <span
                         className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
                           training.modality === 'meet_ao_vivo'
@@ -572,9 +607,16 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
                       </div>
                     </div>
                     {training.modality === 'presencial' && training.location && (
-                      <div className="flex items-center gap-2 sm:col-span-2">
-                        <MapPin className="w-4 h-4 text-emerald-400 shrink-0" />
-                        <span className="font-semibold">{training.location}</span>
+                      <div
+                        className={`flex items-start gap-2 sm:col-span-2 pt-2 border-t ${
+                          isDark ? 'border-white/10' : 'border-slate-200/80'
+                        }`}
+                      >
+                        <MapPin className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                        <div>
+                          <span className="block text-[10px] uppercase opacity-60">Endereço / Local</span>
+                          <span className="font-semibold">{training.location}</span>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -700,6 +742,33 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
                         <span>Abrir Google Meet</span>
                         <ExternalLink className="w-3 h-3" />
                       </a>
+                    )}
+
+                    {myEnr && isPendingAcknowledgmentVisible(training, myEnr) && (
+                      <button
+                        type="button"
+                        disabled={acknowledgingId === myEnr.id}
+                        onClick={() => handleConfirmAcknowledgment(myEnr, training)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold bg-gradient-to-r from-[#96183C] to-[#F89847] text-white shadow-sm hover:opacity-95 cursor-pointer disabled:opacity-60"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>
+                          {acknowledgingId === myEnr.id ? 'Confirmando...' : 'Confirmar ciência'}
+                        </span>
+                      </button>
+                    )}
+
+                    {myEnr?.status === 'confirmado' && myEnr.employeeAcknowledged && (
+                      <span
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border ${
+                          isDark
+                            ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                            : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                        }`}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Ciência confirmada</span>
+                      </span>
                     )}
 
                     {myEnr?.status === 'confirmado' && onOpenCalendar && (

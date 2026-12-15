@@ -63,6 +63,9 @@ export function safeParseJsonBody(req) {
 }
 
 export const SESSION_COOKIE_NAME = 'pontual_session';
+export const SESSION_DEFAULT_TTL_SECONDS = 8 * 3600;
+export const SESSION_REMEMBER_TTL_SECONDS = 30 * 24 * 3600;
+export const SESSION_RENEW_THRESHOLD_SECONDS = 15 * 24 * 3600;
 const UUID_STRICT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isUuid(value) {
@@ -154,14 +157,19 @@ function appendSetCookie(res, cookieStr) {
   }
 }
 
-export function setSessionCookie(req, res, token, ttlSeconds = 8 * 3600) {
+export function setSessionCookie(req, res, token, ttlSeconds = SESSION_DEFAULT_TTL_SECONDS, options = {}) {
+  const persistent = Boolean(options?.persistent);
   const parts = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'HttpOnly',
     'Path=/',
     'SameSite=Lax',
-    `Max-Age=${Math.max(1, Math.floor(ttlSeconds))}`,
   ];
+  if (persistent) {
+    const safeTtl = Math.max(1, Math.floor(ttlSeconds));
+    parts.push(`Max-Age=${safeTtl}`);
+    parts.push(`Expires=${new Date(Date.now() + safeTtl * 1000).toUTCString()}`);
+  }
   if (isHttpsReq(req)) parts.push('Secure');
   appendSetCookie(res, parts.join('; '));
 }
@@ -278,29 +286,87 @@ export function getSupabaseAdmin() {
   });
 }
 
+let cachedSmtpKey = '';
+const RETRYABLE_SMTP_CODES = new Set([
+  'ETIMEDOUT',
+  'ESOCKET',
+  'ECONNECTION',
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ETLS',
+]);
+
+export function cleanSmtpEnv(raw) {
+  const trimmed = String(raw ?? '').trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+export function resolveSmtpConfig() {
+  const user = cleanSmtpEnv(process.env.EMAIL_USER);
+  const rawPass = cleanSmtpEnv(process.env.EMAIL_PASS);
+  const host = cleanSmtpEnv(process.env.SMTP_HOST) || 'smtp.gmail.com';
+  const pass = host.toLowerCase().includes('gmail.com') ? rawPass.replace(/\s+/g, '') : rawPass;
+  const rawPort = cleanSmtpEnv(process.env.SMTP_PORT);
+  const explicitPort = rawPort ? Number(rawPort) : 0;
+  const port = Number.isFinite(explicitPort) && explicitPort > 0 ? explicitPort : 465;
+  const rawSecure = cleanSmtpEnv(process.env.SMTP_SECURE);
+  const secure = rawSecure !== '' ? rawSecure === 'true' : port === 465;
+  return { user, pass, host, port, secure, hasExplicitPort: Boolean(explicitPort) };
+}
+
+export function buildSmtpTransporter({ host, port, secure, user, pass }) {
+  return nodemailer.createTransport({
+    host,
+    port,
+    secure,
+    requireTLS: !secure,
+    auth: { user, pass },
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
+    tls: {
+      rejectUnauthorized: true,
+      minVersion: 'TLSv1.2',
+    },
+  });
+}
+
+export function resetMailTransporter() {
+  cachedTransporter = null;
+  cachedSmtpKey = '';
+}
+
+export function cacheMailTransporter(transporter, key) {
+  cachedTransporter = transporter;
+  cachedSmtpKey = key;
+}
+
+export function isRetryableSmtpError(err) {
+  const code = String(err?.code || '').trim().toUpperCase();
+  if (RETRYABLE_SMTP_CODES.has(code)) return true;
+  const msg = String(err?.message || '').toUpperCase();
+  return Array.from(RETRYABLE_SMTP_CODES).some((c) => msg.includes(c));
+}
+
 export function getSmtpUser() {
-  return (process.env.EMAIL_USER || '').trim();
+  return cleanSmtpEnv(process.env.EMAIL_USER);
 }
 
 export function getMailTransporter() {
-  const user = getSmtpUser();
-  const pass = (process.env.EMAIL_PASS || '').trim();
-  if (!user || !pass) return null;
+  const cfg = resolveSmtpConfig();
+  if (!cfg.user || !cfg.pass) return null;
 
-  if (!cachedTransporter) {
-    const host = process.env.SMTP_HOST || 'smtp.gmail.com';
-    const port = Number(process.env.SMTP_PORT) || 465;
-    const secure = process.env.SMTP_SECURE !== undefined ? process.env.SMTP_SECURE === 'true' : true;
-    cachedTransporter = nodemailer.createTransport({
-      host,
-      port,
-      secure,
-      auth: { user, pass },
-      tls: {
-        rejectUnauthorized: true,
-        minVersion: 'TLSv1.2',
-      },
-    });
+  const key = `${cfg.host}:${cfg.port}:${cfg.secure}:${cfg.user}`;
+  if (!cachedTransporter || cachedSmtpKey !== key) {
+    cachedTransporter = buildSmtpTransporter(cfg);
+    cachedSmtpKey = key;
   }
   return cachedTransporter;
 }
@@ -327,7 +393,7 @@ function toBase64Url(bufOrStr) {
     .replace(/\//g, '_');
 }
 
-export function signHs256Jwt(payload, ttlSeconds = 8 * 3600) {
+export function signHs256Jwt(payload, ttlSeconds = SESSION_DEFAULT_TTL_SECONDS) {
   const secret = getJwtSecret();
   if (!secret) return null;
   const now = Math.floor(Date.now() / 1000);
@@ -409,6 +475,9 @@ export async function authenticateRequest(req) {
           perfil,
           isMasterManager: isMaster,
           companyId,
+          rememberMe: decoded.rememberMe === true,
+          exp: decoded.exp,
+          authSource: bearerToken ? 'bearer' : 'cookie',
         },
       };
     }
@@ -452,6 +521,8 @@ export async function authenticateRequest(req) {
         perfil,
         isMasterManager: Boolean(colab.Flg_Gestor_Master),
         companyId: colab.Idf_Empresa || null,
+        rememberMe: false,
+        authSource: 'supabase',
       },
     };
   } catch {

@@ -308,6 +308,7 @@ body.light .pj-nota input.pj-titulo {
 @media (max-width: 650px) {
   .pj-quadro-notas {
     grid-template-columns: 1fr;
+    padding-right: 14px;
   }
 
   .pj-nota {
@@ -315,12 +316,14 @@ body.light .pj-nota input.pj-titulo {
     min-height: 250px;
   }
 
-  .pj-nota .pj-espiral {
-    display: none !important;
+  .pj-quadro-notas .pj-nota .pj-espiral,
+  .pj-quadro-notas .pj-nota:nth-child(n) .pj-espiral {
+    display: flex !important;
+    right: -14px;
   }
 
   .pj-nota-conteudo {
-    padding-right: 24px;
-    padding-left: 24px;
+    padding-right: 26px;
+    padding-left: 22px;
   }
 }

@@ -141,6 +141,7 @@ DECLARE
     v_ocupadas INTEGER;
     v_suspensos INTEGER := 0;
     v_existente public."TAB_Treinamento_Inscricao"%ROWTYPE;
+    v_existe_inscricao BOOLEAN := FALSE;
     v_novo_status VARCHAR(30);
     v_inscricao_id UUID;
     v_now TIMESTAMP WITH TIME ZONE := TIMEZONE('utc', NOW());
@@ -204,7 +205,9 @@ BEGIN
       AND "Idf_Colaborador" = p_colaborador_id
     FOR UPDATE;
 
-    IF FOUND AND v_existente."Tpo_Status" IN ('pendente_lider', 'confirmado', 'presente', 'noshow') THEN
+    v_existe_inscricao := FOUND;
+
+    IF v_existe_inscricao AND v_existente."Tpo_Status" IN ('pendente_lider', 'confirmado', 'presente', 'noshow') THEN
         RETURN jsonb_build_object('ok', FALSE, 'error', 'Colaborador já possui inscrição registrada neste treinamento.');
     END IF;
 
@@ -226,7 +229,7 @@ BEGIN
 
     v_novo_status := CASE WHEN p_inscricao_direta_gestor THEN 'confirmado' ELSE 'pendente_lider' END;
 
-    IF FOUND THEN
+    IF v_existe_inscricao THEN
         UPDATE public."TAB_Treinamento_Inscricao"
         SET "Tpo_Status" = v_novo_status,
             "Idf_Inscrito_Por" = COALESCE(p_inscrito_por, p_colaborador_id),
@@ -264,6 +267,10 @@ BEGIN
             CASE WHEN p_inscricao_direta_gestor THEN v_now ELSE NULL END
         )
         RETURNING "Idf_Inscricao" INTO v_inscricao_id;
+    END IF;
+
+    IF v_inscricao_id IS NULL THEN
+        RETURN jsonb_build_object('ok', FALSE, 'error', 'Não foi possível gravar a inscrição no banco de dados.');
     END IF;
 
     v_ocupadas := v_ocupadas + 1;

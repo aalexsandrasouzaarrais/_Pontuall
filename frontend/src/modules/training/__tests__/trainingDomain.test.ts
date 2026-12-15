@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   canEnrollInTraining,
+  composeTrainingLocation,
   computeDefaultEnrollmentWindow,
   computeRemainingSeats,
   deriveTrainingStatus,
   extractGoogleMeetCode,
+  filterPhysicalWorkplaces,
   isEnrollmentWindowOpen,
+  isPhysicalWorkplace,
   isRoleMandatoryForTraining,
+  isTrainingPast,
+  partitionTrainingsForMainAndHistory,
   validateLeaderDecision,
 } from '../domain/enrollmentRules';
 import {
@@ -176,6 +181,121 @@ describe('Regras de Inscrição e Vagas (enrollmentRules)', () => {
       now,
     });
     expect(allowedMandatory.allowed).toBe(true);
+  });
+
+  it('combina local e endereço presencial respeitando limite de 200 caracteres', () => {
+    expect(composeTrainingLocation('  Auditório Matriz  ', '  Av. Paulista, 1000  ')).toBe(
+      'Auditório Matriz — Av. Paulista, 1000'
+    );
+    expect(composeTrainingLocation('Auditório Matriz', '')).toBe('Auditório Matriz');
+    expect(composeTrainingLocation('', 'Av. Paulista, 1000')).toBe('Av. Paulista, 1000');
+    expect(composeTrainingLocation('Auditório Matriz', 'auditório matriz')).toBe('Auditório Matriz');
+    expect(composeTrainingLocation('   ', '   ')).toBeUndefined();
+
+    const longComposed = composeTrainingLocation('A'.repeat(120), 'B'.repeat(120));
+    expect(longComposed).toBeDefined();
+    expect(longComposed!.length).toBeLessThanOrEqual(200);
+  });
+
+  it('filtra apenas locais físicos elegíveis e remove entradas remotas ou duplicadas', () => {
+    expect(isPhysicalWorkplace(null)).toBe(false);
+    expect(isPhysicalWorkplace({ id: 'wp-home-office', name: 'Home Office / Remoto', isRemote: true })).toBe(false);
+    expect(isPhysicalWorkplace({ id: 'wp-1', name: 'Trabalho Remoto Filial', isRemote: false })).toBe(false);
+    expect(isPhysicalWorkplace({ id: 'wp-2', name: 'Home Office', isRemote: false })).toBe(false);
+    expect(isPhysicalWorkplace({ id: 'wp-3', name: '   ', isRemote: false })).toBe(false);
+    expect(isPhysicalWorkplace({ id: 'wp-4', name: 'Auditório Matriz', isRemote: false })).toBe(true);
+
+    const filtered = filterPhysicalWorkplaces([
+      { id: 'wp-home-office', name: 'Home Office / Remoto', isRemote: true },
+      { id: 'wp-10', name: 'Unidade Centro', isRemote: false },
+      { id: 'wp-10', name: 'Unidade Centro Duplicada ID', isRemote: false },
+      { id: 'wp-11', name: 'unidade  centro', isRemote: false },
+      { id: 'wp-12', name: 'Galpão Logístico', isRemote: false },
+    ]);
+
+    expect(filtered).toHaveLength(2);
+    expect(filtered.map((w) => w.id)).toEqual(['wp-10', 'wp-12']);
+
+    // Composição após seleção de local cadastrado e customização de sala
+    const composedFromSaved = composeTrainingLocation('Unidade Centro — Sala 3', 'Rua XV, 500');
+    expect(composedFromSaved).toBe('Unidade Centro — Sala 3 — Rua XV, 500');
+  });
+
+  it('mantém na tela principal todos os treinamentos no prazo e no máximo os 2 passados mais recentes', () => {
+    const now = new Date('2026-12-14T15:00:00.000Z');
+
+    const ongoing = makeTraining({
+      id: 'in-ongoing',
+      startAt: '2026-12-14T14:00:00.000Z',
+      endAt: '2026-12-14T16:00:00.000Z',
+    });
+    const future = makeTraining({
+      id: 'in-future',
+      startAt: '2026-12-16T14:00:00.000Z',
+      endAt: '2026-12-16T16:00:00.000Z',
+    });
+    const past1 = makeTraining({
+      id: 'past-1',
+      startAt: '2026-12-13T14:00:00.000Z',
+      endAt: '2026-12-13T16:00:00.000Z',
+    });
+    const past2 = makeTraining({
+      id: 'past-2',
+      startAt: '2026-12-10T14:00:00.000Z',
+      endAt: '2026-12-10T16:00:00.000Z',
+    });
+    const past3 = makeTraining({
+      id: 'past-3',
+      startAt: '2026-12-05T14:00:00.000Z',
+      endAt: '2026-12-05T16:00:00.000Z',
+    });
+    const past4 = makeTraining({
+      id: 'past-4',
+      startAt: '2026-12-01T14:00:00.000Z',
+      endAt: '2026-12-01T16:00:00.000Z',
+    });
+
+    // Em andamento permanece no prazo até atingir endAt
+    expect(isTrainingPast(ongoing, now)).toBe(false);
+    expect(isTrainingPast(ongoing, new Date('2026-12-14T16:00:00.000Z'))).toBe(true);
+
+    // 0 no prazo + 4 encerrados -> principal com apenas os 2 mais recentes (mais novo primeiro)
+    const onlyPast = partitionTrainingsForMainAndHistory([past4, past2, past3, past1], now);
+    expect(onlyPast.inTime).toHaveLength(0);
+    expect(onlyPast.main.map((t) => t.id)).toEqual(['past-1', 'past-2']);
+    expect(onlyPast.past.map((t) => t.id)).toEqual(['past-1', 'past-2', 'past-3', 'past-4']);
+    expect(onlyPast.archivedPastCount).toBe(2);
+
+    // 2 no prazo (mais próximo primeiro) + 4 encerrados -> 4 na principal e 2 arquivados no histórico
+    const mixed = partitionTrainingsForMainAndHistory(
+      [past4, future, past2, ongoing, past3, past1],
+      now
+    );
+    expect(mixed.inTime.map((t) => t.id)).toEqual(['in-ongoing', 'in-future']);
+    expect(mixed.main.map((t) => t.id)).toEqual(['in-ongoing', 'in-future', 'past-1', 'past-2']);
+    expect(mixed.past.map((t) => t.id)).toEqual(['past-1', 'past-2', 'past-3', 'past-4']);
+    expect(mixed.archivedPastCount).toBe(2);
+
+    // Turma cancelada vai para o histórico e não ocupa vaga dos 2 passados recentes na principal
+    const cancelledFuture = makeTraining({
+      id: 'cancelled-future',
+      status: 'cancelado',
+      startAt: '2026-12-20T14:00:00.000Z',
+      endAt: '2026-12-20T16:00:00.000Z',
+      updatedAt: '2026-12-14T10:00:00.000Z',
+    });
+    const withCancelled = partitionTrainingsForMainAndHistory(
+      [cancelledFuture, past3, past2, past1],
+      now
+    );
+    expect(isTrainingPast(cancelledFuture, now)).toBe(true);
+    expect(withCancelled.recentPast.map((t) => t.id)).toEqual(['past-1', 'past-2']);
+    expect(withCancelled.past.map((t) => t.id)).toContain('cancelled-future');
+
+    // 1 no prazo + 1 passado -> ambos na principal, 0 arquivados
+    const smallSet = partitionTrainingsForMainAndHistory([past1, future], now);
+    expect(smallSet.main.map((t) => t.id)).toEqual(['in-future', 'past-1']);
+    expect(smallSet.archivedPastCount).toBe(0);
   });
 });
 
