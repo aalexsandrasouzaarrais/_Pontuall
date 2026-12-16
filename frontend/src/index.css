@@ -267,7 +267,79 @@ html[data-brand-custom="true"] [style*="radial-gradient" i][style*="#f89847" i] 
   background: radial-gradient(circle at 80% 25%, color-mix(in srgb, var(--brand-primary) 26%, transparent), transparent 68%) !important;
 }
 
-/* 8. Scrollbars acompanhando a cor primária do tema ativo */
+/* 8. Modal de Notificações (NotificationsModal.tsx — paleta dedicada no tema padrão, tematizada nos demais) */
+html[data-brand-custom="true"].dark [class*="bg-[#0d0e12]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#0c0d10]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#0f1016]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#0a0b0e]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#0c0e13]" i] {
+  background-color: var(--brand-bg) !important;
+}
+
+html[data-brand-custom="true"].dark [class*="bg-[#171820]" i],
+html[data-brand-custom="true"].dark [class*="from-[#171820]" i] {
+  background-color: var(--brand-surface) !important;
+  background-image: none !important;
+}
+
+html[data-brand-custom="true"] [class*="from-[#a40e3a]" i],
+html[data-brand-custom="true"] [class*="from-[#990d36]" i],
+html[data-brand-custom="true"] [class*="from-[#e3483f]" i],
+html[data-brand-custom="true"] [class*="from-[#f43f5e]" i][class*="to-[#9f1239]" i] {
+  background: var(--brand-primary) !important;
+  color: var(--brand-on-primary) !important;
+}
+
+html[data-brand-custom="true"] [class*="from-[#f4f4f5]" i][class*="to-[#f97316]" i],
+html[data-brand-custom="true"] [class*="from-[#96183c]" i][class*="to-[#c98200]" i] {
+  background: linear-gradient(90deg, var(--brand-primary), var(--brand-accent)) !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
+}
+
+html[data-brand-custom="true"].dark [class*="from-[#f4f4f5]" i][class*="to-[#f97316]" i] {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--brand-accent) 92%, white), var(--brand-primary)) !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
+}
+
+html[data-brand-custom="true"].dark [class*="from-[#30171f]" i] {
+  background: color-mix(in srgb, var(--brand-primary) 13%, var(--brand-surface)) !important;
+  border-color: color-mix(in srgb, var(--brand-primary) 42%, transparent) !important;
+}
+
+html[data-brand-custom="true"].dark [class*="bg-[#54281e]" i] {
+  background-color: color-mix(in srgb, var(--brand-primary) 22%, transparent) !important;
+  border-color: color-mix(in srgb, var(--brand-primary) 45%, transparent) !important;
+  color: color-mix(in srgb, var(--brand-accent) 90%, white) !important;
+}
+
+html[data-brand-custom="true"].dark [class*="bg-[#241910]" i],
+html[data-brand-custom="true"].dark [class*="border-[#5b321d]" i],
+html[data-brand-custom="true"].dark [class*="border-[#382620]" i] {
+  background-color: color-mix(in srgb, var(--brand-primary) 15%, var(--brand-surface)) !important;
+  border-color: color-mix(in srgb, var(--brand-primary) 40%, transparent) !important;
+}
+
+html[data-brand-custom="true"] [class*="text-[#f59e45]" i],
+html[data-brand-custom="true"] [class*="text-[#f47b3b]" i],
+html[data-brand-custom="true"] [class*="text-[#f59e0b]" i] {
+  color: var(--brand-accent) !important;
+}
+
+html[data-brand-custom="true"].light [class*="text-[#f59e45]" i],
+html[data-brand-custom="true"].light [class*="text-[#f47b3b]" i],
+html[data-brand-custom="true"].light [class*="text-[#f59e0b]" i] {
+  color: var(--brand-primary) !important;
+}
+
+html[data-brand-custom="true"] [class*="bg-[#f59e0b]" i] {
+  background-color: var(--brand-accent) !important;
+}
+
+/* 9. Scrollbars acompanhando a cor primária do tema ativo */
 html[data-brand-custom="true"] * {
   scrollbar-color: color-mix(in srgb, var(--brand-primary) 50%, transparent) transparent;
 }
