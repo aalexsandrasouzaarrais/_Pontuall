@@ -118,7 +118,10 @@ import {
   deleteNotificationSupabase,
   clearAllNotificationsSupabase
 } from '@/modules/notifications/services/notificationService';
-import { showPwaNotificationOrFallback } from '@/shared/services/webPushService';
+import {
+  showPwaNotificationOrFallback,
+  syncExistingWebPushSubscription,
+} from '@/shared/services/webPushService';
 import { EmployeePendingAcknowledgmentsBanner } from '@/modules/training/components/TrainingAcknowledgmentPanel';
 import { openDocumentSafe } from '@/shared/services/storageService';
 import { 
@@ -646,6 +649,25 @@ function AppContent() {
       navigator.serviceWorker.removeEventListener('message', handleServiceWorkerMessage);
     };
   }, [isAuthenticated, currentRole, resetUnreadChatCount]);
+
+  const lastSyncedPushEmployeeRef = React.useRef<string>('');
+
+  // Mantém a inscrição Web Push já existente sincronizada com o usuário autenticado
+  React.useEffect(() => {
+    if (!isAuthenticated || !activeEmployee?.id || !isUuid(activeEmployee.id)) {
+      if (!isAuthenticated) {
+        lastSyncedPushEmployeeRef.current = '';
+      }
+      return;
+    }
+
+    if (lastSyncedPushEmployeeRef.current === activeEmployee.id) {
+      return;
+    }
+
+    lastSyncedPushEmployeeRef.current = activeEmployee.id;
+    void syncExistingWebPushSubscription();
+  }, [isAuthenticated, activeEmployee?.id]);
 
   // Restaura sessão persistida via cookie HttpOnly ("Manter conectado") ou valida sessão ativa no servidor
   React.useEffect(() => {

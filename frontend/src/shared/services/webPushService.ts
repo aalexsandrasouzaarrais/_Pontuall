@@ -667,6 +667,49 @@ export async function subscribeWebPushIfAvailable(
 }
 
 /**
+ * Re-vincula silenciosamente uma assinatura Push já existente neste navegador
+ * à conta atualmente autenticada, sem criar assinatura se o usuário não ativou.
+ */
+export async function syncExistingWebPushSubscription(): Promise<boolean> {
+  try {
+    if (!isWebPushSupported() || getNotificationPermissionStatus() !== 'granted') {
+      return false;
+    }
+
+    const registration = await navigator.serviceWorker.getRegistration();
+    const existing = registration?.pushManager
+      ? await registration.pushManager.getSubscription()
+      : null;
+
+    if (!existing) {
+      return false;
+    }
+
+    const subscriptionJson = existing.toJSON();
+    const endpoint =
+      typeof subscriptionJson.endpoint === 'string' ? subscriptionJson.endpoint.trim() : '';
+    const p256dh =
+      typeof subscriptionJson.keys?.p256dh === 'string' ? subscriptionJson.keys.p256dh.trim() : '';
+    const auth =
+      typeof subscriptionJson.keys?.auth === 'string' ? subscriptionJson.keys.auth.trim() : '';
+
+    if (!endpoint || !p256dh || !auth) {
+      return false;
+    }
+
+    const res = await callPushApi<{ ok?: boolean; error?: string }>('subscribe', 'POST', {
+      endpoint,
+      keys: { p256dh, auth },
+      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
+    });
+
+    return Boolean(res.reached && res.data?.ok);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Envia uma notificacao Web Push real para um ou mais colaboradores via API (/api/push/send).
  * Nao lanca excecoes para nao interromper fluxos de escala ou aprovacoes.
  */
@@ -698,7 +741,14 @@ export async function dispatchWebPushNotification(params: {
       return false;
     }
 
-    const res = await callPushApi<{ ok?: boolean; sent?: number }>('send', 'POST', {
+    const res = await callPushApi<{
+      ok?: boolean;
+      sent?: number;
+      attempted?: number;
+      failed?: number;
+      error?: string;
+      reason?: string;
+    }>('send', 'POST', {
       ...(ids.length === 1 ? { targetEmployeeId: ids[0] } : {}),
       ...(ids.length > 0 ? { targetEmployeeIds: ids } : {}),
       ...(params.broadcastCompany && ids.length === 0 ? { broadcastCompany: true } : {}),
@@ -710,7 +760,28 @@ export async function dispatchWebPushNotification(params: {
       ...(params.requireInteraction ? { requireInteraction: true } : {}),
     });
 
-    return Boolean(res.reached && res.data?.ok);
+    if (!res.reached) {
+      console.warn('[Pontual WebPush] Servidor /api/push/send indisponível.', {
+        status: res.status,
+      });
+      return false;
+    }
+
+    if (!res.data?.ok) {
+      console.warn('[Pontual WebPush] Falha ao enviar notificação:', {
+        status: res.status,
+        error: res.data?.error || res.data?.reason,
+      });
+      return false;
+    }
+
+    if (res.data?.attempted === 0) {
+      console.warn('[Pontual WebPush] Destinatário sem inscrição Web Push ativa neste momento.', {
+        reason: res.data?.reason,
+      });
+    }
+
+    return true;
   } catch {
     return false;
   }
