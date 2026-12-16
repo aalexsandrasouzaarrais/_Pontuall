@@ -191,5 +191,12 @@ export default async function handler(req, res) {
   return res.status(200).json({
     ok: Boolean(stats.configured),
     ...stats,
+    ...(stats.configured && stats.attempted === 0
+      ? {
+          reason:
+            stats.reason ||
+            'Nenhuma inscrição Web Push ativa encontrada para o(s) destinatário(s).',
+        }
+      : {}),
   });
 }

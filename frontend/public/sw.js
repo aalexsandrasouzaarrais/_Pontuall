@@ -1,8 +1,9 @@
-const CACHE_NAME = 'pontual-pwa-v5';
+const CACHE_NAME = 'pontual-pwa-v7';
 const PRECACHE_URLS = [
   '/manifest.webmanifest',
   '/icons/pwa-192x192.png',
   '/icons/push-badge-bell-96.png',
+  '/icons/push-icon-transparent.png',
   '/icons/pwa-512x512.png',
   '/icons/apple-touch-icon.png',
 ];
@@ -129,6 +130,22 @@ function sanitizeNotificationAssetPath(rawPath, fallback = '/icons/pwa-192x192.p
   return trimmed;
 }
 
+function isAndroidNotificationHost() {
+  try {
+    return /Android/i.test(String(self.navigator?.userAgent || ''));
+  } catch {
+    return false;
+  }
+}
+
+function resolveNotificationIcon(rawIcon) {
+  const safeIcon = sanitizeNotificationAssetPath(rawIcon, '/icons/pwa-192x192.png');
+  if (isAndroidNotificationHost() && safeIcon === '/icons/pwa-192x192.png') {
+    return '/icons/push-icon-transparent.png';
+  }
+  return safeIcon;
+}
+
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
@@ -139,7 +156,7 @@ self.addEventListener('message', (event) => {
     const payload = event.data.payload;
     const title = String(payload.title || 'Pontual — Notificação').slice(0, 140);
     const body = String(payload.body || '').slice(0, 400);
-    const icon = sanitizeNotificationAssetPath(payload.icon, '/icons/pwa-192x192.png');
+    const icon = resolveNotificationIcon(payload.icon);
     const badge = sanitizeNotificationAssetPath(payload.badge, '/icons/push-badge-bell-96.png');
     const safeUrl = sanitizeNotificationTargetUrl(payload.url);
 
@@ -176,7 +193,7 @@ self.addEventListener('push', (event) => {
 
   const title = String(payload.title || 'Pontual — Atualização').slice(0, 140);
   const body = String(payload.body || 'Você possui uma nova notificação no Pontual.').slice(0, 400);
-  const icon = sanitizeNotificationAssetPath(payload.icon, '/icons/pwa-192x192.png');
+  const icon = resolveNotificationIcon(payload.icon);
   const badge = sanitizeNotificationAssetPath(payload.badge, '/icons/push-badge-bell-96.png');
   const safeUrl = sanitizeNotificationTargetUrl(payload.url || payload.data?.url);
 

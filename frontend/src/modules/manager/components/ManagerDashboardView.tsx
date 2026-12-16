@@ -33,6 +33,10 @@ import {
   getTodayDateString,
   matchesDateSearchQuery,
 } from '@/shared/utils/dateUtils';
+import {
+  formatOvertimeDestinationLabel,
+  formatOvertimeDestinationShort,
+} from '@/shared/utils/overtimeUtils';
 import { sanitizeCsvCell } from '@/shared/utils/security';
 import { showPolishedToast } from '@/components/ui/halo-toast';
 import { ManagerTabId } from './ManagerSidebar';
@@ -155,16 +159,29 @@ export const ManagerDashboardView: React.FC<ManagerDashboardViewProps> = ({
       'Escala Prevista',
       'Ponto Realizado',
       'Previsto (min)',
-      'Trabalhado (min)',
+      'Trabalhado Considerado (min)',
       'Atraso (min)',
-      'Hora Extra (min)',
+      'HE Homologada (min)',
+      'HE Pendente (min)',
+      'Destino / Status HE',
       'Status',
       'GPS Fora do Raio',
       'Observações',
     ];
 
-    const rows = searchedDrilldown.map((r) =>
-      [
+    const rows = searchedDrilldown.map((r) => {
+      const heStatusCsv =
+        r.overtimeStatus === 'homologated'
+          ? formatOvertimeDestinationLabel(r.overtimeDestination)
+          : r.overtimeStatus === 'pending'
+            ? `Pendente (HE ${r.overtimeRatePercent || 50}%)`
+            : r.overtimeStatus === 'forgetfulness'
+              ? 'Esquecimento Ajustado'
+              : r.overtimeStatus === 'adjusted'
+                ? 'Ajustado p/ Horário Normal'
+                : '—';
+
+      return [
         sanitizeCsvCell(formatDateBR(r.dateIso)),
         sanitizeCsvCell(r.employee?.name || 'Colaborador'),
         sanitizeCsvCell(r.department),
@@ -180,14 +197,16 @@ export const ManagerDashboardView: React.FC<ManagerDashboardViewProps> = ({
             : 'Sem registro'
         ),
         r.scheduledMinutes,
-        r.workedMinutes,
+        r.effectiveWorkedMinutes,
         r.lateMinutes,
-        r.overtimeMinutes,
+        r.overtimeHomologatedMinutes,
+        r.overtimePendingMinutes,
+        sanitizeCsvCell(heStatusCsv),
         sanitizeCsvCell(r.statusLabel),
         sanitizeCsvCell(r.isGpsOutside ? 'Sim' : 'Não'),
         sanitizeCsvCell(r.cleanObs || '—'),
-      ].join(';')
-    );
+      ].join(';');
+    });
 
     const csvContent = '\uFEFF' + [headers.join(';'), ...rows].join('\r\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -857,9 +876,37 @@ export const ManagerDashboardView: React.FC<ManagerDashboardViewProps> = ({
                           : 'Sem registro'}
                       </td>
                       <td className="p-3.5 font-mono whitespace-nowrap">
-                        {row.overtimeMinutes > 0 ? (
-                          <span className="text-emerald-500 font-bold inline-flex items-center gap-1">
-                            <TrendingUp className="w-3 h-3" />+{row.overtimeMinutes}m HE
+                        {row.overtimeStatus === 'homologated' ? (
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-emerald-500 font-bold inline-flex items-center gap-1">
+                              <TrendingUp className="w-3 h-3" />+{row.overtimeHomologatedMinutes}m HE ({formatOvertimeDestinationShort(row.overtimeDestination)})
+                            </span>
+                            {row.exceedsDailyCltCap && (
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-rose-500/15 text-rose-500 border border-rose-500/30">
+                                &gt;2h CLT
+                              </span>
+                            )}
+                          </div>
+                        ) : row.overtimeStatus === 'pending' ? (
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-amber-500 font-bold inline-flex items-center gap-1">
+                              <Clock className="w-3 h-3" />+{row.overtimePendingMinutes}m HE Pendente
+                            </span>
+                            {row.exceedsDailyCltCap && (
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-rose-500/15 text-rose-500 border border-rose-500/30">
+                                &gt;2h CLT
+                              </span>
+                            )}
+                          </div>
+                        ) : row.overtimeStatus === 'forgetfulness' ? (
+                          <span className="text-sky-500 font-semibold inline-flex items-center gap-1">
+                            <CheckCircle2 className="w-3 h-3" />
+                            Esquecimento Ajustado
+                          </span>
+                        ) : row.overtimeStatus === 'adjusted' ? (
+                          <span className={`font-semibold inline-flex items-center gap-1 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                            <Clock className="w-3 h-3" />
+                            Ajustado (Horário Normal)
                           </span>
                         ) : row.lateMinutes > 0 ? (
                           <span className="text-amber-500 font-bold inline-flex items-center gap-1">

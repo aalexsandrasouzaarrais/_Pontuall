@@ -123,14 +123,14 @@ describe('Vercel Hobby Limit & Router Único (/api/training/*)', () => {
     expect(typeof (pubRes._body as { configured: unknown }).configured).toBe('boolean');
   });
 
-  it('carrega api/training/router.js e _webPush.js em Node ESM nativo sem erro de import', () => {
+  it('carrega api/training/router.js, _send.js e api/auth/me.js em Node ESM nativo sem erro de import', () => {
     expect(() =>
       execFileSync(
         process.execPath,
         [
           '--input-type=module',
           '-e',
-          "Promise.all([import('./api/training/router.js'), import('./api/push/_send.js')]).then(([r, s]) => { if (typeof r.default !== 'function' || typeof s.default !== 'function') process.exit(2); })",
+          "Promise.all([import('./api/training/router.js'), import('./api/push/_send.js'), import('./api/auth/me.js')]).then(([r, s, m]) => { if (typeof r.default !== 'function' || typeof s.default !== 'function' || typeof m.default !== 'function') process.exit(2); })",
         ],
         { cwd: FRONTEND_ROOT, stdio: 'pipe' }
       )
@@ -231,6 +231,21 @@ describe('Vercel Hobby Limit & Router Único (/api/training/*)', () => {
     expect(buf.readUInt32BE(16)).toBe(96);
     expect(buf.readUInt32BE(20)).toBe(96);
     expect(buf[25]).toBe(6);
+  });
+
+  it('mantém push-icon-transparent.png 96x96 RGBA em precache e resolveNotificationIcon no sw.js', () => {
+    const iconPath = path.resolve(FRONTEND_ROOT, 'public/icons/push-icon-transparent.png');
+    expect(fs.existsSync(iconPath)).toBe(true);
+    const buf = fs.readFileSync(iconPath);
+    expect(Array.from(buf.subarray(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+    expect(buf.subarray(12, 16).toString('ascii')).toBe('IHDR');
+    expect(buf.readUInt32BE(16)).toBe(96);
+    expect(buf.readUInt32BE(20)).toBe(96);
+    expect(buf[25]).toBe(6);
+
+    const swSource = fs.readFileSync(path.resolve(FRONTEND_ROOT, 'public/sw.js'), 'utf8');
+    expect(swSource).toContain("'/icons/push-icon-transparent.png'");
+    expect(swSource).toContain('resolveNotificationIcon');
   });
 
   it('trata excludeSelf e broadcastCompany com segurança multi-tenant em POST /api/push/send', async () => {

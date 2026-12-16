@@ -5,9 +5,12 @@ import {
 } from '@/shared/utils/dateUtils';
 import {
   calculateScheduledMinutes,
-  calculateWorkedMinutes,
   classifyShiftAttendance
 } from '@/shared/utils/attendanceAnalytics';
+import {
+  formatOvertimeDestinationLabel,
+  parseOvertimeStatusFromNotes
+} from '@/shared/utils/overtimeUtils';
 import React, { useState } from 'react';
 import { sanitizeCsvCell } from '@/shared/utils/security';
 import { ManagerSidebar, ManagerTabId } from './ManagerSidebar';
@@ -21,8 +24,9 @@ import { ManagerTrainingCommunicationsHub } from '@/modules/training/components/
 import { createTraining, enrollEmployeeInTraining } from '@/modules/training/services/trainingService';
 import { notifyDirectEnrollment } from '@/modules/training/services/trainingDispatchService';
 import { AddUserModal } from '@/modules/auth/components/AddUserModal';
-import { Employee, Shift, AbsenceJustification, TimeOffRequest, PjDeliverableReport } from '@/types';
+import { Employee, Shift, AbsenceJustification, TimeOffRequest, PjDeliverableReport, OvertimeDestination, TimeBankMovement, TimeBankMovementType } from '@/types';
 import { useTheme } from '@/shared/context/ThemeContext';
+import { buildEmployeeFilenameSlug } from '@/modules/requests/domain/timeOffDomain';
 
 interface ManagerViewProps {
   employees: Employee[];
@@ -49,10 +53,23 @@ interface ManagerViewProps {
   justifications?: AbsenceJustification[];
   requests?: TimeOffRequest[];
   pjReports?: PjDeliverableReport[];
-  onApproveRequest?: (id: string, customFeedback?: string) => void;
+  timeBankMovements?: TimeBankMovement[];
+  onApproveRequest?: (id: string, customFeedback?: string, shiftIdsToRemove?: string[]) => void;
   onRejectRequest?: (id: string, customFeedback?: string) => void;
-  onApproveJustification?: (id: string, customFeedback?: string, silentToast?: boolean) => void | Promise<void>;
+  onCreateDirectTimeOff?: (payload: Partial<TimeOffRequest>, shiftIdsToRemove?: string[]) => void | Promise<void>;
+  onUpdateRequest?: (id: string, updates: Partial<TimeOffRequest>, shiftIdsToRemove?: string[]) => void | Promise<void>;
+  onApproveJustification?: (id: string, customFeedback?: string, silentToast?: boolean, overtimeDestination?: OvertimeDestination) => void | Promise<void>;
   onRejectJustification?: (id: string, customFeedback?: string, silentToast?: boolean) => void | Promise<void>;
+  onHomologateShiftOvertime?: (shiftId: string, destination: OvertimeDestination, customFeedback?: string) => void | Promise<void>;
+  onConfirmTimeBankDebit?: (shiftId: string, kind: 'delay' | 'early_leave', customFeedback?: string) => void | Promise<void>;
+  onCreateTimeBankMovement?: (payload: {
+    employeeId: string;
+    type: TimeBankMovementType;
+    minutes: number;
+    referenceDate: string;
+    reason: string;
+    destination?: OvertimeDestination;
+  }) => void | Promise<void>;
   onApprovePjReport?: (id: string) => void;
   onRejectPjReport?: (id: string, reason?: string) => void;
   activeTab?: ManagerTabId;
@@ -63,7 +80,8 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
   employees, shifts, activeEmployee, notificationsCount, onAddShift, onTrainingShiftCreated, onUpdateShift, onDeleteShift, onDeleteShiftsBulk, onAddEmployee,
   onUpdateEmployee, onDeactivateEmployee, onOpenRequests, onOpenChat,
   onOpenNotifications, onSwitchToEmployee, pendingRequestsCount, unreadChatCount, onResetUnreadChat, onChatViewActive, onOpenProfile,
-  justifications, requests, pjReports = [], onApproveRequest, onRejectRequest, onApproveJustification, onRejectJustification,
+  justifications, requests, pjReports = [], timeBankMovements = [], onApproveRequest, onRejectRequest, onCreateDirectTimeOff, onUpdateRequest, onApproveJustification, onRejectJustification,
+  onHomologateShiftOvertime, onConfirmTimeBankDebit, onCreateTimeBankMovement,
   onApprovePjReport, onRejectPjReport,
   activeTab: activeTabProp,
   onTabChange: onTabChangeProp,
@@ -93,7 +111,12 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
     title: 'Novo turno', startTime: '09:00', endTime: '18:00', breakMinutes: 60,
   });
 
-  const exportCsv = (targetMonth?: string, targetDept?: string) => {
+  const exportCsv = (
+    targetMonth?: string,
+    targetDept?: string,
+    targetEmployeeId?: string,
+    targetContractType?: 'all' | 'CLT' | 'PJ' | 'TEMPORARIO'
+  ) => {
     // Relatório de Auditoria de Ponto & Banco de Horas (Conformidade Portaria MTE 671/2021)
     const headers = [
       'Colaborador',
@@ -105,9 +128,11 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
       'Entrada Registrada',
       'Saída Registrada',
       'Carga Prevista',
-      'Carga Real Trabalhada',
+      'Carga Considerada',
       'Saldo / Variação',
-      'Horas Extras (min)',
+      'HE Homologada (min)',
+      'HE Pendente (min)',
+      'Destino / Adicional HE',
       'Atraso (min)',
       'Situação Presença',
       'Ocorrência / Justificativa',
@@ -123,12 +148,23 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
         })
       : shifts;
 
-    const targetShifts = targetDept && targetDept !== 'all'
+    const deptFilteredShifts = targetDept && targetDept !== 'all'
       ? monthFilteredShifts.filter(s => {
           const emp = employees.find(e => e.id === s.employeeId);
           return (emp?.department || 'Geral') === targetDept;
         })
       : monthFilteredShifts;
+
+    const contractFilteredShifts = targetContractType && targetContractType !== 'all'
+      ? deptFilteredShifts.filter(s => {
+          const emp = employees.find(e => e.id === s.employeeId);
+          return (emp?.contractType || 'CLT') === targetContractType;
+        })
+      : deptFilteredShifts;
+
+    const targetShifts = targetEmployeeId && targetEmployeeId !== 'all'
+      ? contractFilteredShifts.filter(s => s.employeeId === targetEmployeeId)
+      : contractFilteredShifts;
 
     const rows = targetShifts.map(s => {
       const emp = employees.find(e => e.id === s.employeeId);
@@ -156,13 +192,14 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
         employee: emp,
         justifications: justifications || [],
       });
+      const parsedDecision = parseOvertimeStatusFromNotes(s.notes);
 
       const scheduledMinutes = calculateScheduledMinutes(s);
       const scheduledFormatted = scheduledMinutes > 0 ? formatMinutesToHoursString(scheduledMinutes) : '0h';
 
       let realMinutes = 0;
       if (s.checkInTime && s.checkOutTime) {
-        realMinutes = calculateWorkedMinutes(s);
+        realMinutes = classified.effectiveWorkedMinutes;
       } else if (classified.category === 'justified') {
         realMinutes = scheduledMinutes;
       }
@@ -177,7 +214,18 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
         ? `-${formatMinutesToHoursString(Math.abs(saldoMinutes))}`
         : '0h 00m';
 
-      const heMin = classified.overtimeMinutes;
+      const heHomologadaMin = classified.overtimeHomologatedMinutes;
+      const hePendenteMin = classified.overtimePendingMinutes;
+      const heDestinoLabel =
+        classified.overtimeStatus === 'homologated'
+          ? formatOvertimeDestinationLabel(classified.overtimeDestination)
+          : classified.overtimeStatus === 'pending'
+            ? `Pendente (HE ${classified.overtimeRatePercent || 50}%)`
+            : classified.overtimeStatus === 'forgetfulness'
+              ? 'Esquecimento Ajustado'
+              : classified.overtimeStatus === 'adjusted'
+                ? 'Ajustado p/ Horário Normal'
+                : '—';
       const lateMin = classified.lateMinutes;
 
       let statusPresenca: string = classified.statusLabel;
@@ -189,18 +237,30 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
       const notesClean = sanitizeCsvCell(s.notes || '');
 
       let auditStatus = 'Conforme escala';
-      if (s.notes?.includes('Esquecimento')) {
-        auditStatus = 'Ajuste de Tratamento: Saída efetiva considerada no horário contratual (sem HE indevida)';
-      } else if (s.notes?.includes('HOMOLOGADO')) {
-        auditStatus = 'Horas extras homologadas pelo gestor para Banco de Horas';
-      } else if (s.notes?.includes('AJUSTE GESTOR')) {
-        auditStatus = 'Ajuste do Gestor: Regularizado na jornada contratual (Art. 4º CLT)';
-      } else if (heMin > 0) {
-        auditStatus = `Hora extra registrada: +${heMin}m aguardando homologação`;
+      if (classified.overtimeStatus === 'forgetfulness') {
+        auditStatus = 'Ajuste de Tratamento: Esquecimento de saída tratado no horário contratual (sem HE indevida)';
+      } else if (classified.overtimeStatus === 'homologated') {
+        auditStatus = `Hora extra homologada: ${formatOvertimeDestinationLabel(classified.overtimeDestination)}`;
+      } else if (classified.overtimeStatus === 'adjusted') {
+        auditStatus = 'Ajuste do Gestor: Regularizado na jornada contratual (CLT Art. 4º)';
+      } else if (hePendenteMin > 0) {
+        auditStatus = `Hora extra registrada: +${hePendenteMin}m aguardando homologação (HE ${classified.overtimeRatePercent || 50}%)`;
+      } else if (parsedDecision.isDelayAbonado) {
+        auditStatus = 'Atraso abonado pelo gestor';
+      } else if (parsedDecision.isDelayDebited) {
+        auditStatus = 'Débito de atraso confirmado para Banco de Horas';
+      } else if (parsedDecision.isEarlyLeaveAbonado) {
+        auditStatus = 'Saída antecipada abonada pelo gestor';
+      } else if (parsedDecision.isEarlyLeaveDebited) {
+        auditStatus = 'Saída antecipada debitada no Banco de Horas';
       } else if (lateMin > 0) {
         auditStatus = `Atraso apurado: ${lateMin}m`;
       } else if (classified.category === 'justified') {
-        auditStatus = 'Atestado médico homologado com abono legal';
+        auditStatus = 'Ausência / atestado homologado com abono legal';
+      }
+
+      if (classified.exceedsDailyCltCap) {
+        auditStatus = `${auditStatus} [ALERTA: >2h/dia CLT Art. 59]`;
       }
 
       return [
@@ -215,7 +275,9 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
         sanitizeCsvCell(scheduledFormatted),
         sanitizeCsvCell(realHoursFormatted),
         sanitizeCsvCell(saldoFormatted),
-        heMin,
+        heHomologadaMin,
+        hePendenteMin,
+        sanitizeCsvCell(heDestinoLabel),
         lateMin,
         sanitizeCsvCell(statusPresenca),
         notesClean,
@@ -239,7 +301,14 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
       const mName = (mIdx >= 0 && mIdx < 12) ? monthNames[mIdx] : m;
       filenameSuffix = `${mName}-${y}`;
     }
-    link.download = `folha-presencas-${filenameSuffix}.csv`;
+    const selectedEmp = targetEmployeeId && targetEmployeeId !== 'all'
+      ? employees.find(e => e.id === targetEmployeeId)
+      : undefined;
+    const contractSlug = targetContractType && targetContractType !== 'all'
+      ? `-${targetContractType.toLowerCase()}`
+      : '';
+    const empSlug = buildEmployeeFilenameSlug(selectedEmp?.name);
+    link.download = `folha-presencas-${filenameSuffix}${contractSlug}${empSlug ? `-${empSlug}` : ''}.csv`;
     link.click();
     URL.revokeObjectURL(link.href);
   };
@@ -394,10 +463,17 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
               onDeleteShiftsBulk={onDeleteShiftsBulk}
               justifications={justifications}
               requests={requests}
+              timeBankMovements={timeBankMovements}
               onApproveRequest={onApproveRequest}
               onRejectRequest={onRejectRequest}
+              onCreateDirectTimeOff={onCreateDirectTimeOff}
+              onUpdateRequest={onUpdateRequest}
               onApproveJustification={onApproveJustification}
               onRejectJustification={onRejectJustification}
+              onHomologateShiftOvertime={onHomologateShiftOvertime}
+              onConfirmTimeBankDebit={onConfirmTimeBankDebit}
+              onCreateTimeBankMovement={onCreateTimeBankMovement}
+              onNavigateToApprovals={() => setActiveTab('aprovacoes')}
             />
           </ErrorBoundary>
         )}

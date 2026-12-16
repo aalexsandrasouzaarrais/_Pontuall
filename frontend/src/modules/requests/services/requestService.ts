@@ -2,6 +2,12 @@ import { getTodayDateString } from '@/shared/utils/dateUtils';
 import { supabase } from '@/shared/services/supabase';
 import { TimeOffRequest, AbsenceJustification, Employee } from '@/types';
 import { quotePostgrestValue } from '@/shared/utils/security';
+import { normalizeIsoDatePart, resolveTimeOffCategory } from '@/shared/utils/timeOffTypes';
+import {
+  calculateInclusiveDays,
+  encodeLegacyTimeOffMeta,
+  parseLegacyTimeOffMetaFromReason,
+} from '../domain/timeOffDomain';
 import bcrypt from 'bcryptjs';
 
 function isValidUuid(id?: string): boolean {
@@ -278,6 +284,88 @@ export async function updateJustificativaSupabase(
 // 2. SOLICITAÇÕES DE FOLGA / TROCA (TAB_Solicitacao_Colaborador)
 // ─────────────────────────────────────────────────────────────────────────────
 
+function isMissingTimeOffColumnError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  const code = String(error.code || '').toUpperCase();
+  const msg = String(error.message || '').toLowerCase();
+  return (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    msg.includes('dta_fim') ||
+    msg.includes('tpo_folga') ||
+    msg.includes('num_dias_folga') ||
+    msg.includes('idf_criado_por') ||
+    msg.includes('nme_documento') ||
+    msg.includes('des_url_documento') ||
+    msg.includes('schema cache')
+  );
+}
+
+function mapSolicitacaoRowToModel(row: any, activeEmpName?: string, activeEmpAvatar?: string): TimeOffRequest {
+  const isSwap =
+    String(row.Tpo_Solicitacao || '').toLowerCase() === 'troca' ||
+    String(row.Tpo_Solicitacao || '').toLowerCase() === 'swap';
+
+  let peerStatus: 'pending' | 'accepted' | 'rejected' | undefined = undefined;
+  if (isSwap) {
+    if (row.Des_Parecer_Gestor?.includes('[PEER:accepted]')) {
+      peerStatus = 'accepted';
+    } else if (row.Des_Parecer_Gestor?.includes('[PEER:rejected]') || row.Tpo_Status_Solicitacao === 'rejected') {
+      peerStatus = 'rejected';
+    } else {
+      peerStatus = 'pending';
+    }
+  }
+
+  const parsedLegacy = parseLegacyTimeOffMetaFromReason(row.Des_Motivo || '');
+  const startDate = normalizeIsoDatePart(row.Dta_Solicitada) || String(row.Dta_Solicitada || '');
+  const endDate = !isSwap
+    ? normalizeIsoDatePart(row.Dta_Fim) || parsedLegacy.endDate || startDate
+    : startDate;
+  const timeOffType = !isSwap
+    ? row.Tpo_Folga
+      ? resolveTimeOffCategory(row.Tpo_Folga)
+      : parsedLegacy.timeOffType || 'folga_compensatoria'
+    : undefined;
+  const computedDays = !isSwap
+    ? Number(row.Num_Dias_Folga) >= 1
+      ? Number(row.Num_Dias_Folga)
+      : Math.max(1, calculateInclusiveDays(startDate, endDate))
+    : undefined;
+
+  const rawDocUrl = String(row.Des_Url_Documento || '').trim();
+  const hasDocUrl = Boolean(rawDocUrl && rawDocUrl !== 'null' && rawDocUrl !== 'undefined');
+
+  return {
+    id: row.Idf_Solicitacao,
+    employeeId: row.Idf_Colaborador_Solicitante,
+    employeeName: activeEmpName || '',
+    employeeAvatar: activeEmpAvatar || '',
+    type: isSwap ? 'swap' : 'time_off',
+    date: startDate,
+    endDate: !isSwap ? endDate : undefined,
+    timeOffType,
+    daysCount: computedDays,
+    createdById: row.Idf_Criado_Por || undefined,
+    documentName: hasDocUrl ? row.Nme_Documento || 'Comprovante.pdf' : undefined,
+    documentType: hasDocUrl ? row.Tpo_Documento || undefined : undefined,
+    documentUrl: hasDocUrl ? rawDocUrl : undefined,
+    shiftId: row.Idf_Turno || '',
+    targetEmployeeId: row.Idf_Colaborador_Destino || '',
+    targetEmployeeName: '',
+    reason: parsedLegacy.cleanReason,
+    status:
+      row.Tpo_Status_Solicitacao === 'approved' || row.Tpo_Status_Solicitacao === 'aprovado'
+        ? 'approved'
+        : row.Tpo_Status_Solicitacao === 'rejected' || row.Tpo_Status_Solicitacao === 'recusado'
+          ? 'rejected'
+          : 'pending',
+    peerStatus,
+    createdAt: row.Dta_Cadastro ? new Date(row.Dta_Cadastro).toLocaleDateString('pt-BR') : 'Hoje',
+    managerNotes: (row.Des_Parecer_Gestor || '').replace(/\[PEER:[a-z]+\]\s*/gi, '').trim(),
+  };
+}
+
 export async function getSolicitacoesSupabase(empIds?: string[]): Promise<TimeOffRequest[]> {
   try {
     if (!empIds || empIds.length === 0) return [];
@@ -297,36 +385,7 @@ export async function getSolicitacoesSupabase(empIds?: string[]): Promise<TimeOf
     }
 
     if (data && data.length > 0) {
-      return data.map((row: any) => {
-        const isSwap = ((row.Tpo_Solicitacao || '').toLowerCase() === 'troca' || (row.Tpo_Solicitacao || '').toLowerCase() === 'swap');
-        let peerStatus: 'pending' | 'accepted' | 'rejected' | undefined = undefined;
-        if (isSwap) {
-          if (row.Des_Parecer_Gestor?.includes('[PEER:accepted]')) {
-            peerStatus = 'accepted';
-          } else if (row.Des_Parecer_Gestor?.includes('[PEER:rejected]') || row.Tpo_Status_Solicitacao === 'rejected') {
-            peerStatus = 'rejected';
-          } else {
-            peerStatus = 'pending';
-          }
-        }
-
-        return {
-          id: row.Idf_Solicitacao,
-          employeeId: row.Idf_Colaborador_Solicitante,
-          employeeName: '',
-          employeeAvatar: '',
-          type: isSwap ? 'swap' : 'time_off',
-          date: row.Dta_Solicitada,
-          shiftId: row.Idf_Turno || '',
-          targetEmployeeId: row.Idf_Colaborador_Destino || '',
-          targetEmployeeName: '',
-          reason: row.Des_Motivo || '',
-          status: (row.Tpo_Status_Solicitacao === 'approved' || row.Tpo_Status_Solicitacao === 'aprovado') ? 'approved' : (row.Tpo_Status_Solicitacao === 'rejected' || row.Tpo_Status_Solicitacao === 'recusado') ? 'rejected' : 'pending',
-          peerStatus,
-          createdAt: row.Dta_Cadastro ? new Date(row.Dta_Cadastro).toLocaleDateString('pt-BR') : 'Hoje',
-          managerNotes: (row.Des_Parecer_Gestor || '').replace(/\[PEER:[a-z]+\]\s*/g, '').trim()
-        };
-      });
+      return data.map((row: any) => mapSolicitacaoRowToModel(row));
     }
     return [];
   } catch (err: any) {
@@ -350,52 +409,185 @@ export async function createSolicitacaoSupabase(
       return null;
     }
 
-    const peerTag = req.type === 'swap' ? '[PEER:pending]' : '';
-    const payload = {
+    const isSwap = req.type === 'swap';
+    const startDate = normalizeIsoDatePart(req.date) || getTodayDateString();
+    const endDate = !isSwap ? normalizeIsoDatePart(req.endDate) || startDate : startDate;
+    const finalEndDate = endDate >= startDate ? endDate : startDate;
+    const category = resolveTimeOffCategory(req.timeOffType);
+    const daysCount = !isSwap ? Math.max(1, calculateInclusiveDays(startDate, finalEndDate)) : null;
+
+    const rawDocUrl = String(req.documentUrl || '').trim();
+    const hasDoc = Boolean(rawDocUrl && rawDocUrl !== 'null' && rawDocUrl !== 'undefined');
+    const cleanReason = String(req.reason || 'Solicitação de Folga / Troca de Turno').trim();
+    const peerTag = isSwap ? '[PEER:pending]' : '';
+
+    const fullPayload: Record<string, any> = {
       Idf_Colaborador_Solicitante: colabId,
       Idf_Colaborador_Destino: isValidUuid(req.targetEmployeeId) ? req.targetEmployeeId : null,
       Idf_Turno: isValidUuid(req.shiftId) ? req.shiftId : null,
-      Tpo_Solicitacao: req.type === 'swap' ? 'troca' : 'folga',
-      Dta_Solicitada: req.date || getTodayDateString(),
-      Des_Motivo: req.reason || 'Solicitação de Folga / Troca de Turno',
+      Tpo_Solicitacao: isSwap ? 'troca' : 'folga',
+      Dta_Solicitada: startDate,
+      Des_Motivo: cleanReason,
       Des_Parecer_Gestor: peerTag,
       Tpo_Status_Solicitacao: 'pending',
       Dta_Cadastro: new Date().toISOString(),
-      Dta_Atualizacao: new Date().toISOString()
+      Dta_Atualizacao: new Date().toISOString(),
+      ...(!isSwap
+        ? {
+            Dta_Fim: finalEndDate,
+            Tpo_Folga: category,
+            Num_Dias_Folga: daysCount,
+            Idf_Criado_Por: isValidUuid(req.createdById || activeEmp?.id) ? req.createdById || activeEmp?.id : null,
+            Nme_Documento: hasDoc ? req.documentName || 'Comprovante.pdf' : null,
+            Tpo_Documento: hasDoc ? req.documentType || 'application/pdf' : null,
+            Des_Url_Documento: hasDoc ? rawDocUrl : null,
+          }
+        : {}),
     };
 
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('TAB_Solicitacao_Colaborador')
-      .insert(payload)
+      .insert(fullPayload)
       .select()
       .single();
+
+    if (error && isMissingTimeOffColumnError(error)) {
+      console.warn(
+        '[Solicitacoes] Colunas estendidas de folga ainda não aplicadas no Supabase. Execute backend/scripts/15_folgas_periodo_e_tipos.sql. Usando fallback em Des_Motivo.'
+      );
+      const legacyPayload = {
+        Idf_Colaborador_Solicitante: colabId,
+        Idf_Colaborador_Destino: fullPayload.Idf_Colaborador_Destino,
+        Idf_Turno: fullPayload.Idf_Turno,
+        Tpo_Solicitacao: fullPayload.Tpo_Solicitacao,
+        Dta_Solicitada: startDate,
+        Des_Motivo: isSwap ? cleanReason : encodeLegacyTimeOffMeta(cleanReason, category, finalEndDate),
+        Des_Parecer_Gestor: peerTag,
+        Tpo_Status_Solicitacao: 'pending',
+        Dta_Cadastro: fullPayload.Dta_Cadastro,
+        Dta_Atualizacao: fullPayload.Dta_Atualizacao,
+      };
+      const retry = await supabase
+        .from('TAB_Solicitacao_Colaborador')
+        .insert(legacyPayload)
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       console.error('Erro ao inserir em TAB_Solicitacao_Colaborador:', error.message);
       return null;
     }
 
+    const mapped = mapSolicitacaoRowToModel(data, activeEmp?.name || 'Colaborador', activeEmp?.avatar || '');
     return {
-      id: data.Idf_Solicitacao,
-      employeeId: data.Idf_Colaborador_Solicitante,
-      employeeName: activeEmp?.name || 'Colaborador',
-      employeeAvatar: activeEmp?.avatar || '',
-      type: data.Tpo_Solicitacao === 'troca' ? 'swap' : 'time_off',
-      date: data.Dta_Solicitada,
-      shiftId: data.Idf_Turno || '',
+      ...mapped,
       shiftStartTime: req.shiftStartTime,
       shiftEndTime: req.shiftEndTime,
       shiftTitle: req.shiftTitle,
-      targetEmployeeId: data.Idf_Colaborador_Destino || '',
       targetEmployeeName: req.targetEmployeeName || '',
-      reason: data.Des_Motivo,
-      status: 'pending',
-      peerStatus: req.type === 'swap' ? 'pending' : undefined,
-      createdAt: new Date().toLocaleDateString('pt-BR'),
-      managerNotes: ''
+      documentName: mapped.documentName || (hasDoc ? req.documentName : undefined),
+      documentType: mapped.documentType || (hasDoc ? req.documentType : undefined),
+      documentUrl: mapped.documentUrl || (hasDoc ? rawDocUrl : undefined),
     };
   } catch (err: any) {
     console.error('Erro ao criar solicitação no Supabase:', err.message);
+    return null;
+  }
+}
+
+export async function createDirectTimeOffSupabase(
+  req: Partial<TimeOffRequest>,
+  managerEmp?: Employee,
+  targetEmp?: Employee
+): Promise<TimeOffRequest | null> {
+  try {
+    let colabId = req.employeeId;
+    if (!isValidUuid(colabId)) {
+      colabId = (await ensureColaboradorUuidSupabase(targetEmp)) || undefined;
+    }
+    if (!colabId || !isValidUuid(colabId)) {
+      console.warn('Não foi possível identificar UUID válido do colaborador para lançamento direto.');
+      return null;
+    }
+
+    const startDate = normalizeIsoDatePart(req.date) || getTodayDateString();
+    const rawEnd = normalizeIsoDatePart(req.endDate) || startDate;
+    const finalEndDate = rawEnd >= startDate ? rawEnd : startDate;
+    const category = resolveTimeOffCategory(req.timeOffType);
+    const daysCount = Math.max(1, calculateInclusiveDays(startDate, finalEndDate));
+    const rawDocUrl = String(req.documentUrl || '').trim();
+    const hasDoc = Boolean(rawDocUrl && rawDocUrl !== 'null' && rawDocUrl !== 'undefined');
+    const cleanReason = String(req.reason || 'Afastamento / Folga registrada pela gestão').trim();
+    const parecer = String(req.managerNotes || 'Lançado e aprovado pelo gestor').trim();
+    const nowIso = new Date().toISOString();
+
+    const fullPayload = {
+      Idf_Colaborador_Solicitante: colabId,
+      Idf_Colaborador_Destino: null,
+      Idf_Turno: null,
+      Tpo_Solicitacao: 'folga',
+      Dta_Solicitada: startDate,
+      Dta_Fim: finalEndDate,
+      Tpo_Folga: category,
+      Num_Dias_Folga: daysCount,
+      Idf_Criado_Por: isValidUuid(managerEmp?.id) ? managerEmp!.id : null,
+      Nme_Documento: hasDoc ? req.documentName || 'Comprovante.pdf' : null,
+      Tpo_Documento: hasDoc ? req.documentType || 'application/pdf' : null,
+      Des_Url_Documento: hasDoc ? rawDocUrl : null,
+      Des_Motivo: cleanReason,
+      Des_Parecer_Gestor: parecer,
+      Tpo_Status_Solicitacao: 'approved',
+      Dta_Cadastro: nowIso,
+      Dta_Atualizacao: nowIso,
+    };
+
+    let { data, error } = await supabase
+      .from('TAB_Solicitacao_Colaborador')
+      .insert(fullPayload)
+      .select()
+      .single();
+
+    if (error && isMissingTimeOffColumnError(error)) {
+      console.warn(
+        '[Solicitacoes] Colunas estendidas ausentes ao lançar folga direta. Execute backend/scripts/15_folgas_periodo_e_tipos.sql.'
+      );
+      const retry = await supabase
+        .from('TAB_Solicitacao_Colaborador')
+        .insert({
+          Idf_Colaborador_Solicitante: colabId,
+          Idf_Colaborador_Destino: null,
+          Idf_Turno: null,
+          Tpo_Solicitacao: 'folga',
+          Dta_Solicitada: startDate,
+          Des_Motivo: encodeLegacyTimeOffMeta(cleanReason, category, finalEndDate),
+          Des_Parecer_Gestor: parecer,
+          Tpo_Status_Solicitacao: 'approved',
+          Dta_Cadastro: nowIso,
+          Dta_Atualizacao: nowIso,
+        })
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
+
+    if (error || !data) {
+      console.error('Erro ao lançar folga direta no Supabase:', error?.message);
+      return null;
+    }
+
+    const mapped = mapSolicitacaoRowToModel(data, targetEmp?.name || req.employeeName || 'Colaborador', targetEmp?.avatar || req.employeeAvatar || '');
+    return {
+      ...mapped,
+      documentName: mapped.documentName || (hasDoc ? req.documentName : undefined),
+      documentType: mapped.documentType || (hasDoc ? req.documentType : undefined),
+      documentUrl: mapped.documentUrl || (hasDoc ? rawDocUrl : undefined),
+    };
+  } catch (err: any) {
+    console.error('Erro ao criar folga direta no Supabase:', err.message);
     return null;
   }
 }
@@ -512,20 +704,72 @@ export async function updateSolicitacaoSupabase(
   try {
     if (!isValidUuid(id)) return true;
 
-    const payload: any = {
-      Dta_Atualizacao: new Date().toISOString()
+    const nowIso = new Date().toISOString();
+    const payload: Record<string, any> = {
+      Dta_Atualizacao: nowIso,
     };
-    if (updates.date) payload.Dta_Solicitada = updates.date;
-    if (updates.reason) payload.Des_Motivo = updates.reason;
+
+    const normStart = updates.date ? normalizeIsoDatePart(updates.date) : '';
+    const normEnd = updates.endDate ? normalizeIsoDatePart(updates.endDate) : '';
+
+    if (normStart) payload.Dta_Solicitada = normStart;
+    if (normEnd) payload.Dta_Fim = normStart && normEnd < normStart ? normStart : normEnd;
+    if (updates.timeOffType) payload.Tpo_Folga = resolveTimeOffCategory(updates.timeOffType);
+    if (normStart || normEnd) {
+      const startForCount = normStart || normEnd;
+      const endForCount = payload.Dta_Fim || startForCount;
+      payload.Num_Dias_Folga = Math.max(1, calculateInclusiveDays(startForCount, endForCount));
+    } else if (updates.daysCount && updates.daysCount >= 1) {
+      payload.Num_Dias_Folga = Math.floor(updates.daysCount);
+    }
+    if (updates.reason !== undefined) payload.Des_Motivo = updates.reason;
     if (updates.type) payload.Tpo_Solicitacao = updates.type === 'swap' ? 'troca' : 'folga';
+    if (updates.status) payload.Tpo_Status_Solicitacao = updates.status;
+    if (updates.managerNotes !== undefined) payload.Des_Parecer_Gestor = updates.managerNotes;
+    if (updates.documentUrl !== undefined) {
+      const cleanDoc = String(updates.documentUrl || '').trim();
+      const hasDoc = Boolean(cleanDoc && cleanDoc !== 'null' && cleanDoc !== 'undefined');
+      payload.Des_Url_Documento = hasDoc ? cleanDoc : null;
+      payload.Nme_Documento = hasDoc ? updates.documentName || 'Comprovante.pdf' : null;
+      payload.Tpo_Documento = hasDoc ? updates.documentType || 'application/pdf' : null;
+    }
     if (updates.targetEmployeeId && isValidUuid(updates.targetEmployeeId)) {
       payload.Idf_Colaborador_Destino = updates.targetEmployeeId;
     }
 
-    const { error } = await supabase
+    let { error } = await supabase
       .from('TAB_Solicitacao_Colaborador')
       .update(payload)
       .eq('Idf_Solicitacao', id);
+
+    if (error && isMissingTimeOffColumnError(error)) {
+      console.warn(
+        '[Solicitacoes] Colunas estendidas ausentes ao atualizar folga. Execute backend/scripts/15_folgas_periodo_e_tipos.sql.'
+      );
+      const legacyPayload: Record<string, any> = {
+        Dta_Atualizacao: nowIso,
+      };
+      if (normStart) legacyPayload.Dta_Solicitada = normStart;
+      if (updates.type) legacyPayload.Tpo_Solicitacao = updates.type === 'swap' ? 'troca' : 'folga';
+      if (updates.status) legacyPayload.Tpo_Status_Solicitacao = updates.status;
+      if (updates.managerNotes !== undefined) legacyPayload.Des_Parecer_Gestor = updates.managerNotes;
+      if (updates.reason !== undefined || updates.timeOffType || normEnd) {
+        const category = resolveTimeOffCategory(updates.timeOffType);
+        legacyPayload.Des_Motivo =
+          updates.type === 'swap'
+            ? String(updates.reason || '')
+            : encodeLegacyTimeOffMeta(String(updates.reason || ''), category, normEnd || normStart);
+      }
+      if (payload.Idf_Colaborador_Destino) {
+        legacyPayload.Idf_Colaborador_Destino = payload.Idf_Colaborador_Destino;
+      }
+
+      const retry = await supabase
+        .from('TAB_Solicitacao_Colaborador')
+        .update(legacyPayload)
+        .eq('Idf_Solicitacao', id);
+      error = retry.error;
+    }
 
     if (error) {
       console.error('Erro ao atualizar dados em TAB_Solicitacao_Colaborador:', error.message);

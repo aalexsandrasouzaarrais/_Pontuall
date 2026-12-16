@@ -395,6 +395,13 @@ pushRoutes.post(
     res.status(200).json({
       ...stats,
       ok: Boolean(stats.configured),
+      ...(stats.configured && stats.attempted === 0
+        ? {
+            reason:
+              stats.reason ||
+              'Nenhuma inscrição Web Push ativa encontrada para o(s) destinatário(s).',
+          }
+        : {}),
     });
   }
 );

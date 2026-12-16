@@ -291,8 +291,41 @@ function registerServiceWorker(): void {
   }
 
   const doRegister = () => {
+    let hadController = Boolean(navigator.serviceWorker.controller);
+    let hasReloadedForUpdate = false;
+
+    if (typeof navigator.serviceWorker.addEventListener === 'function') {
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadController) {
+          hadController = true;
+          return;
+        }
+        if (!hasReloadedForUpdate) {
+          hasReloadedForUpdate = true;
+          window.location.reload();
+        }
+      });
+    }
+
     navigator.serviceWorker
       .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+      .then((registration) => {
+        if (
+          typeof document === 'undefined' ||
+          typeof document.addEventListener !== 'function' ||
+          typeof registration?.update !== 'function'
+        ) {
+          return;
+        }
+        let lastCheckAt = Date.now();
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState !== 'visible') return;
+          const now = Date.now();
+          if (now - lastCheckAt < 60_000) return;
+          lastCheckAt = now;
+          registration.update().catch(() => undefined);
+        });
+      })
       .catch((error) => {
         console.warn('[Pontual PWA] Falha ao registrar Service Worker:', error);
       });

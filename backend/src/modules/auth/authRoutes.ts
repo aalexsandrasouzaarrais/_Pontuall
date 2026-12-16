@@ -353,6 +353,23 @@ authRoutes.get('/me', requireAuth, async (req: Request, res: Response): Promise<
         );
         setSessionCookie(req, res, refreshedToken, SESSION_REMEMBER_TTL_SECONDS, { persistent: true });
       }
+    } else if (authUser.authSource === 'cookie') {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const remainingSec =
+        typeof authUser.exp === 'number'
+          ? Math.max(60, Math.min(SESSION_DEFAULT_TTL_SECONDS, authUser.exp - nowSec))
+          : SESSION_DEFAULT_TTL_SECONDS;
+      refreshedToken = signAuthToken(
+        {
+          sub: usuario.Idf_Colaborador,
+          email: usuario.Eml_Corporativo,
+          perfil: usuario.Tpo_Perfil,
+          isMasterManager: Boolean(usuario.Flg_Gestor_Master),
+          companyId: usuario.Idf_Empresa || null,
+          rememberMe: false,
+        },
+        remainingSec
+      );
     }
 
     res.json({

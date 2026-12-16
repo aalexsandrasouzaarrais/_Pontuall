@@ -480,6 +480,12 @@ export const JustificationModal: React.FC<JustificationModalProps> = ({
               style={{ colorScheme: isLightTheme ? 'light' : 'dark' }}
               required
             />
+            {selectedCategory === 'absence' && (
+              <p className={`text-[11px] mt-1.5 leading-relaxed ${isLightTheme ? 'text-slate-500' : 'text-white/50'}`}>
+                Dica: para afastamentos de vários dias, férias ou licenças (maternidade, paternidade, INSS), utilize a aba{' '}
+                <strong className={isLightTheme ? 'text-[#96183c]' : 'text-[#f89642]'}>Folgas &amp; Licenças</strong>.
+              </p>
+            )}
           </div>
 
           {/* Shift Selection (Optional / Fixed) */}
