@@ -8,6 +8,31 @@
   --pontual-laranja: #F59242;
   --pontual-vinho: #9F243C;
   --pontual-vinho-escuro: #640C1E;
+
+  /* Design Tokens White Label (sincronizados dinamicamente via ThemeContext) */
+  --brand-primary: #9F243C;
+  --brand-primary-dark: #640C1E;
+  --brand-secondary: #1B2021;
+  --brand-accent: #F59242;
+  --brand-bg: #F8FAFC;
+  --brand-surface: #FFFFFF;
+  --brand-on-primary: #FFFFFF;
+  --brand-font: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+/* Aplicação dinâmica de tipografia e destaques White Label sem sobrescrever cores semânticas de status */
+html[data-brand-custom="true"],
+html[data-brand-custom="true"] body {
+  font-family: var(--brand-font);
+}
+
+html[data-brand-custom="true"].light body {
+  background-color: var(--brand-bg);
+}
+
+html[data-brand-custom="true"] ::selection {
+  background-color: var(--brand-primary);
+  color: var(--brand-on-primary);
 }
 
 /* Componentes que utilizavam a identidade verde/roxa recebem a nova paleta,

@@ -157,7 +157,21 @@ import {
   Edit2,
   Trash2
 } from 'lucide-react';
-import { ThemeProvider, useTheme } from '@/shared/context/ThemeContext';
+import { ThemeProvider, useTheme, type BrandRuntimeState } from '@/shared/context/ThemeContext';
+import { AppearanceBrandingPanel } from '@/modules/branding/components/AppearanceBrandingPanel';
+import { type CompanyBrandingConfig } from '@/modules/branding/types/branding';
+import {
+  DEFAULT_PONTUAL_BRANDING,
+  buildBrandingCssVariables,
+  getFontOption,
+  isDefaultPontualBranding,
+  sanitizeBrandingConfig,
+} from '@/modules/branding/domain/brandingDomain';
+import {
+  fetchCompanyBrandingSupabase,
+  loadCachedCompanyBranding,
+  resetCompanyBrandingSupabase,
+} from '@/modules/branding/services/brandingService';
 import { showPolishedToast, PolishedToaster, type RimVariant } from '@/components/ui/halo-toast';
 import { safeStorage } from '@/shared/utils/safeStorage';
 import { isRunningAsInstalledPwa } from '@/lib/pwa';
@@ -165,8 +179,24 @@ import { PwaInstallBanner } from '@/shared/components/PwaInstallBanner';
 import logoWideDark from './assets/logo-pontual-wide-dark.png';
 import logoWideLight from './assets/logo-pontual-wide.png';
 
+function toBrandRuntimeState(config: CompanyBrandingConfig): BrandRuntimeState {
+  const safe = sanitizeBrandingConfig(config);
+  const font = getFontOption(safe.fontFamily);
+  return {
+    appName: safe.appName,
+    logoLightUrl: safe.logoLightUrl,
+    logoDarkUrl: safe.logoDarkUrl,
+    faviconUrl: safe.faviconUrl,
+    fontFamily: font.stack,
+    googleFontQuery: font.googleFontQuery,
+    cssVariablesLight: buildBrandingCssVariables(safe, 'light'),
+    cssVariablesDark: buildBrandingCssVariables(safe, 'dark'),
+    isCustom: !isDefaultPontualBranding(safe),
+  };
+}
+
 function AppContent() {
-  const { theme, isDark, toggleTheme } = useTheme();
+  const { theme, isDark, toggleTheme, branding, setBranding, clearBranding } = useTheme();
   const [headerLogoError, setHeaderLogoError] = useState(false);
   
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
@@ -352,6 +382,50 @@ function AppContent() {
     };
   });
   const [shifts, setShifts] = useState<Shift[]>([]);
+  const [companyBranding, setCompanyBranding] = useState<CompanyBrandingConfig>(() =>
+    loadCachedCompanyBranding(activeEmployee?.companyId) || { ...DEFAULT_PONTUAL_BRANDING }
+  );
+
+  // Sincronização White Label por empresa (cache imediato anti-FOUC + banco de dados)
+  useEffect(() => {
+    if (!isAuthenticated) {
+      clearBranding();
+      return;
+    }
+
+    const companyId = activeEmployee?.companyId || 'default';
+    const cached = loadCachedCompanyBranding(companyId);
+    if (cached) {
+      setCompanyBranding(cached);
+      setBranding(toBrandRuntimeState(cached));
+    } else {
+      const fallback = sanitizeBrandingConfig(DEFAULT_PONTUAL_BRANDING, companyId);
+      setCompanyBranding(fallback);
+      setBranding(toBrandRuntimeState(fallback));
+    }
+
+    let cancelled = false;
+    if (activeEmployee?.companyId) {
+      fetchCompanyBrandingSupabase(activeEmployee.companyId).then((remote) => {
+        if (cancelled || !remote) return;
+        setCompanyBranding(remote);
+        setBranding(toBrandRuntimeState(remote));
+      });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, activeEmployee?.companyId, setBranding, clearBranding]);
+
+  const customHeaderLogo = !isDark
+    ? branding?.logoLightUrl || branding?.logoDarkUrl || null
+    : branding?.logoDarkUrl || branding?.logoLightUrl || null;
+  const brandHeaderName = branding?.appName?.trim() || 'Pontual';
+
+  useEffect(() => {
+    setHeaderLogoError(false);
+  }, [customHeaderLogo, isDark]);
   const [requests, setRequests] = useState<TimeOffRequest[]>([]);
   const [justifications, setJustifications] = useState<AbsenceJustification[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -2479,14 +2553,14 @@ function AppContent() {
         >
           {!headerLogoError ? (
             <img
-              src={!isDark ? logoWideDark : logoWideLight}
-              alt="Pontual"
-              className="h-6 sm:h-7 w-auto object-contain select-none"
+              src={customHeaderLogo || (!isDark ? logoWideDark : logoWideLight)}
+              alt={brandHeaderName}
+              className="h-6 sm:h-7 w-auto max-w-[160px] object-contain select-none"
               onError={() => setHeaderLogoError(true)}
             />
           ) : (
             <span className={`${!isDark ? 'text-slate-900' : 'text-white'} font-extrabold text-sm tracking-tight`}>
-              Pontual
+              {brandHeaderName}
             </span>
           )}
         </button>
@@ -3507,12 +3581,47 @@ function AppContent() {
 
       <ProfileEditModal
         isOpen={isProfileModalOpen}
-        onClose={() => setIsProfileModalOpen(false)}
+        onClose={() => {
+          setIsProfileModalOpen(false);
+          // Reverte qualquer pré-visualização não salva para a configuração persistida da empresa
+          setBranding(toBrandRuntimeState(companyBranding));
+        }}
         currentUser={activeEmployee}
         employees={employees}
         onUpdateAvatar={handleUpdateAvatar}
         onLogout={handleLogout}
         theme={theme}
+        appearancePanel={
+          <AppearanceBrandingPanel
+            currentUser={activeEmployee}
+            initialConfig={companyBranding}
+            onPreviewConfig={(previewCfg) => {
+              setBranding(toBrandRuntimeState(previewCfg));
+            }}
+            onSavedConfig={(savedCfg, warning) => {
+              setCompanyBranding(savedCfg);
+              setBranding(toBrandRuntimeState(savedCfg));
+              showPolishedToast({
+                title: 'Personalização salva com sucesso!',
+                description:
+                  warning ||
+                  `Identidade visual de "${savedCfg.appName || 'Pontual'}" aplicada para a empresa.`,
+                rimVariant: warning ? 'default' : 'success',
+              });
+            }}
+            onResetConfig={async () => {
+              const companyId = activeEmployee?.companyId || 'default';
+              const resetRes = await resetCompanyBrandingSupabase(companyId);
+              setCompanyBranding(resetRes.config);
+              setBranding(toBrandRuntimeState(resetRes.config));
+              showPolishedToast({
+                title: 'Tema padrão da Pontual restaurado com sucesso',
+                description: 'Cores, logotipo, ícone e tipografia voltaram ao padrão original.',
+                rimVariant: 'success',
+              });
+            }}
+          />
+        }
       />
 
       {/* Halo Toaster */}

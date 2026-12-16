@@ -16,7 +16,8 @@ import {
   Briefcase, 
   Sparkles,
   ChevronRight,
-  LogOut
+  LogOut,
+  Palette
 } from 'lucide-react';
 import { validateUploadFile, validateUploadMagicBytes } from '@/shared/utils/security';
 import { Employee } from '@/types';
@@ -32,6 +33,7 @@ interface ProfileEditModalProps {
   onUpdateAvatar: (newAvatarUrl: string) => void;
   onLogout?: () => void;
   theme?: 'light' | 'dark';
+  appearancePanel?: React.ReactNode;
 }
 
 export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({
@@ -42,10 +44,12 @@ export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({
   onUpdateAvatar,
   onLogout,
   theme = 'dark',
+  appearancePanel,
 }) => {
   const isDark = theme !== 'light';
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const [activeTab, setActiveTab] = useState<'profile' | 'appearance'>('profile');
   const [previewUrl, setPreviewUrl] = useState<string>(currentUser.avatar);
   const [customUrl, setCustomUrl] = useState<string>('');
   const [isSaving, setIsSaving] = useState(false);
@@ -94,6 +98,7 @@ export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({
   // Sincroniza quando abrir
   React.useEffect(() => {
     if (isOpen) {
+      setActiveTab('profile');
       setPreviewUrl(currentUser.avatar);
       setCustomUrl('');
       setSuccessMessage(null);
@@ -231,15 +236,58 @@ export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({
           </button>
         </div>
 
+        {/* Abas do Modal: Meus Dados | Aparência e Tema */}
+        {appearancePanel && (
+          <div
+            className={`px-6 pt-3 pb-2 flex items-center gap-2 border-b shrink-0 ${
+              isDark ? 'border-white/10 bg-black/15' : 'border-slate-200 bg-slate-50/80'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => setActiveTab('profile')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                activeTab === 'profile'
+                  ? isDark
+                    ? 'bg-white/12 text-white shadow-xs'
+                    : 'bg-white text-slate-900 shadow-xs border border-slate-200'
+                  : isDark
+                  ? 'text-slate-400 hover:text-white'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <User className="w-3.5 h-3.5" />
+              <span>Meus Dados</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('appearance')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                activeTab === 'appearance'
+                  ? isDark
+                    ? 'bg-white/12 text-white shadow-xs'
+                    : 'bg-white text-slate-900 shadow-xs border border-slate-200'
+                  : isDark
+                  ? 'text-slate-400 hover:text-white'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Palette className="w-3.5 h-3.5" />
+              <span>Aparência & Marca</span>
+            </button>
+          </div>
+        )}
+
         {/* Feedback Banners */}
-        {errorMessage && (
+        {activeTab === 'profile' && errorMessage && (
           <div className="mx-6 mt-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 flex items-center gap-2.5 text-xs text-rose-500 animate-in fade-in duration-150 shrink-0">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{errorMessage}</span>
           </div>
         )}
 
-        {successMessage && (
+        {activeTab === 'profile' && successMessage && (
           <div className="mx-6 mt-4 p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/40 flex items-center gap-2.5 text-xs text-emerald-400 font-semibold animate-in fade-in duration-150 shrink-0">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>{successMessage}</span>
@@ -248,6 +296,10 @@ export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({
 
         {/* Scrollable Content */}
         <div className="p-5 sm:p-6 space-y-6 overflow-y-auto flex-1">
+          {activeTab === 'appearance' && appearancePanel ? (
+            appearancePanel
+          ) : (
+            <>
 
           {/* 1. Card Superior: Identificação e Foto do Colaborador */}
           <div
@@ -713,6 +765,8 @@ export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({
               </div>
             </div>
           </div>
+            </>
+          )}
 
         </div>
 

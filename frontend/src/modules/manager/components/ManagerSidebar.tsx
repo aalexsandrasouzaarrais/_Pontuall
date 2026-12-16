@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   CheckCircle2,
   FileText,
@@ -14,6 +14,7 @@ import {
   BarChart3,
   GraduationCap,
 } from 'lucide-react';
+import { useTheme } from '@/shared/context/ThemeContext';
 import logoPainel from '@/assets/logo-painel.png';
 import logoColaboradorLight from '@/assets/logo-colaborador-light.png';
 
@@ -68,6 +69,16 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
 }) => {
   const isLightTheme = theme === 'light';
   const [logoError, setLogoError] = useState(false);
+  const { branding } = useTheme();
+  const brandAppName = branding?.appName?.trim() || 'Pontual';
+  const customLogoExpanded = isLightTheme
+    ? branding?.logoLightUrl || branding?.logoDarkUrl || null
+    : branding?.logoDarkUrl || branding?.logoLightUrl || null;
+  const customLogoCollapsed = branding?.faviconUrl || customLogoExpanded;
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [customLogoExpanded, customLogoCollapsed, isLightTheme]);
 
   const navItems: SidebarItem[] = [
     {
@@ -276,14 +287,16 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
         <div className="w-[60px] min-w-[60px] h-[70px] flex items-center justify-center flex-shrink-0">
           {!logoError ? (
             <img
-              src={isLightTheme ? logoColaboradorLight : logoPainel}
-              alt="Logo Pontual"
-              className={`w-10 h-10 object-contain select-none transition-transform ${isLightTheme ? 'scale-[1.6]' : 'scale-100'}`}
+              src={(isActuallyCollapsed ? customLogoCollapsed : customLogoExpanded) || (isLightTheme ? logoColaboradorLight : logoPainel)}
+              alt={`Logo ${brandAppName}`}
+              className={`w-10 h-10 object-contain select-none transition-transform ${
+                !(isActuallyCollapsed ? customLogoCollapsed : customLogoExpanded) && isLightTheme ? 'scale-[1.6]' : 'scale-100'
+              }`}
               onError={() => setLogoError(true)}
             />
           ) : (
             <div className="w-9 h-9 rounded-[10px] bg-gradient-to-br from-[#96183C] to-[#F89847] flex items-center justify-center text-white font-black text-base select-none">
-              P
+              {brandAppName.slice(0, 1).toUpperCase()}
             </div>
           )}
         </div>
@@ -293,8 +306,8 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
             isActuallyCollapsed ? 'opacity-0 -translate-x-2 pointer-events-none max-w-0' : 'opacity-100 translate-x-0'
           }`}
         >
-          <span className={`font-extrabold text-sm tracking-tight leading-tight ${isLightTheme ? 'text-slate-900' : 'text-white'}`}>
-            Pontual
+          <span className={`font-extrabold text-sm tracking-tight leading-tight truncate ${isLightTheme ? 'text-slate-900' : 'text-white'}`}>
+            {brandAppName}
           </span>
           <span className="text-[9px] font-bold text-[#F89847] uppercase tracking-wider">
             {currentUser?.isRh || currentUser?.roleType === 'rh' ? 'RH & ADMINISTRAÇÃO GERAL' : 'VISÃO DO GESTOR'}

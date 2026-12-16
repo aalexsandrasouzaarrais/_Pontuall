@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   Clock,
   CalendarDays,
@@ -12,6 +12,7 @@ import {
   GraduationCap,
 } from "lucide-react";
 import { Employee, NotificationItem } from '@/types';
+import { useTheme } from '@/shared/context/ThemeContext';
 import logoColaborador from '@/assets/logo-colaborador.png';
 import logoColaboradorLight from '@/assets/logo-colaborador-light.png';
 
@@ -65,6 +66,16 @@ export const EmployeeSidebar: React.FC<EmployeeSidebarProps> = ({
 }) => {
   const unreadCount = notifications.filter((n) => !n.read).length;
   const [logoError, setLogoError] = useState(false);
+  const { branding } = useTheme();
+  const brandAppName = branding?.appName?.trim() || 'Pontual';
+  const customLogoExpanded = isLightTheme
+    ? branding?.logoLightUrl || branding?.logoDarkUrl || null
+    : branding?.logoDarkUrl || branding?.logoLightUrl || null;
+  const customLogoCollapsed = branding?.faviconUrl || customLogoExpanded;
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [customLogoExpanded, customLogoCollapsed, isLightTheme]);
 
   const isPj = activeEmployee.contractType === 'PJ';
 
@@ -290,16 +301,16 @@ export const EmployeeSidebar: React.FC<EmployeeSidebarProps> = ({
   <div className="w-[60px] min-w-[60px] h-[70px] flex items-center justify-center flex-shrink-0">
     {!logoError ? (
       <img
-        src={isLightTheme ? logoColaboradorLight : logoColaborador}
-        alt="Logo Pontual"
+        src={(isActuallyCollapsed ? customLogoCollapsed : customLogoExpanded) || (isLightTheme ? logoColaboradorLight : logoColaborador)}
+        alt={`Logo ${brandAppName}`}
         className={`w-10 h-10 object-contain select-none transition-transform ${
-          isLightTheme ? "scale-[1.6]" : "scale-100"
+          !(isActuallyCollapsed ? customLogoCollapsed : customLogoExpanded) && isLightTheme ? "scale-[1.6]" : "scale-100"
         }`}
         onError={() => setLogoError(true)}
       />
     ) : (
       <div className="w-9 h-9 rounded-[10px] bg-gradient-to-br from-[#96183C] to-[#F89847] flex items-center justify-center text-white font-black text-base select-none">
-        P
+        {brandAppName.slice(0, 1).toUpperCase()}
       </div>
     )}
   </div>
@@ -313,11 +324,11 @@ export const EmployeeSidebar: React.FC<EmployeeSidebarProps> = ({
     }`}
   >
     <span
-      className={`font-extrabold text-sm tracking-tight leading-tight ${
+      className={`font-extrabold text-sm tracking-tight leading-tight truncate ${
         isLightTheme ? "text-slate-900" : "text-white"
       }`}
     >
-      Pontual
+      {brandAppName}
     </span>
 
     <span className="text-[9px] font-bold text-[#F89847] uppercase tracking-wider">
