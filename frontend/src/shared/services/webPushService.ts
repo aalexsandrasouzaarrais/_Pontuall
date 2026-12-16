@@ -804,6 +804,9 @@ export async function showPwaNotificationOrFallback(
   const title = String(params.title || 'Pontual — Notificação').slice(0, 140);
   const body = String(params.body || '').slice(0, 400);
   const tag = String(params.tag || 'pontual-training').slice(0, 80);
+  const isAndroid =
+    typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent || '');
+  const notificationIcon = isAndroid ? '/icons/push-icon-transparent.png' : '/icons/pwa-192x192.png';
 
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     try {
@@ -811,7 +814,7 @@ export async function showPwaNotificationOrFallback(
       if (registration && typeof registration.showNotification === 'function') {
         await registration.showNotification(title, {
           body,
-          icon: '/icons/pwa-192x192.png',
+          icon: notificationIcon,
           badge: '/icons/push-badge-bell-96.png',
           tag,
           requireInteraction: Boolean(params.requireInteraction),
@@ -830,6 +833,7 @@ export async function showPwaNotificationOrFallback(
           payload: {
             title,
             body,
+            icon: notificationIcon,
             tag,
             url: safeUrl,
             requireInteraction: Boolean(params.requireInteraction),
@@ -848,7 +852,7 @@ export async function showPwaNotificationOrFallback(
     if (typeof Notification !== 'undefined') {
       new Notification(title, {
         body,
-        icon: '/icons/pwa-192x192.png',
+        icon: notificationIcon,
         tag,
         requireInteraction: Boolean(params.requireInteraction),
       });
