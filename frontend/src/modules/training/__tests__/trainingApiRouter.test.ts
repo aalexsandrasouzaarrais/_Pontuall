@@ -233,6 +233,21 @@ describe('Vercel Hobby Limit & Router Único (/api/training/*)', () => {
     expect(buf[25]).toBe(6);
   });
 
+  it('mantém push-icon-transparent.png 96x96 RGBA em precache e resolveNotificationIcon no sw.js', () => {
+    const iconPath = path.resolve(FRONTEND_ROOT, 'public/icons/push-icon-transparent.png');
+    expect(fs.existsSync(iconPath)).toBe(true);
+    const buf = fs.readFileSync(iconPath);
+    expect(Array.from(buf.subarray(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+    expect(buf.subarray(12, 16).toString('ascii')).toBe('IHDR');
+    expect(buf.readUInt32BE(16)).toBe(96);
+    expect(buf.readUInt32BE(20)).toBe(96);
+    expect(buf[25]).toBe(6);
+
+    const swSource = fs.readFileSync(path.resolve(FRONTEND_ROOT, 'public/sw.js'), 'utf8');
+    expect(swSource).toContain("'/icons/push-icon-transparent.png'");
+    expect(swSource).toContain('resolveNotificationIcon');
+  });
+
   it('trata excludeSelf e broadcastCompany com segurança multi-tenant em POST /api/push/send', async () => {
     const callerId = '11111111-1111-4111-8111-111111111111';
     const tokenWithCompany = signHs256Jwt({
