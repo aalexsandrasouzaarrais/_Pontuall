@@ -37,6 +37,7 @@ html[data-brand-custom="true"] ::selection {
 }
 
 /* 1. Fundos principais (Background) — Claro e Escuro (Calendário, Chat, Páginas, Banners) */
+html[data-brand-custom="true"] .orbit-calendar,
 html[data-brand-custom="true"].light [class*="bg-[#f8fafc]" i],
 html[data-brand-custom="true"].light [class*="bg-[#fffdf8]" i],
 html[data-brand-custom="true"].light [class*="bg-[#f4f5f8]" i],
@@ -91,26 +92,43 @@ html[data-brand-custom="true"].light [class*="bg-white/95"] {
   background-color: color-mix(in srgb, var(--brand-surface) 95%, transparent) !important;
 }
 
-/* 3. Cor Primária (botões, badges, dia ativo do calendário, +1 escala, Todos 45, bolhas de chat) */
-html[data-brand-custom="true"] [class*="bg-[#96183c]" i]:not([class*="/"]),
-html[data-brand-custom="true"] [class*="bg-[#9f243c]" i]:not([class*="/"]),
-html[data-brand-custom="true"] [class*="bg-[#640c1e]" i]:not([class*="/"]),
-html[data-brand-custom="true"] [class*="bg-[#7d1331]" i]:not([class*="/"]),
-html[data-brand-custom="true"] [class*="bg-[#881d32]" i]:not([class*="/"]),
-html[data-brand-custom="true"] [class*="bg-[#801433]" i]:not([class*="/"]),
-html[data-brand-custom="true"] [class*="bg-[#7a1428]" i]:not([class*="/"]),
-html[data-brand-custom="true"] [class*="bg-[#5b0d23]" i]:not([class*="/"]),
-html[data-brand-custom="true"] [class*="bg-[#5a1120]" i]:not([class*="/"]),
-html[data-brand-custom="true"] [class*="bg-[#4a0e19]" i]:not([class*="/"]),
-html[data-brand-custom="true"] [class*="bg-[#4a091b]" i]:not([class*="/"]),
-html[data-brand-custom="true"] [class*="bg-[#b01f46]" i]:not([class*="/"]),
-html[data-brand-custom="true"] [class*="bg-[#e90045]" i]:not([class*="/"]),
+/* 3. Cor Primária (botões, badges, dia ativo do calendário, +1 escala, Todos 45, Faltas & Presenças, Novo Treinamento, Turmas & Vagas) */
+html[data-brand-custom="true"] [class*="bg-[#96183c]" i]:not([class*="bg-[#96183c]/" i]),
+html[data-brand-custom="true"] [class*="bg-[#9f243c]" i]:not([class*="bg-[#9f243c]/" i]),
+html[data-brand-custom="true"] [class*="bg-[#640c1e]" i]:not([class*="bg-[#640c1e]/" i]),
+html[data-brand-custom="true"] [class*="bg-[#7d1331]" i]:not([class*="bg-[#7d1331]/" i]),
+html[data-brand-custom="true"] [class*="bg-[#881d32]" i]:not([class*="bg-[#881d32]/" i]),
+html[data-brand-custom="true"] [class*="bg-[#801433]" i]:not([class*="bg-[#801433]/" i]),
+html[data-brand-custom="true"] [class*="bg-[#7a1428]" i]:not([class*="bg-[#7a1428]/" i]),
+html[data-brand-custom="true"] [class*="bg-[#5b0d23]" i]:not([class*="bg-[#5b0d23]/" i]),
+html[data-brand-custom="true"] [class*="bg-[#5a1120]" i]:not([class*="bg-[#5a1120]/" i]),
+html[data-brand-custom="true"] [class*="bg-[#4a0e19]" i]:not([class*="bg-[#4a0e19]/" i]),
+html[data-brand-custom="true"] [class*="bg-[#4a091b]" i]:not([class*="bg-[#4a091b]/" i]),
+html[data-brand-custom="true"] [class*="bg-[#b01f46]" i]:not([class*="bg-[#b01f46]/" i]),
+html[data-brand-custom="true"] [class*="bg-[#e90045]" i]:not([class*="bg-[#e90045]/" i]),
 html[data-brand-custom="true"] [style*="background-color: rgb(176, 31, 70)" i],
 html[data-brand-custom="true"] [style*="background-color: rgb(150, 24, 60)" i],
 html[data-brand-custom="true"] [style*="background-color: rgb(159, 36, 60)" i],
 html[data-brand-custom="true"] [style*="background-color: rgb(100, 12, 30)" i] {
   background-color: var(--brand-primary) !important;
   color: var(--brand-on-primary) !important;
+}
+
+/* Barra lateral e badge de Tarefas/Lembretes (ATIVIDADE) acompanhando a cor do tema */
+html[data-brand-custom="true"] [style*="background-color: rgb(192, 84, 26)" i],
+html[data-brand-custom="true"] [style*="background: rgb(192, 84, 26)" i] {
+  background-color: var(--brand-primary) !important;
+  background: var(--brand-primary) !important;
+}
+
+html[data-brand-custom="true"] [style*="rgba(192, 84, 26" i] {
+  background-color: color-mix(in srgb, var(--brand-primary) 16%, transparent) !important;
+  border-color: color-mix(in srgb, var(--brand-primary) 35%, transparent) !important;
+  color: color-mix(in srgb, var(--brand-primary) 75%, white) !important;
+}
+
+html[data-brand-custom="true"].light [style*="rgba(192, 84, 26" i] {
+  color: var(--brand-primary) !important;
 }
 
 html[data-brand-custom="true"] [class*="bg-[#96183c]/" i],
@@ -153,9 +171,9 @@ html[data-brand-custom="true"] [class*="ring-[#96183c]" i] {
 }
 
 /* 4. Cor de Destaque / Accent (laranja/creme Pontual -> accent do tema escolhido) */
-html[data-brand-custom="true"] [class*="bg-[#f89847]" i]:not([class*="/"]),
-html[data-brand-custom="true"] [class*="bg-[#f59242]" i]:not([class*="/"]),
-html[data-brand-custom="true"] [class*="bg-[#ff601f]" i]:not([class*="/"]) {
+html[data-brand-custom="true"] [class*="bg-[#f89847]" i]:not([class*="bg-[#f89847]/" i]),
+html[data-brand-custom="true"] [class*="bg-[#f59242]" i]:not([class*="bg-[#f59242]/" i]),
+html[data-brand-custom="true"] [class*="bg-[#ff601f]" i]:not([class*="bg-[#ff601f]/" i]) {
   background-color: var(--brand-accent) !important;
 }
 
@@ -217,23 +235,25 @@ html[data-brand-custom="true"] [style*="linear-gradient" i][style*="#f89847" i]:
   box-shadow: 0 4px 16px color-mix(in srgb, var(--brand-primary) 35%, transparent) !important;
 }
 
-/* 6. Títulos de banners com texto em gradiente (ex.: "Gestão de Colaboradores", "Central de Treinamentos", "Planilhas PJ", "Presenças") */
+/* 6. Títulos de banners com texto em gradiente (sobrescreve shorthand background inline) */
 html[data-brand-custom="true"] .bg-clip-text[style*="linear-gradient" i],
 html[data-brand-custom="true"] [style*="background-clip: text" i][style*="linear-gradient" i],
 html[data-brand-custom="true"] [style*="-webkit-background-clip: text" i][style*="linear-gradient" i],
 html[data-brand-custom="true"] [style*="rgb(249, 222, 151)" i][style*="linear-gradient" i] {
-  background-image: linear-gradient(90deg, var(--brand-primary), var(--brand-accent)) !important;
+  background: linear-gradient(90deg, var(--brand-primary), var(--brand-accent)) !important;
   -webkit-background-clip: text !important;
   background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
 }
 
 html[data-brand-custom="true"].dark .bg-clip-text[style*="linear-gradient" i],
 html[data-brand-custom="true"].dark [style*="background-clip: text" i][style*="linear-gradient" i],
 html[data-brand-custom="true"].dark [style*="-webkit-background-clip: text" i][style*="linear-gradient" i],
 html[data-brand-custom="true"].dark [style*="rgb(249, 222, 151)" i][style*="linear-gradient" i] {
-  background-image: linear-gradient(90deg, color-mix(in srgb, var(--brand-accent) 90%, white), color-mix(in srgb, var(--brand-primary) 75%, white)) !important;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--brand-accent) 92%, white), var(--brand-primary)) !important;
   -webkit-background-clip: text !important;
   background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
 }
 
 /* 7. Glows radiais de fundo em banners (Chrome serializa rgba(...) exatamente assim) */

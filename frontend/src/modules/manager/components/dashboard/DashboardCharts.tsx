@@ -24,6 +24,33 @@ import {
   WeekdayPatternItem,
 } from '@/shared/utils/attendanceAnalytics';
 import { formatMinutesToHoursString } from '@/shared/utils/dateUtils';
+import { useTheme } from '@/shared/context/ThemeContext';
+
+function useChartBrandPalette() {
+  const { branding } = useTheme();
+  if (!branding?.isCustom) {
+    return {
+      isCustom: false,
+      absent: '#e11d48',
+      justified: '#38bdf8',
+      late: '#F59242',
+      present: '#10b981',
+      pending: '#64748b',
+    };
+  }
+  const primary = branding.cssVariablesLight['--brand-primary'] || '#e11d48';
+  const accent = branding.cssVariablesLight['--brand-accent'] || '#F59242';
+  const secondary = branding.cssVariablesLight['--brand-secondary'] || '#38bdf8';
+  const primaryDark = branding.cssVariablesLight['--brand-primary-dark'] || primary;
+  return {
+    isCustom: true,
+    absent: primary,
+    late: accent,
+    justified: secondary !== primary ? secondary : '#38bdf8',
+    present: '#10b981',
+    pending: primaryDark !== primary ? primaryDark : '#64748b',
+  };
+}
 
 interface CustomTooltipProps {
   active?: boolean;
@@ -167,6 +194,7 @@ export const AbsencesTimelineChart: React.FC<{
   data: TimelinePoint[];
   isDark: boolean;
 }> = ({ data, isDark }) => {
+  const chartColors = useChartBrandPalette();
   const hasAnyValues = data.some((d) => d.absent > 0 || d.justified > 0 || d.late > 0 || d.present > 0);
   const gridColor = isDark ? 'rgba(255,255,255,0.06)' : '#e2e8f0';
   const tickColor = isDark ? '#94a3b8' : '#64748b';
@@ -204,21 +232,21 @@ export const AbsencesTimelineChart: React.FC<{
                 dataKey="absent"
                 name="Falta Injustificada"
                 stackId="occ"
-                fill="#e11d48"
+                fill={chartColors.absent}
                 radius={[0, 0, 0, 0]}
               />
               <Bar
                 dataKey="justified"
                 name="Atestado / Abono"
                 stackId="occ"
-                fill="#38bdf8"
+                fill={chartColors.justified}
                 radius={[0, 0, 0, 0]}
               />
               <Bar
                 dataKey="late"
                 name="Atraso"
                 stackId="occ"
-                fill="#F59242"
+                fill={chartColors.late}
                 radius={[4, 4, 0, 0]}
               />
             </BarChart>
@@ -237,6 +265,15 @@ export const AttendanceDonutChart: React.FC<{
   onSelectFocus: (focus: OccurrenceFocus) => void;
   isDark: boolean;
 }> = ({ data, kpis, activeFocus, onSelectFocus, isDark }) => {
+  const chartColors = useChartBrandPalette();
+  const resolveSliceColor = (item: StatusDistributionItem) => {
+    if (!chartColors.isCustom) return item.color;
+    if (item.focusKey === 'absent') return chartColors.absent;
+    if (item.focusKey === 'late') return chartColors.late;
+    if (item.focusKey === 'justified') return chartColors.justified;
+    if (item.name.toLowerCase().includes('presente')) return chartColors.present;
+    return chartColors.pending;
+  };
   const attendancePct =
     kpis.evaluatedShifts > 0
       ? Math.round(((kpis.presentCount + kpis.lateCount) / kpis.evaluatedShifts) * 100)
@@ -285,7 +322,7 @@ export const AttendanceDonutChart: React.FC<{
                     return (
                       <Cell
                         key={idx}
-                        fill={item.color}
+                        fill={resolveSliceColor(item)}
                         fillOpacity={dimmed ? 0.35 : 1}
                         stroke={isDark ? '#15161b' : '#ffffff'}
                         strokeWidth={2}
@@ -338,7 +375,7 @@ export const AttendanceDonutChart: React.FC<{
                   <span className="flex items-center gap-2 min-w-0">
                     <span
                       className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: item.color }}
+                      style={{ backgroundColor: resolveSliceColor(item) }}
                     />
                     <span className="truncate font-medium">{item.name}</span>
                   </span>
@@ -360,6 +397,7 @@ export const DepartmentAbsenteeismChart: React.FC<{
   onSelectDepartment: (dept: string) => void;
   isDark: boolean;
 }> = ({ data, selectedDepartment, onSelectDepartment, isDark }) => {
+  const chartColors = useChartBrandPalette();
   const chartData = data.slice(0, 8);
   const gridColor = isDark ? 'rgba(255,255,255,0.06)' : '#e2e8f0';
   const tickColor = isDark ? '#94a3b8' : '#64748b';
@@ -403,7 +441,7 @@ export const DepartmentAbsenteeismChart: React.FC<{
                 dataKey="absentCount"
                 name="Falta Injustificada"
                 stackId="dept"
-                fill="#e11d48"
+                fill={chartColors.absent}
                 className="cursor-pointer"
                 onClick={(entry: any) => {
                   const deptName = entry?.payload?.dept ?? entry?.dept;
@@ -416,7 +454,7 @@ export const DepartmentAbsenteeismChart: React.FC<{
                 dataKey="justifiedCount"
                 name="Atestado / Abono"
                 stackId="dept"
-                fill="#38bdf8"
+                fill={chartColors.justified}
                 radius={[0, 4, 4, 0]}
                 className="cursor-pointer"
                 onClick={(entry: any) => {
@@ -439,6 +477,7 @@ export const WeekdayPatternChart: React.FC<{
   data: WeekdayPatternItem[];
   isDark: boolean;
 }> = ({ data, isDark }) => {
+  const chartColors = useChartBrandPalette();
   const hasIssues = data.some((d) => d.totalIssues > 0);
   const gridColor = isDark ? 'rgba(255,255,255,0.06)' : '#e2e8f0';
   const tickColor = isDark ? '#94a3b8' : '#64748b';
@@ -471,9 +510,9 @@ export const WeekdayPatternChart: React.FC<{
               />
               <Tooltip content={<ChartTooltipCard isDark={isDark} />} />
               <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '8px' }} />
-              <Bar dataKey="absent" name="Faltas Injustificadas" fill="#e11d48" radius={[4, 4, 0, 0]} />
-              <Bar dataKey="justified" name="Atestados" fill="#38bdf8" radius={[4, 4, 0, 0]} />
-              <Bar dataKey="late" name="Atrasos" fill="#F59242" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="absent" name="Faltas Injustificadas" fill={chartColors.absent} radius={[4, 4, 0, 0]} />
+              <Bar dataKey="justified" name="Atestados" fill={chartColors.justified} radius={[4, 4, 0, 0]} />
+              <Bar dataKey="late" name="Atrasos" fill={chartColors.late} radius={[4, 4, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>
