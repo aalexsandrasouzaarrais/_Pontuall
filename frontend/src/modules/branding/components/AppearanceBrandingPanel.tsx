@@ -232,8 +232,8 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
     <div className="space-y-5">
       {/* Cabeçalho do Card Principal */}
       <div
-        className={`rounded-2xl border p-4 sm:p-5 space-y-5 ${
-          isDark ? 'bg-white/[0.03] border-white/10' : 'bg-slate-50/70 border-slate-200'
+        className={`rounded-2xl border p-5 sm:p-6 space-y-5 ${
+          isDark ? 'bg-[#15161b] border-white/10' : 'bg-white border-slate-200 shadow-xs'
         }`}
       >
         <div className="flex flex-wrap items-center justify-between gap-3">

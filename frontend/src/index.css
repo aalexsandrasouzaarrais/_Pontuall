@@ -23,8 +23,12 @@
 /* Aplicação dinâmica de tipografia e destaques White Label sem sobrescrever cores semânticas de status */
 html[data-brand-custom="true"],
 html[data-brand-custom="true"] body {
-  font-family: var(--brand-font);
+  font-family: var(--brand-font) !important;
   background-color: var(--brand-bg);
+}
+
+html[data-brand-custom="true"] :where(h1, h2, h3, h4, h5, h6, p, span, a, button, input, select, textarea, label, th, td):not(.font-mono) {
+  font-family: var(--brand-font);
 }
 
 html[data-brand-custom="true"] ::selection {
@@ -32,27 +36,37 @@ html[data-brand-custom="true"] ::selection {
   color: var(--brand-on-primary);
 }
 
-/* 1. Fundos principais (Background) — Claro e Escuro */
+/* 1. Fundos principais (Background) — Claro e Escuro (Calendário, Chat, Páginas, Banners) */
 html[data-brand-custom="true"].light [class*="bg-[#f8fafc]" i],
 html[data-brand-custom="true"].light [class*="bg-[#fffdf8]" i],
 html[data-brand-custom="true"].dark [class*="bg-[#0b0b0e]" i],
 html[data-brand-custom="true"].dark [class*="bg-[#0b0c10]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#0b0d13]" i],
 html[data-brand-custom="true"].dark [class*="bg-[#0e0f12]" i],
 html[data-brand-custom="true"].dark [class*="bg-[#0f1117]" i],
 html[data-brand-custom="true"].dark [class*="bg-[#0d0f15]" i],
 html[data-brand-custom="true"].dark [class*="bg-[#0e1017]" i],
-html[data-brand-custom="true"].dark [class*="bg-[#111216]" i] {
+html[data-brand-custom="true"].dark [class*="bg-[#101115]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#10121a]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#111216]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#121318]" i] {
   background-color: var(--brand-bg) !important;
 }
 
-/* 2. Superfícies / Cards / Sidebars (Surface) */
+/* 2. Superfícies / Cards / Sidebars / Colunas do Calendário (Surface) */
+html[data-brand-custom="true"].dark [class*="bg-[#12131a]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#12141c]" i],
 html[data-brand-custom="true"].dark [class*="bg-[#15161b]" i],
 html[data-brand-custom="true"].dark [class*="bg-[#151822]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#161720]" i],
 html[data-brand-custom="true"].dark [class*="bg-[#181a24]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#1a1b22]" i],
 html[data-brand-custom="true"].dark [class*="bg-[#1a1c24]" i],
 html[data-brand-custom="true"].dark [class*="bg-[#1a1d24]" i],
-html[data-brand-custom="true"].dark [class*="bg-[#12131a]" i],
-html[data-brand-custom="true"].dark [class*="bg-[#12141c]" i] {
+html[data-brand-custom="true"].dark [class*="bg-[#1a1d27]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#1b1d28]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#1c1d26]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#1f222c]" i] {
   background-color: var(--brand-surface) !important;
 }
 
@@ -60,16 +74,21 @@ html[data-brand-custom="true"].light [class*="bg-white/95"] {
   background-color: color-mix(in srgb, var(--brand-surface) 95%, transparent) !important;
 }
 
-/* 3. Cor Primária (botões, badges e destaques da marca — sem tocar em emerald/rose/amber) */
+/* 3. Cor Primária (botões, badges, dia ativo do calendário, bolhas de chat — sem tocar em emerald/rose/amber) */
 html[data-brand-custom="true"] [class*="bg-[#96183c]" i]:not([class*="/"]),
 html[data-brand-custom="true"] [class*="bg-[#9f243c]" i]:not([class*="/"]),
-html[data-brand-custom="true"] [class*="bg-[#640c1e]" i]:not([class*="/"]) {
+html[data-brand-custom="true"] [class*="bg-[#640c1e]" i]:not([class*="/"]),
+html[data-brand-custom="true"] [class*="bg-[#7d1331]" i]:not([class*="/"]),
+html[data-brand-custom="true"] [class*="bg-[#881d32]" i]:not([class*="/"]),
+html[data-brand-custom="true"] [class*="bg-[#e90045]" i]:not([class*="/"]) {
   background-color: var(--brand-primary) !important;
   color: var(--brand-on-primary) !important;
 }
 
 html[data-brand-custom="true"] [class*="bg-[#96183c]/" i],
-html[data-brand-custom="true"] [class*="bg-[#9f243c]/" i] {
+html[data-brand-custom="true"] [class*="bg-[#9f243c]/" i],
+html[data-brand-custom="true"] [class*="bg-[#7d1331]/" i],
+html[data-brand-custom="true"] [class*="bg-[#881d32]/" i] {
   background-color: color-mix(in srgb, var(--brand-primary) 18%, transparent) !important;
 }
 
@@ -102,7 +121,8 @@ html[data-brand-custom="true"] [class*="ring-[#96183c]" i] {
 
 /* 4. Cor de Destaque / Accent (laranja/creme Pontual -> accent do tema escolhido) */
 html[data-brand-custom="true"] [class*="bg-[#f89847]" i]:not([class*="/"]),
-html[data-brand-custom="true"] [class*="bg-[#f59242]" i]:not([class*="/"]) {
+html[data-brand-custom="true"] [class*="bg-[#f59242]" i]:not([class*="/"]),
+html[data-brand-custom="true"] [class*="bg-[#ff601f]" i]:not([class*="/"]) {
   background-color: var(--brand-accent) !important;
 }
 
@@ -147,7 +167,38 @@ html[data-brand-custom="true"] [class*="ring-[#f59242]" i] {
   --tw-ring-color: var(--brand-accent) !important;
 }
 
-/* 5. Scrollbars acompanhando a cor primária do tema ativo */
+/* 5. Sobrescrita de gradientes inline hardcoded da Pontual (botões, bolhas de chat, filtros, badges e ALL) */
+html[data-brand-custom="true"] [style*="linear-gradient" i][style*="#640c1e" i]:not(.bg-clip-text):not([style*="background-clip" i]),
+html[data-brand-custom="true"] [style*="linear-gradient" i][style*="#9f243c" i]:not(.bg-clip-text):not([style*="background-clip" i]),
+html[data-brand-custom="true"] [style*="linear-gradient" i][style*="#96183c" i]:not(.bg-clip-text):not([style*="background-clip" i]),
+html[data-brand-custom="true"] [style*="linear-gradient" i][style*="#f59242" i]:not(.bg-clip-text):not([style*="background-clip" i]),
+html[data-brand-custom="true"] [style*="linear-gradient" i][style*="#f89847" i]:not(.bg-clip-text):not([style*="background-clip" i]),
+html[data-brand-custom="true"] [style*="linear-gradient" i][style*="#e90045" i]:not(.bg-clip-text):not([style*="background-clip" i]) {
+  background: var(--brand-primary) !important;
+  color: var(--brand-on-primary) !important;
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--brand-primary) 35%, transparent) !important;
+}
+
+/* 6. Títulos de banners com texto em gradiente (ex.: "Gestão de Colaboradores", "Central de Treinamentos") */
+html[data-brand-custom="true"] .bg-clip-text[style*="linear-gradient" i],
+html[data-brand-custom="true"] [style*="background-clip: text" i][style*="linear-gradient" i] {
+  background-image: linear-gradient(90deg, var(--brand-primary), var(--brand-accent)) !important;
+}
+
+html[data-brand-custom="true"].dark .bg-clip-text[style*="linear-gradient" i],
+html[data-brand-custom="true"].dark [style*="background-clip: text" i][style*="linear-gradient" i] {
+  background-image: linear-gradient(90deg, color-mix(in srgb, var(--brand-accent) 90%, white), color-mix(in srgb, var(--brand-primary) 75%, white)) !important;
+}
+
+/* 7. Glows radiais de fundo em banners */
+html[data-brand-custom="true"] [style*="radial-gradient" i][style*="150, 24, 60" i],
+html[data-brand-custom="true"] [style*="radial-gradient" i][style*="245, 146, 66" i],
+html[data-brand-custom="true"] [style*="radial-gradient" i][style*="#96183c" i],
+html[data-brand-custom="true"] [style*="radial-gradient" i][style*="#f89847" i] {
+  background: radial-gradient(circle at 80% 25%, color-mix(in srgb, var(--brand-primary) 26%, transparent), transparent 68%) !important;
+}
+
+/* 8. Scrollbars acompanhando a cor primária do tema ativo */
 html[data-brand-custom="true"] * {
   scrollbar-color: color-mix(in srgb, var(--brand-primary) 50%, transparent) transparent;
 }
