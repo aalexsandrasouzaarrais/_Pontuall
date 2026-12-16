@@ -1,11 +1,15 @@
 -- ============================================================================
--- MIGRACAO 17: White Label e Personalizacao Visual por Empresa (Multi-Tenant)
--- Padrao BNE: TAB_Empresa_Branding vinculada a TAB_Empresa (Idf_Empresa)
+-- MIGRACAO 17: Personalizacao Visual e White Label Individual por Perfil
+-- Padrao BNE: TAB_Colaborador_Branding vinculada a TAB_Colaborador
+-- Disponivel para todos os perfis (RH, Gestor, Colaborador, PJ, etc.)
+-- Script idempotente — seguro para reexecutar no SQL Editor do Supabase.
 -- ============================================================================
 
-CREATE TABLE IF NOT EXISTS public."TAB_Empresa_Branding" (
-    "Idf_Empresa_Branding" UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    "Idf_Empresa" UUID NOT NULL UNIQUE REFERENCES public."TAB_Empresa"("Idf_Empresa") ON DELETE CASCADE,
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+CREATE TABLE IF NOT EXISTS public."TAB_Colaborador_Branding" (
+    "Idf_Colaborador_Branding" UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    "Idf_Colaborador" UUID NOT NULL UNIQUE REFERENCES public."TAB_Colaborador"("Idf_Colaborador") ON DELETE CASCADE,
     "Nme_App_Custom" VARCHAR(40) NOT NULL DEFAULT 'Pontual',
     "Cod_Tema_Preset" VARCHAR(60),
     "Des_Paleta_Json" JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -13,64 +17,49 @@ CREATE TABLE IF NOT EXISTS public."TAB_Empresa_Branding" (
     "Des_Logo_Escuro_Url" TEXT,
     "Des_Favicon_Url" TEXT,
     "Nme_Fonte" VARCHAR(60) NOT NULL DEFAULT 'default',
-    "Idf_Atualizado_Por" UUID REFERENCES public."TAB_Colaborador"("Idf_Colaborador") ON DELETE SET NULL,
     "Dta_Cadastro" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT TIMEZONE('utc', NOW()),
     "Dta_Atualizacao" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT TIMEZONE('utc', NOW())
 );
 
-CREATE INDEX IF NOT EXISTS "idx_empresa_branding_empresa"
-    ON public."TAB_Empresa_Branding" ("Idf_Empresa");
+CREATE INDEX IF NOT EXISTS "idx_colaborador_branding_colaborador"
+    ON public."TAB_Colaborador_Branding" ("Idf_Colaborador");
 
-ALTER TABLE public."TAB_Empresa_Branding" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public."TAB_Colaborador_Branding" ENABLE ROW LEVEL SECURITY;
 
--- Leitura: colaboradores ativos da propria empresa (quando RLS estrito estiver ativo)
-DROP POLICY IF EXISTS "rls_branding_select_tenant" ON public."TAB_Empresa_Branding";
-CREATE POLICY "rls_branding_select_tenant"
-    ON public."TAB_Empresa_Branding"
-    FOR SELECT
-    TO authenticated
-    USING (
-        EXISTS (
-            SELECT 1
-            FROM public."TAB_Colaborador" c
-            WHERE c."Idf_Empresa" = "TAB_Empresa_Branding"."Idf_Empresa"
-              AND c."Flg_Ativo" = TRUE
-              AND (
-                  LOWER(c."Eml_Corporativo") = LOWER(COALESCE(auth.jwt() ->> 'email', ''))
-                  OR LOWER(COALESCE(c."Eml_Secundario", '')) = LOWER(COALESCE(auth.jwt() ->> 'email', ''))
-              )
-        )
-    );
+DO $$
+BEGIN
+    DROP POLICY IF EXISTS "rls_colab_branding_own" ON public."TAB_Colaborador_Branding";
+    DROP POLICY IF EXISTS "rls_colab_branding_app_access" ON public."TAB_Colaborador_Branding";
 
--- Escrita: somente RH ou Gestor Master ativo da propria empresa
-DROP POLICY IF EXISTS "rls_branding_write_rh" ON public."TAB_Empresa_Branding";
-CREATE POLICY "rls_branding_write_rh"
-    ON public."TAB_Empresa_Branding"
-    FOR ALL
-    TO authenticated
-    USING (
-        EXISTS (
-            SELECT 1
-            FROM public."TAB_Colaborador" c
-            WHERE c."Idf_Empresa" = "TAB_Empresa_Branding"."Idf_Empresa"
-              AND c."Flg_Ativo" = TRUE
-              AND (LOWER(c."Tpo_Perfil") = 'rh' OR c."Flg_Gestor_Master" = TRUE)
-              AND (
-                  LOWER(c."Eml_Corporativo") = LOWER(COALESCE(auth.jwt() ->> 'email', ''))
-                  OR LOWER(COALESCE(c."Eml_Secundario", '')) = LOWER(COALESCE(auth.jwt() ->> 'email', ''))
-              )
+    IF to_regprocedure('public.fn_rls_colaborador_id()') IS NOT NULL THEN
+        -- Ambiente com RLS estrito via Supabase Auth
+        CREATE POLICY "rls_colab_branding_own"
+            ON public."TAB_Colaborador_Branding"
+            FOR ALL
+            TO authenticated
+            USING ("Idf_Colaborador" = public.fn_rls_colaborador_id())
+            WITH CHECK ("Idf_Colaborador" = public.fn_rls_colaborador_id());
+    END IF;
+
+    -- Permite acesso autenticado pelo app (login proprio via matricula/senha)
+    CREATE POLICY "rls_colab_branding_app_access"
+        ON public."TAB_Colaborador_Branding"
+        FOR ALL
+        TO anon, authenticated
+        USING (
+            EXISTS (
+                SELECT 1
+                FROM public."TAB_Colaborador" c
+                WHERE c."Idf_Colaborador" = "TAB_Colaborador_Branding"."Idf_Colaborador"
+                  AND c."Flg_Ativo" = TRUE
+            )
         )
-    )
-    WITH CHECK (
-        EXISTS (
-            SELECT 1
-            FROM public."TAB_Colaborador" c
-            WHERE c."Idf_Empresa" = "TAB_Empresa_Branding"."Idf_Empresa"
-              AND c."Flg_Ativo" = TRUE
-              AND (LOWER(c."Tpo_Perfil") = 'rh' OR c."Flg_Gestor_Master" = TRUE)
-              AND (
-                  LOWER(c."Eml_Corporativo") = LOWER(COALESCE(auth.jwt() ->> 'email', ''))
-                  OR LOWER(COALESCE(c."Eml_Secundario", '')) = LOWER(COALESCE(auth.jwt() ->> 'email', ''))
-              )
-        )
-    );
+        WITH CHECK (
+            EXISTS (
+                SELECT 1
+                FROM public."TAB_Colaborador" c
+                WHERE c."Idf_Colaborador" = "TAB_Colaborador_Branding"."Idf_Colaborador"
+                  AND c."Flg_Ativo" = TRUE
+            )
+        );
+END $$;

@@ -383,40 +383,38 @@ function AppContent() {
   });
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [companyBranding, setCompanyBranding] = useState<CompanyBrandingConfig>(() =>
-    loadCachedCompanyBranding(activeEmployee?.companyId) || { ...DEFAULT_PONTUAL_BRANDING }
+    loadCachedCompanyBranding(activeEmployee?.id) || { ...DEFAULT_PONTUAL_BRANDING }
   );
 
-  // Sincronização White Label por empresa (cache imediato anti-FOUC + banco de dados)
+  // Sincronização White Label individual por perfil (cache imediato anti-FOUC + banco de dados)
   useEffect(() => {
-    if (!isAuthenticated) {
+    if (!isAuthenticated || !activeEmployee?.id) {
       clearBranding();
       return;
     }
 
-    const companyId = activeEmployee?.companyId || 'default';
-    const cached = loadCachedCompanyBranding(companyId);
+    const userId = activeEmployee.id;
+    const cached = loadCachedCompanyBranding(userId);
     if (cached) {
       setCompanyBranding(cached);
       setBranding(toBrandRuntimeState(cached));
     } else {
-      const fallback = sanitizeBrandingConfig(DEFAULT_PONTUAL_BRANDING, companyId);
+      const fallback = sanitizeBrandingConfig(DEFAULT_PONTUAL_BRANDING, userId);
       setCompanyBranding(fallback);
       setBranding(toBrandRuntimeState(fallback));
     }
 
     let cancelled = false;
-    if (activeEmployee?.companyId) {
-      fetchCompanyBrandingSupabase(activeEmployee.companyId).then((remote) => {
-        if (cancelled || !remote) return;
-        setCompanyBranding(remote);
-        setBranding(toBrandRuntimeState(remote));
-      });
-    }
+    fetchCompanyBrandingSupabase(userId).then((remote) => {
+      if (cancelled || !remote) return;
+      setCompanyBranding(remote);
+      setBranding(toBrandRuntimeState(remote));
+    });
 
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated, activeEmployee?.companyId, setBranding, clearBranding]);
+  }, [isAuthenticated, activeEmployee?.id, setBranding, clearBranding]);
 
   const customHeaderLogo = !isDark
     ? branding?.logoLightUrl || branding?.logoDarkUrl || null
@@ -3605,13 +3603,13 @@ function AppContent() {
                 title: 'Personalização salva com sucesso!',
                 description:
                   warning ||
-                  `Identidade visual de "${savedCfg.appName || 'Pontual'}" aplicada para a empresa.`,
+                  `Identidade visual "${savedCfg.appName || 'Pontual'}" aplicada ao seu perfil.`,
                 rimVariant: warning ? 'default' : 'success',
               });
             }}
             onResetConfig={async () => {
-              const companyId = activeEmployee?.companyId || 'default';
-              const resetRes = await resetCompanyBrandingSupabase(companyId);
+              const userId = activeEmployee?.id || 'default';
+              const resetRes = await resetCompanyBrandingSupabase(userId);
               setCompanyBranding(resetRes.config);
               setBranding(toBrandRuntimeState(resetRes.config));
               showPolishedToast({

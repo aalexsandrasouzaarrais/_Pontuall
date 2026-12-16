@@ -439,8 +439,8 @@ export function buildBrandingCssVariables(
 }
 
 export function canEditCompanyBranding(
-  user?: { isRh?: boolean; roleType?: string; isMasterManager?: boolean } | null
+  user?: { id?: string; isRh?: boolean; roleType?: string; isMasterManager?: boolean } | null
 ): boolean {
-  if (!user) return false;
-  return Boolean(user.isRh || user.roleType === 'rh' || user.isMasterManager);
+  // Personalização visual individual liberada para todos os perfis (RH, Gestor, Colaborador, PJ, etc.)
+  return Boolean(user);
 }

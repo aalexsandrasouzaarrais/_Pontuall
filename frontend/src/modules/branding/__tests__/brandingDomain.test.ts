@@ -167,16 +167,16 @@ describe('brandingDomain', () => {
     expect(BRAND_FONT_OPTIONS.length).toBeGreaterThanOrEqual(5);
   });
 
-  it('enforces RH / Gestor Master permissions and multi-tenant storage keys', () => {
+  it('allows individual appearance customization for all authenticated profiles and isolates storage per user', () => {
     expect(canEditCompanyBranding({ isRh: true })).toBe(true);
     expect(canEditCompanyBranding({ roleType: 'rh' })).toBe(true);
     expect(canEditCompanyBranding({ isMasterManager: true })).toBe(true);
-    expect(canEditCompanyBranding({ roleType: 'gestor', isMasterManager: false })).toBe(false);
-    expect(canEditCompanyBranding({ roleType: 'colaborador' })).toBe(false);
+    expect(canEditCompanyBranding({ roleType: 'gestor', isMasterManager: false })).toBe(true);
+    expect(canEditCompanyBranding({ roleType: 'colaborador' })).toBe(true);
     expect(canEditCompanyBranding(null)).toBe(false);
 
-    expect(getBrandingStorageKey('company-A')).toBe('pontual_branding_company-A');
-    expect(getBrandingStorageKey('company-B')).toBe('pontual_branding_company-B');
-    expect(getBrandingStorageKey('company-A')).not.toBe(getBrandingStorageKey('company-B'));
+    expect(getBrandingStorageKey('user-A')).toBe('pontual_branding_user_user-A');
+    expect(getBrandingStorageKey('user-B')).toBe('pontual_branding_user_user-B');
+    expect(getBrandingStorageKey('user-A')).not.toBe(getBrandingStorageKey('user-B'));
   });
 });

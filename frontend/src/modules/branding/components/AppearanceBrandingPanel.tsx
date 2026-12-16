@@ -75,10 +75,10 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
 
   const [subTab, setSubTab] = useState<'presets' | 'custom'>('presets');
   const [draft, setDraft] = useState<CompanyBrandingConfig>(() =>
-    sanitizeBrandingConfig(initialConfig, currentUser.companyId)
+    sanitizeBrandingConfig(initialConfig, currentUser.id)
   );
   const [hexInputs, setHexInputs] = useState<Record<keyof BrandPalette, string>>(() => ({
-    ...sanitizeBrandingConfig(initialConfig, currentUser.companyId).palette,
+    ...sanitizeBrandingConfig(initialConfig, currentUser.id).palette,
   }));
   const [isSaving, setIsSaving] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
@@ -92,10 +92,10 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
   const faviconRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const clean = sanitizeBrandingConfig(initialConfig, currentUser.companyId);
+    const clean = sanitizeBrandingConfig(initialConfig, currentUser.id);
     setDraft(clean);
     setHexInputs({ ...clean.palette });
-  }, [initialConfig, currentUser.companyId]);
+  }, [initialConfig, currentUser.id]);
 
   const contrast = useMemo(() => evaluatePaletteContrast(draft.palette), [draft.palette]);
   const activePrimary = draft.palette.primary || DEFAULT_PONTUAL_PALETTE.primary;
@@ -197,7 +197,7 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
     setSaveError(null);
     try {
       const result = await saveCompanyBrandingSupabase({
-        companyId: currentUser.companyId || null,
+        companyId: currentUser.id || null,
         config: draft,
         updatedById: currentUser.id,
       });
@@ -217,7 +217,7 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
     setUploadError(null);
     try {
       await onResetConfig();
-      const resetState = sanitizeBrandingConfig(DEFAULT_PONTUAL_BRANDING, currentUser.companyId);
+      const resetState = sanitizeBrandingConfig(DEFAULT_PONTUAL_BRANDING, currentUser.id);
       setDraft(resetState);
       setHexInputs({ ...resetState.palette });
       setShowResetConfirm(false);
@@ -818,7 +818,7 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
               <div className="space-y-1">
                 <h4 className="text-sm font-black">Restaurar padrão Pontual?</h4>
                 <p className={`text-xs leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                  Isso removerá todas as customizações da empresa (cores, nome do app, logotipos, ícone e fonte) e reaplicará imediatamente a identidade visual original da Pontual.
+                  Isso removerá todas as suas customizações pessoais (cores, nome do app, logotipos, ícone e fonte) e reaplicará imediatamente a identidade visual original da Pontual no seu perfil.
                 </p>
               </div>
             </div>

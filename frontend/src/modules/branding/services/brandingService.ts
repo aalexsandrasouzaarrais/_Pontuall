@@ -8,64 +8,64 @@ import {
 } from '../domain/brandingDomain';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const BRANDING_TABLE = 'TAB_Empresa_Branding';
-const LAST_COMPANY_KEY = 'pontual_last_branding_company';
+const BRANDING_TABLE = 'TAB_Colaborador_Branding';
+const LAST_USER_KEY = 'pontual_last_branding_user';
 
 function isValidUuid(value?: string | null): value is string {
   return typeof value === 'string' && UUID_REGEX.test(value.trim());
 }
 
-export function getBrandingStorageKey(companyId?: string | null): string {
-  const clean = String(companyId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_');
-  return `pontual_branding_${clean}`;
+export function getBrandingStorageKey(userId?: string | null): string {
+  const clean = String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_');
+  return `pontual_branding_user_${clean}`;
 }
 
-export function loadCachedCompanyBranding(companyId?: string | null): CompanyBrandingConfig | null {
+export function loadCachedCompanyBranding(userId?: string | null): CompanyBrandingConfig | null {
   try {
-    const resolvedCompany = companyId || safeStorage.getItem(LAST_COMPANY_KEY);
-    if (!resolvedCompany) return null;
-    const raw = safeStorage.getItem(getBrandingStorageKey(resolvedCompany));
+    const resolvedUser = userId || safeStorage.getItem(LAST_USER_KEY);
+    if (!resolvedUser) return null;
+    const raw = safeStorage.getItem(getBrandingStorageKey(resolvedUser));
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    return sanitizeBrandingConfig(parsed, resolvedCompany);
+    return sanitizeBrandingConfig(parsed, resolvedUser);
   } catch {
     return null;
   }
 }
 
 export function saveCachedCompanyBranding(
-  companyId: string | null | undefined,
+  userId: string | null | undefined,
   config: CompanyBrandingConfig
 ): void {
   try {
-    const cleanCompany = companyId || config.companyId || 'default';
-    safeStorage.setItem(LAST_COMPANY_KEY, cleanCompany);
+    const cleanUser = userId || config.companyId || 'default';
+    safeStorage.setItem(LAST_USER_KEY, cleanUser);
     safeStorage.setItem(
-      getBrandingStorageKey(cleanCompany),
-      JSON.stringify(sanitizeBrandingConfig(config, cleanCompany))
+      getBrandingStorageKey(cleanUser),
+      JSON.stringify(sanitizeBrandingConfig(config, cleanUser))
     );
   } catch {
     // Ignora falhas de quota do storage
   }
 }
 
-export function clearCachedCompanyBranding(companyId?: string | null): void {
+export function clearCachedCompanyBranding(userId?: string | null): void {
   try {
-    const cleanCompany = companyId || safeStorage.getItem(LAST_COMPANY_KEY) || 'default';
-    safeStorage.removeItem(getBrandingStorageKey(cleanCompany));
+    const cleanUser = userId || safeStorage.getItem(LAST_USER_KEY) || 'default';
+    safeStorage.removeItem(getBrandingStorageKey(cleanUser));
   } catch {
     // Ignora falhas de storage
   }
 }
 
-function mapDbRowToBranding(row: any, companyId: string): CompanyBrandingConfig {
+function mapDbRowToBranding(row: any, userId: string): CompanyBrandingConfig {
   const rawPalette =
     row?.Des_Paleta_Json && typeof row.Des_Paleta_Json === 'object'
       ? row.Des_Paleta_Json
       : {};
   return sanitizeBrandingConfig(
     {
-      companyId,
+      companyId: userId,
       presetId: row?.Cod_Tema_Preset || null,
       appName: row?.Nme_App_Custom || 'Pontual',
       palette: rawPalette,
@@ -75,15 +75,15 @@ function mapDbRowToBranding(row: any, companyId: string): CompanyBrandingConfig 
       fontFamily: row?.Nme_Fonte || 'default',
       updatedAt: row?.Dta_Atualizacao || undefined,
     },
-    companyId
+    userId
   );
 }
 
 export async function fetchCompanyBrandingSupabase(
-  companyId?: string | null
+  userId?: string | null
 ): Promise<CompanyBrandingConfig | null> {
-  const cached = loadCachedCompanyBranding(companyId);
-  if (!isValidUuid(companyId)) {
+  const cached = loadCachedCompanyBranding(userId);
+  if (!isValidUuid(userId)) {
     return cached;
   }
 
@@ -91,9 +91,9 @@ export async function fetchCompanyBrandingSupabase(
     const { data, error } = await supabase
       .from(BRANDING_TABLE)
       .select(
-        'Idf_Empresa, Nme_App_Custom, Cod_Tema_Preset, Des_Paleta_Json, Des_Logo_Claro_Url, Des_Logo_Escuro_Url, Des_Favicon_Url, Nme_Fonte, Dta_Atualizacao'
+        'Idf_Colaborador, Nme_App_Custom, Cod_Tema_Preset, Des_Paleta_Json, Des_Logo_Claro_Url, Des_Logo_Escuro_Url, Des_Favicon_Url, Nme_Fonte, Dta_Atualizacao'
       )
-      .eq('Idf_Empresa', companyId)
+      .eq('Idf_Colaborador', userId)
       .maybeSingle();
 
     if (error) {
@@ -101,12 +101,12 @@ export async function fetchCompanyBrandingSupabase(
     }
 
     if (!data) {
-      clearCachedCompanyBranding(companyId);
+      clearCachedCompanyBranding(userId);
       return null;
     }
 
-    const mapped = mapDbRowToBranding(data, companyId);
-    saveCachedCompanyBranding(companyId, mapped);
+    const mapped = mapDbRowToBranding(data, userId);
+    saveCachedCompanyBranding(userId, mapped);
     return mapped;
   } catch {
     return cached;
@@ -123,13 +123,14 @@ export async function saveCompanyBrandingSupabase(params: {
   config: CompanyBrandingConfig;
   warning?: string;
 }> {
-  const sanitized = sanitizeBrandingConfig(params.config, params.companyId || undefined);
+  const userId = params.updatedById || params.companyId || null;
+  const sanitized = sanitizeBrandingConfig(params.config, userId || undefined);
   const nowIso = new Date().toISOString();
   const withTimestamp: CompanyBrandingConfig = { ...sanitized, updatedAt: nowIso };
 
-  saveCachedCompanyBranding(params.companyId, withTimestamp);
+  saveCachedCompanyBranding(userId, withTimestamp);
 
-  if (!isValidUuid(params.companyId)) {
+  if (!isValidUuid(userId)) {
     return {
       ok: true,
       persistedToDb: false,
@@ -140,7 +141,7 @@ export async function saveCompanyBrandingSupabase(params: {
   try {
     const { error } = await supabase.from(BRANDING_TABLE).upsert(
       {
-        Idf_Empresa: params.companyId,
+        Idf_Colaborador: userId,
         Nme_App_Custom: withTimestamp.appName,
         Cod_Tema_Preset: withTimestamp.presetId,
         Des_Paleta_Json: withTimestamp.palette,
@@ -148,10 +149,9 @@ export async function saveCompanyBrandingSupabase(params: {
         Des_Logo_Escuro_Url: withTimestamp.logoDarkUrl,
         Des_Favicon_Url: withTimestamp.faviconUrl,
         Nme_Fonte: withTimestamp.fontFamily,
-        Idf_Atualizado_Por: isValidUuid(params.updatedById) ? params.updatedById : null,
         Dta_Atualizacao: nowIso,
       },
-      { onConflict: 'Idf_Empresa' }
+      { onConflict: 'Idf_Colaborador' }
     );
 
     if (error) {
@@ -160,7 +160,7 @@ export async function saveCompanyBrandingSupabase(params: {
         persistedToDb: false,
         config: withTimestamp,
         warning:
-          'Personalização aplicada neste navegador. Execute a migração 17_white_label_branding.sql no Supabase para sincronizar com toda a empresa.',
+          'Personalização aplicada neste navegador. Execute a migração 17_white_label_branding.sql atualizada no Supabase para sincronizar sua conta em outros dispositivos.',
       };
     }
 
@@ -180,15 +180,15 @@ export async function saveCompanyBrandingSupabase(params: {
 }
 
 export async function resetCompanyBrandingSupabase(
-  companyId?: string | null
+  userId?: string | null
 ): Promise<{ ok: boolean; persistedToDb: boolean; config: CompanyBrandingConfig }> {
-  clearCachedCompanyBranding(companyId);
+  clearCachedCompanyBranding(userId);
   const defaultConfig: CompanyBrandingConfig = {
     ...DEFAULT_PONTUAL_BRANDING,
-    ...(companyId ? { companyId } : {}),
+    ...(userId ? { companyId: userId } : {}),
   };
 
-  if (!isValidUuid(companyId)) {
+  if (!isValidUuid(userId)) {
     return { ok: true, persistedToDb: false, config: defaultConfig };
   }
 
@@ -196,7 +196,7 @@ export async function resetCompanyBrandingSupabase(
     const { error } = await supabase
       .from(BRANDING_TABLE)
       .delete()
-      .eq('Idf_Empresa', companyId);
+      .eq('Idf_Colaborador', userId);
 
     return {
       ok: true,
