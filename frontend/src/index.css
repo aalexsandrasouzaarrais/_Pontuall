@@ -84,7 +84,9 @@ html[data-brand-custom="true"].dark [class*="bg-[#1f222c]" i],
 html[data-brand-custom="true"].dark [class*="bg-[#202430]" i],
 html[data-brand-custom="true"].dark [class*="bg-[#252834]" i],
 html[data-brand-custom="true"].dark [style*="rgb(17, 18, 22)" i],
-html[data-brand-custom="true"].dark [style*="rgb(20, 22, 31)" i] {
+html[data-brand-custom="true"].dark [style*="rgb(20, 22, 31)" i],
+html[data-brand-custom="true"].dark [style*="rgb(21, 24, 30)" i] {
+  background: var(--brand-surface) !important;
   background-color: var(--brand-surface) !important;
 }
 
@@ -93,19 +95,33 @@ html[data-brand-custom="true"].light [class*="bg-white/95"] {
 }
 
 /* 3. Cor Primária (botões, badges, dia ativo do calendário, +1 escala, Todos 45, Faltas & Presenças, Novo Treinamento, Turmas & Vagas) */
-html[data-brand-custom="true"] [class*="bg-[#96183c]" i]:not([class*="bg-[#96183c]/" i]),
-html[data-brand-custom="true"] [class*="bg-[#9f243c]" i]:not([class*="bg-[#9f243c]/" i]),
-html[data-brand-custom="true"] [class*="bg-[#640c1e]" i]:not([class*="bg-[#640c1e]/" i]),
-html[data-brand-custom="true"] [class*="bg-[#7d1331]" i]:not([class*="bg-[#7d1331]/" i]),
-html[data-brand-custom="true"] [class*="bg-[#881d32]" i]:not([class*="bg-[#881d32]/" i]),
-html[data-brand-custom="true"] [class*="bg-[#801433]" i]:not([class*="bg-[#801433]/" i]),
-html[data-brand-custom="true"] [class*="bg-[#7a1428]" i]:not([class*="bg-[#7a1428]/" i]),
-html[data-brand-custom="true"] [class*="bg-[#5b0d23]" i]:not([class*="bg-[#5b0d23]/" i]),
-html[data-brand-custom="true"] [class*="bg-[#5a1120]" i]:not([class*="bg-[#5a1120]/" i]),
-html[data-brand-custom="true"] [class*="bg-[#4a0e19]" i]:not([class*="bg-[#4a0e19]/" i]),
-html[data-brand-custom="true"] [class*="bg-[#4a091b]" i]:not([class*="bg-[#4a091b]/" i]),
-html[data-brand-custom="true"] [class*="bg-[#b01f46]" i]:not([class*="bg-[#b01f46]/" i]),
-html[data-brand-custom="true"] [class*="bg-[#e90045]" i]:not([class*="bg-[#e90045]/" i]),
+/* Usa [class^="bg-..."] e [class*=" bg-..."] para NÃO ativar classes hover:bg-[#...] sem hover */
+html[data-brand-custom="true"] [class^="bg-[#96183c]" i]:not([class*="bg-[#96183c]/" i]),
+html[data-brand-custom="true"] [class*=" bg-[#96183c]" i]:not([class*="bg-[#96183c]/" i]),
+html[data-brand-custom="true"] [class^="bg-[#9f243c]" i]:not([class*="bg-[#9f243c]/" i]),
+html[data-brand-custom="true"] [class*=" bg-[#9f243c]" i]:not([class*="bg-[#9f243c]/" i]),
+html[data-brand-custom="true"] [class^="bg-[#640c1e]" i]:not([class*="bg-[#640c1e]/" i]),
+html[data-brand-custom="true"] [class*=" bg-[#640c1e]" i]:not([class*="bg-[#640c1e]/" i]),
+html[data-brand-custom="true"] [class^="bg-[#7d1331]" i]:not([class*="bg-[#7d1331]/" i]),
+html[data-brand-custom="true"] [class*=" bg-[#7d1331]" i]:not([class*="bg-[#7d1331]/" i]),
+html[data-brand-custom="true"] [class^="bg-[#881d32]" i]:not([class*="bg-[#881d32]/" i]),
+html[data-brand-custom="true"] [class*=" bg-[#881d32]" i]:not([class*="bg-[#881d32]/" i]),
+html[data-brand-custom="true"] [class^="bg-[#801433]" i]:not([class*="bg-[#801433]/" i]),
+html[data-brand-custom="true"] [class*=" bg-[#801433]" i]:not([class*="bg-[#801433]/" i]),
+html[data-brand-custom="true"] [class^="bg-[#7a1428]" i]:not([class*="bg-[#7a1428]/" i]),
+html[data-brand-custom="true"] [class*=" bg-[#7a1428]" i]:not([class*="bg-[#7a1428]/" i]),
+html[data-brand-custom="true"] [class^="bg-[#5b0d23]" i]:not([class*="bg-[#5b0d23]/" i]),
+html[data-brand-custom="true"] [class*=" bg-[#5b0d23]" i]:not([class*="bg-[#5b0d23]/" i]),
+html[data-brand-custom="true"] [class^="bg-[#5a1120]" i]:not([class*="bg-[#5a1120]/" i]),
+html[data-brand-custom="true"] [class*=" bg-[#5a1120]" i]:not([class*="bg-[#5a1120]/" i]),
+html[data-brand-custom="true"] [class^="bg-[#4a0e19]" i]:not([class*="bg-[#4a0e19]/" i]),
+html[data-brand-custom="true"] [class*=" bg-[#4a0e19]" i]:not([class*="bg-[#4a0e19]/" i]),
+html[data-brand-custom="true"] [class^="bg-[#4a091b]" i]:not([class*="bg-[#4a091b]/" i]),
+html[data-brand-custom="true"] [class*=" bg-[#4a091b]" i]:not([class*="bg-[#4a091b]/" i]),
+html[data-brand-custom="true"] [class^="bg-[#b01f46]" i]:not([class*="bg-[#b01f46]/" i]),
+html[data-brand-custom="true"] [class*=" bg-[#b01f46]" i]:not([class*="bg-[#b01f46]/" i]),
+html[data-brand-custom="true"] [class^="bg-[#e90045]" i]:not([class*="bg-[#e90045]/" i]),
+html[data-brand-custom="true"] [class*=" bg-[#e90045]" i]:not([class*="bg-[#e90045]/" i]),
 html[data-brand-custom="true"] [style*="background-color: rgb(176, 31, 70)" i],
 html[data-brand-custom="true"] [style*="background-color: rgb(150, 24, 60)" i],
 html[data-brand-custom="true"] [style*="background-color: rgb(159, 36, 60)" i],
