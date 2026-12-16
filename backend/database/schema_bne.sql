@@ -111,6 +111,13 @@ CREATE TABLE IF NOT EXISTS "TAB_Solicitacao_Colaborador" (
     "Idf_Turno" UUID REFERENCES "TAB_Escala_Turno"("Idf_Turno") ON DELETE SET NULL,
     "Tpo_Solicitacao" VARCHAR(30) NOT NULL, -- 'time_off' ou 'swap'
     "Dta_Solicitada" DATE NOT NULL,
+    "Dta_Fim" DATE,
+    "Tpo_Folga" VARCHAR(50),
+    "Num_Dias_Folga" INTEGER,
+    "Idf_Criado_Por" UUID REFERENCES "TAB_Colaborador"("Idf_Colaborador") ON DELETE SET NULL,
+    "Nme_Documento" VARCHAR(255),
+    "Tpo_Documento" VARCHAR(100),
+    "Des_Url_Documento" TEXT,
     "Des_Motivo" TEXT NOT NULL,
     "Tpo_Status_Solicitacao" VARCHAR(30) DEFAULT 'pending', -- 'pending', 'approved', 'rejected'
     "Des_Parecer_Gestor" TEXT,

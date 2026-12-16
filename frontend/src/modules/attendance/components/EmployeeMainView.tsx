@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Clock, 
   MapPin, 
@@ -18,9 +18,10 @@ import {
   History,
   FileText,
   X,
-  Briefcase
+  Briefcase,
+  Wallet
 } from 'lucide-react';
-import { Employee, Shift, ManagerReminder, AbsenceJustification } from '@/types';
+import { Employee, Shift, ManagerReminder, AbsenceJustification, TimeBankMovement, TimeOffRequest } from '@/types';
 import { sanitizeSafeUrl } from '@/shared/utils/security';
 import { getWeekDates, 
   calculateShiftDurationHours, 
@@ -39,6 +40,12 @@ import {
   resolveTodayShiftDisplay,
   resolveTodayWorkplaceMapsUrl,
 } from '../domain/todayScheduleDomain';
+import {
+  buildEffectiveTimeBankLedger,
+  classifyTimeBankMovementLabel,
+  formatOvertimeDestinationLabel,
+  formatSignedMinutes,
+} from '../domain/overtimeTimeBankDomain';
 import { PjTimesheetTracker } from './PjTimesheetTracker';
 import { PjNotepadSection } from './PjNotepadSection';
 import { showPolishedToast } from '@/components/ui/halo-toast';
@@ -76,6 +83,8 @@ interface EmployeeMainViewProps {
   isLightTheme: boolean;
   employees?: Employee[];
   justifications?: AbsenceJustification[];
+  requests?: TimeOffRequest[];
+  timeBankMovements?: TimeBankMovement[];
   onOpenJustificationModal?: (shiftId?: string, date?: string, type?: 'absence' | 'delay' | 'early_entry' | 'early_leave' | 'overtime' | 'forgetfulness', delayMinutes?: number, reason?: string) => void;
 }
 
@@ -92,6 +101,8 @@ export const EmployeeMainView: React.FC<EmployeeMainViewProps> = ({
   isLightTheme,
   employees = [],
   justifications = [],
+  requests = [],
+  timeBankMovements = [],
   onOpenJustificationModal,
 }) => {
   const [selectedReminder, setSelectedReminder] = useState<ManagerReminder | null>(null);
@@ -101,10 +112,24 @@ export const EmployeeMainView: React.FC<EmployeeMainViewProps> = ({
   const [temporaryWorkplaceName, setTemporaryWorkplaceName] = useState('');
   const [checkInSuccess, setCheckInSuccess] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [isTimeBankModalOpen, setIsTimeBankModalOpen] = useState(false);
   const [historyFilter, setHistoryFilter] = useState<'all' | 'presencas' | 'faltas' | 'atrasos' | 'justificados'>('all');
   const [dbPunches, setDbPunches] = useState<any[]>([]);
   const [isLoadingPunches, setIsLoadingPunches] = useState(false);
   const [selectedTodayShiftId, setSelectedTodayShiftId] = useState<string | null>(null);
+
+  const myTimeBankSummary = useMemo(() => {
+    if (employee.contractType === 'PJ') return null;
+    const empShiftsOnly = (shifts || []).filter(s => s.employeeId === employee.id);
+    const ledger = buildEffectiveTimeBankLedger({
+      employees: [employee],
+      shifts: empShiftsOnly,
+      requests,
+      justifications,
+      persistedMovements: timeBankMovements,
+    });
+    return ledger.summaries[0] || null;
+  }, [employee, shifts, requests, justifications, timeBankMovements]);
 
   const loadPunches = async () => {
     setIsLoadingPunches(true);
@@ -1721,6 +1746,74 @@ export const EmployeeMainView: React.FC<EmployeeMainViewProps> = ({
         </div>
       </div>
 
+      {/* 2B. MEU BANCO DE HORAS & HORAS EXTRAS (CLT / Temporário) */}
+      {employee.contractType !== 'PJ' && myTimeBankSummary && (
+        <div
+          className={`rounded-[28px] p-5 sm:p-6 border transition-all duration-300 ${
+            isLightTheme
+              ? 'bg-white border-slate-200 shadow-xs'
+              : 'bg-[#111318] border-white/10'
+          }`}
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-2xl bg-[#96183c]/15 border border-[#96183c]/30 text-[#F59242] flex items-center justify-center shrink-0">
+                <Wallet className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className={`font-black text-sm ${isLightTheme ? 'text-[#0F172A]' : 'text-white'}`}>
+                    Meu Banco de Horas
+                  </h3>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-xs font-mono font-black border ${
+                      myTimeBankSummary.balanceMinutes > 0
+                        ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
+                        : myTimeBankSummary.balanceMinutes < 0
+                          ? 'bg-rose-500/15 text-rose-500 border-rose-500/30'
+                          : isLightTheme
+                            ? 'bg-slate-100 text-slate-600 border-slate-200'
+                            : 'bg-white/5 text-slate-300 border-white/10'
+                    }`}
+                  >
+                    Saldo: {formatSignedMinutes(myTimeBankSummary.balanceMinutes)}
+                  </span>
+                </div>
+                <p className={`text-[11px] font-medium mt-1 ${isLightTheme ? 'text-slate-500' : 'text-slate-400'}`}>
+                  Créditos: +{formatMinutesToHoursString(myTimeBankSummary.creditMinutes)} • Débitos / Folgas Comp.: -{formatMinutesToHoursString(myTimeBankSummary.debitMinutes)}
+                  {myTimeBankSummary.payrollHe50Minutes + myTimeBankSummary.payrollHe100Minutes > 0 && (
+                    <> • HE p/ Folha: +{formatMinutesToHoursString(myTimeBankSummary.payrollHe50Minutes + myTimeBankSummary.payrollHe100Minutes)}</>
+                  )}
+                  {myTimeBankSummary.pendingOvertimeMinutes > 0 && (
+                    <> • Em análise: +{formatMinutesToHoursString(myTimeBankSummary.pendingOvertimeMinutes)}</>
+                  )}
+                </p>
+                {(myTimeBankSummary.expiringSoonMinutes > 0 || myTimeBankSummary.expiredMinutes > 0) && (
+                  <p className="text-[11px] font-bold text-amber-500 mt-1">
+                    {myTimeBankSummary.expiredMinutes > 0
+                      ? `Atenção: ${formatMinutesToHoursString(myTimeBankSummary.expiredMinutes)} com prazo vencido para compensação.`
+                      : `Aviso: ${formatMinutesToHoursString(myTimeBankSummary.expiringSoonMinutes)} vencem em ${myTimeBankSummary.nextExpiryDate ? formatDateBR(myTimeBankSummary.nextExpiryDate) : 'breve'}.`}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setIsTimeBankModalOpen(true)}
+              className={`px-4 py-2 rounded-full border text-xs font-black flex items-center gap-1.5 shrink-0 cursor-pointer transition-all ${
+                isLightTheme
+                  ? 'bg-slate-50 border-slate-200 text-[#96183c] hover:bg-slate-100'
+                  : 'bg-white/5 border-white/10 text-white hover:bg-white/10'
+              }`}
+            >
+              <History className="w-3.5 h-3.5 text-[#F59242]" />
+              <span>Ver Extrato ({myTimeBankSummary.movements.length})</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 3. MINHA ESCALA DA SEMANA */}
       <div
         className={`rounded-[28px] p-5 sm:p-6 border transition-all duration-300 ${
@@ -2485,6 +2578,93 @@ export const EmployeeMainView: React.FC<EmployeeMainViewProps> = ({
                   Fechar
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Extrato do Meu Banco de Horas */}
+      {isTimeBankModalOpen && myTimeBankSummary && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
+          onClick={() => setIsTimeBankModalOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-xl rounded-3xl border shadow-2xl overflow-hidden flex flex-col max-h-[85vh] ${
+              isLightTheme ? 'bg-white border-slate-200 text-slate-900' : 'bg-[#12141a] border-white/10 text-white'
+            }`}
+          >
+            <div className={`p-5 border-b flex items-center justify-between gap-3 ${isLightTheme ? 'border-slate-200' : 'border-white/10'}`}>
+              <div>
+                <h3 className="text-base font-black">Extrato — Meu Banco de Horas</h3>
+                <p className={`text-xs ${isLightTheme ? 'text-slate-500' : 'text-slate-400'}`}>
+                  Saldo atual: <strong className="font-mono">{formatSignedMinutes(myTimeBankSummary.balanceMinutes)}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsTimeBankModalOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-2.5 flex-1">
+              {myTimeBankSummary.movements.length === 0 ? (
+                <div className="text-center py-8 text-xs text-slate-400">
+                  Nenhuma movimentação registrada no Banco de Horas até o momento.
+                </div>
+              ) : (
+                myTimeBankSummary.movements.map((mov) => (
+                  <div
+                    key={mov.id}
+                    className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${
+                      isLightTheme ? 'bg-slate-50 border-slate-200' : 'bg-white/[0.03] border-white/10'
+                    }`}
+                  >
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-bold">{classifyTimeBankMovementLabel(mov.type)}</span>
+                        <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${isLightTheme ? 'bg-slate-200 text-slate-700' : 'bg-white/10 text-slate-300'}`}>
+                          {formatDateBR(mov.referenceDate)}
+                        </span>
+                        {mov.destination && (
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#F59242]/15 text-[#F59242]">
+                            {formatOvertimeDestinationLabel(mov.destination)}
+                          </span>
+                        )}
+                      </div>
+                      <p className={`text-[11px] truncate ${isLightTheme ? 'text-slate-600' : 'text-slate-400'}`}>
+                        {mov.reason || 'Apuração automática do espelho de ponto'}
+                      </p>
+                      {mov.expiresAt && (
+                        <span className="text-[10px] font-mono text-slate-400 block">
+                          Vencimento: {formatDateBR(mov.expiresAt)}
+                        </span>
+                      )}
+                    </div>
+                    <span
+                      className={`font-mono font-black text-sm shrink-0 ${
+                        mov.minutes >= 0 ? 'text-emerald-500' : 'text-rose-500'
+                      }`}
+                    >
+                      {formatSignedMinutes(mov.minutes)}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className={`p-4 border-t flex items-center justify-end ${isLightTheme ? 'border-slate-200' : 'border-white/10'}`}>
+              <button
+                type="button"
+                onClick={() => setIsTimeBankModalOpen(false)}
+                className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-white/15 text-white text-xs font-bold cursor-pointer"
+              >
+                Fechar
+              </button>
             </div>
           </div>
         </div>

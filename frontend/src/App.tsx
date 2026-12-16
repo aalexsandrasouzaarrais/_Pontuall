@@ -1,4 +1,4 @@
-import { getTodayDateString, evaluatePunchTolerance, formatDateBR, normalizeDateToISO } from '@/shared/utils/dateUtils';
+import { getTodayDateString, evaluatePunchTolerance, formatDateBR, formatMinutesToHoursString, normalizeDateToISO } from '@/shared/utils/dateUtils';
 import React, { useState, useEffect } from 'react';
 import { 
   EmployeeSidebar 
@@ -87,12 +87,29 @@ import {
   updateJustificativaSupabase,
   getSolicitacoesSupabase,
   createSolicitacaoSupabase,
+  createDirectTimeOffSupabase,
   updateSolicitacaoStatusSupabase,
   updateSolicitacaoPeerStatusSupabase,
   deleteSolicitacaoSupabase,
   updateSolicitacaoSupabase
 } from '@/modules/requests/services/requestService';
+import { getTimeOffTypeMeta, resolveTimeOffCategory } from '@/shared/utils/timeOffTypes';
+import { calculateInclusiveDays, findConflictingShiftsInPeriod, formatTimeOffPeriodBR } from '@/modules/requests/domain/timeOffDomain';
 import { findShiftOverlapConflict } from '@/shared/utils/shiftValidation';
+import { classifyShiftAttendance } from '@/shared/utils/attendanceAnalytics';
+import {
+  getTimeBankMovementsSupabase,
+  createTimeBankMovementSupabase,
+} from '@/modules/attendance/services/timeBankService';
+import {
+  addMonthsToIsoDate,
+  buildOvertimeHomologationTag,
+  calculateTimeOffDebitMinutes,
+  DEFAULT_TIME_BANK_EXPIRY_MONTHS,
+  formatOvertimeDestinationLabel,
+  resolveDefaultOvertimeDestination,
+  stripOvertimeDecisionTags,
+} from '@/modules/attendance/domain/overtimeTimeBankDomain';
 import {
   getNotificationsSupabase,
   createNotificationSupabase,
@@ -111,7 +128,10 @@ import {
   AbsenceJustification, 
   NotificationItem,
   ManagerReminder,
-  PjDeliverableReport
+  PjDeliverableReport,
+  OvertimeDestination,
+  TimeBankMovement,
+  TimeBankMovementType
 } from './types';
 import { 
   CheckCircle2, 
@@ -334,6 +354,7 @@ function AppContent() {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [reminders, setReminders] = useState<ManagerReminder[]>([]);
   const [pjReports, setPjReports] = useState<PjDeliverableReport[]>([]);
+  const [timeBankMovements, setTimeBankMovements] = useState<TimeBankMovement[]>([]);
   const isRhUser = Boolean(activeEmployee?.isRh || activeEmployee?.roleType === 'rh' || activeEmployee?.isMasterManager);
   
   // Employee Tabs
@@ -393,7 +414,7 @@ function AppContent() {
         const empIds = finalEmployees.map(e => e.id);
         const validScopeIds = empIds.filter(isUuid);
 
-        const [dbShifts, dbReminders, dbRequests, dbJustifications] = await Promise.all([
+        const [dbShifts, dbReminders, dbRequests, dbJustifications, dbTimeBank] = await Promise.all([
           getShiftsSupabase(empIds),
           getRemindersSupabase({
             companyId: currentEmp.companyId,
@@ -402,6 +423,7 @@ function AppContent() {
           }),
           validScopeIds.length > 0 ? getSolicitacoesSupabase(validScopeIds) : Promise.resolve([]),
           validScopeIds.length > 0 ? getJustificativasSupabase(validScopeIds) : Promise.resolve([]),
+          validScopeIds.length > 0 ? getTimeBankMovementsSupabase(validScopeIds, currentEmp.companyId) : Promise.resolve([]),
         ]);
 
         const enrichedRequests = (dbRequests || []).map(r => {
@@ -430,6 +452,7 @@ function AppContent() {
         setReminders(dbReminders || []);
         setRequests(enrichedRequests);
         setJustifications(enrichedJustifications);
+        setTimeBankMovements(dbTimeBank || []);
 
         const dbNotifications = await getNotificationsSupabase(currentEmp.id);
         setNotifications(dbNotifications || []);
@@ -1141,7 +1164,7 @@ function AppContent() {
           title: isForgetfulness ? 'Registro de Ponto: Ajuste de Esquecimento' : 'Alerta de Hora Extra / Saída Fora do Horário',
           message: isForgetfulness
             ? `${activeEmployee.name} registrou a saída às ${timeStr} informando esquecimento de batida e encerramento efetivo no horário previsto (${targetShift?.endTime || '15:20'}). Ponto gravado para auditoria (Portaria 671 MTE).`
-            : `${activeEmployee.name} registrou saída às ${timeStr} (+${overtimeDiffMinutes} min após o término previsto às ${targetShift?.endTime || '17:00'}). Motivo informado: "${notesOrReason || 'Permanência após o expediente'}". Requer homologação no Banco de Horas.`,
+            : `${activeEmployee.name} registrou saída às ${timeStr} (+${overtimeDiffMinutes} min após o término previsto às ${targetShift?.endTime || '17:00'}). Motivo informado: "${notesOrReason || 'Permanência após o expediente'}". Requer homologação do gestor em Aprovações & Faltas (Banco de Horas ou Folha).`,
           type: isForgetfulness ? 'system' : 'approval',
           actionRequired: !isForgetfulness,
         });
@@ -1201,14 +1224,28 @@ function AppContent() {
       }
     }
     const tempId = `req-${Date.now()}`;
+    const timeOffCategory = req.type === 'time_off' ? resolveTimeOffCategory(req.timeOffType) : undefined;
+    const finalEndDate = req.type === 'time_off' ? (req.endDate || req.date || getTodayDateString()) : undefined;
+    const daysCount = req.type === 'time_off'
+      ? Math.max(1, req.daysCount || calculateInclusiveDays(req.date || getTodayDateString(), finalEndDate))
+      : undefined;
+
     const newRequest: TimeOffRequest = {
       id: tempId,
       employeeId: activeEmployee.id,
       employeeName: activeEmployee.name,
       employeeAvatar: activeEmployee.avatar,
-      type: req.type || 'swap',
+      type: req.type || 'time_off',
       date: req.date || getTodayDateString(),
+      endDate: finalEndDate,
+      timeOffType: timeOffCategory,
+      daysCount,
+      documentName: req.documentName,
+      documentType: req.documentType,
+      documentUrl: req.documentUrl,
       shiftId: req.shiftId,
+      shiftStartTime: req.shiftStartTime,
+      shiftEndTime: req.shiftEndTime,
       targetEmployeeId: req.targetEmployeeId,
       targetEmployeeName: req.targetEmployeeName,
       reason: req.reason || '',
@@ -1236,18 +1273,20 @@ function AppContent() {
         });
         showToast('Proposta Enviada', `Proposta enviada para ${req.targetEmployeeName || 'o colega'}. Assim que ele aceitar, o pedido seguirá para homologação do gestor.`, 'info');
       } else {
-        // Notifica gestores para folga compensatória
+        const meta = getTimeOffTypeMeta(timeOffCategory);
+        const periodText = formatTimeOffPeriodBR(newRequest.date, finalEndDate);
+        // Notifica gestores para folga/afastamento
         const managers = employees.filter(e => e.roleType === 'gestor' || e.isMasterManager || e.isRh);
         managers.forEach(mgr => {
           createNotificationSupabase({
             targetEmployeeId: mgr.id,
-            title: 'Nova Folga Compensatória',
-            message: `${activeEmployee.name} solicitou folga compensatória para ${req.date || 'data selecionada'}.`,
+            title: `Nova Solicitação: ${meta.shortLabel}`,
+            message: `${activeEmployee.name} solicitou ${meta.label} (${periodText}).`,
             type: 'swap',
             actionRequired: true,
           });
         });
-        showToast('Solicitação Enviada', 'Sua solicitação de folga foi enviada para o Gestor e RH.', 'success');
+        showToast('Solicitação Enviada', `Seu pedido de ${meta.shortLabel} (${periodText}) foi enviado para o Gestor e RH.`, 'success');
       }
     } catch (err) {
       console.warn('Erro ao salvar solicitação no Supabase:', err);
@@ -1547,13 +1586,39 @@ function AppContent() {
     showToast('Proposta Recusada', `Você recusou a proposta de troca de ${target.employeeName}.`, 'info');
   };
 
-  const handleApproveRequest = async (id: string, customFeedback?: string) => {
+  const appendTimeBankMovement = (mov: TimeBankMovement | null) => {
+    if (!mov) return;
+    setTimeBankMovements(prev => {
+      const filtered = prev.filter(m => {
+        if (m.id === mov.id) return false;
+        if (mov.shiftId && m.shiftId === mov.shiftId && m.type === mov.type) return false;
+        if (mov.requestId && m.requestId === mov.requestId && m.type === mov.type) return false;
+        return true;
+      });
+      return [mov, ...filtered];
+    });
+  };
+
+  const handleApproveRequest = async (id: string, customFeedback?: string, shiftIdsToRemove?: string[]) => {
     const feedback = customFeedback || 'Aprovado pelo gestor';
     const target = requests.find(r => r.id === id);
     if (!target) return;
 
+    const isFolgaCompensatoria =
+      target.type === 'time_off' &&
+      resolveTimeOffCategory(target.timeOffType) === 'folga_compensatoria';
+    const conflictingShiftsForDebit = isFolgaCompensatoria
+      ? (shiftIdsToRemove && shiftIdsToRemove.length > 0
+          ? shifts.filter(s => shiftIdsToRemove.includes(s.id))
+          : findConflictingShiftsInPeriod(target.employeeId, target.date, target.endDate, shifts))
+      : [];
+
     setRequests(prev => prev.map(r => r.id === id ? { ...r, status: 'approved', managerNotes: feedback } : r));
     await updateSolicitacaoStatusSupabase(id, 'approved', feedback);
+
+    if (shiftIdsToRemove && shiftIdsToRemove.length > 0) {
+      await handleDeleteShiftsBulk(shiftIdsToRemove);
+    }
 
     // Se for troca de turno com colega substituto definido
     if (target.type === 'swap' && target.targetEmployeeId) {
@@ -1606,15 +1671,45 @@ function AppContent() {
       return;
     }
 
+    const timeOffMeta = getTimeOffTypeMeta(target.timeOffType);
+    const periodText = formatTimeOffPeriodBR(target.date, target.endDate);
+    let debitedTimeBankMsg = '';
+
+    if (isFolgaCompensatoria && target.employeeId) {
+      const targetEmp = employees.find(e => e.id === target.employeeId);
+      const debitMin = calculateTimeOffDebitMinutes(target, targetEmp, conflictingShiftsForDebit);
+      if (debitMin > 0) {
+        const savedMov = await createTimeBankMovementSupabase({
+          companyId: targetEmp?.companyId || activeEmployee?.companyId,
+          employeeId: target.employeeId,
+          requestId: target.id,
+          referenceDate: normalizeDateToISO(target.date) || getTodayDateString(),
+          type: 'compensacao_folga',
+          minutes: -debitMin,
+          multiplier: 1,
+          reason: `Compensação automática: Folga Compensatória (${periodText})`,
+          createdById: activeEmployee?.id,
+        });
+        appendTimeBankMovement(savedMov);
+        debitedTimeBankMsg = ` (-${formatMinutesToHoursString(debitMin)} debitadas do Banco de Horas)`;
+      }
+    }
+
     if (target?.employeeId) {
       await createNotificationSupabase({
         targetEmployeeId: target.employeeId,
-        title: 'Solicitação Aprovada',
-        message: `Sua solicitação de folga compensatória para ${target.date} foi aprovada. Parecer: "${feedback}".`,
+        title: `${timeOffMeta.shortLabel} Aprovada`,
+        message: `Sua solicitação de ${timeOffMeta.label} (${periodText}) foi aprovada${debitedTimeBankMsg}. Parecer: "${feedback}".`,
         type: 'approval',
       });
     }
-    showToast('Solicitação Aprovada', 'A solicitação foi aprovada e salva no Supabase.', 'success');
+    showToast(
+      'Solicitação Aprovada',
+      shiftIdsToRemove && shiftIdsToRemove.length > 0
+        ? `${timeOffMeta.shortLabel} aprovada e ${shiftIdsToRemove.length} turno(s) desescalados no período${debitedTimeBankMsg}.`
+        : `A solicitação foi aprovada e salva no Supabase${debitedTimeBankMsg}.`,
+      'success'
+    );
   };
 
   const handleRejectRequest = async (id: string, customFeedback?: string) => {
@@ -1623,17 +1718,159 @@ function AppContent() {
     setRequests(prev => prev.map(r => r.id === id ? { ...r, status: 'rejected', managerNotes: feedback } : r));
     await updateSolicitacaoStatusSupabase(id, 'rejected', feedback);
     if (target?.employeeId) {
+      const label = target.type === 'swap' ? 'troca de turno' : getTimeOffTypeMeta(target.timeOffType).label;
+      const periodText = target.type === 'swap' ? target.date : formatTimeOffPeriodBR(target.date, target.endDate);
       await createNotificationSupabase({
         targetEmployeeId: target.employeeId,
         title: 'Solicitação Recusada',
-        message: `Sua solicitação de ${target.type === 'swap' ? 'troca de turno' : 'folga compensatória'} para ${target.date} foi recusada. Motivo: "${feedback}".`,
+        message: `Sua solicitação de ${label} (${periodText}) foi recusada. Motivo: "${feedback}".`,
         type: 'approval',
       });
     }
     showToast('Solicitação Recusada', 'A solicitação foi recusada no Supabase.', 'info');
   };
 
-  const handleApproveJustification = async (id: string, customFeedback?: string, silentToast: boolean = false) => {
+  const handleCreateDirectTimeOff = async (
+    payload: Partial<TimeOffRequest>,
+    shiftIdsToRemove: string[] = []
+  ) => {
+    const targetEmp = employees.find(e => e.id === payload.employeeId);
+    const category = resolveTimeOffCategory(payload.timeOffType);
+    const conflictingShiftsForDebit =
+      category === 'folga_compensatoria' && payload.employeeId
+        ? (shiftIdsToRemove.length > 0
+            ? shifts.filter(s => shiftIdsToRemove.includes(s.id))
+            : findConflictingShiftsInPeriod(
+                payload.employeeId,
+                payload.date || getTodayDateString(),
+                payload.endDate,
+                shifts
+              ))
+        : [];
+
+    const saved = await createDirectTimeOffSupabase(payload, activeEmployee, targetEmp);
+    const meta = getTimeOffTypeMeta(category);
+    const periodText = formatTimeOffPeriodBR(payload.date, payload.endDate);
+
+    const fallbackItem: TimeOffRequest = {
+      id: `req-${Date.now()}`,
+      employeeId: payload.employeeId || '',
+      employeeName: targetEmp?.name || payload.employeeName || 'Colaborador',
+      employeeAvatar: targetEmp?.avatar || payload.employeeAvatar || '',
+      type: 'time_off',
+      date: payload.date || getTodayDateString(),
+      endDate: payload.endDate || payload.date || getTodayDateString(),
+      timeOffType: category,
+      daysCount: Math.max(1, payload.daysCount || calculateInclusiveDays(payload.date, payload.endDate)),
+      documentName: payload.documentName,
+      documentType: payload.documentType,
+      documentUrl: payload.documentUrl,
+      reason: payload.reason || '',
+      status: 'approved',
+      createdAt: new Date().toLocaleDateString('pt-BR'),
+      managerNotes: payload.managerNotes || 'Lançado e aprovado pelo gestor',
+    };
+
+    const effectiveReq = saved || fallbackItem;
+    if (saved) {
+      setRequests(prev => [saved, ...prev.filter(r => r.id !== saved.id)]);
+    } else {
+      setRequests(prev => [fallbackItem, ...prev]);
+    }
+
+    if (shiftIdsToRemove.length > 0) {
+      await handleDeleteShiftsBulk(shiftIdsToRemove);
+    }
+
+    let debitedTimeBankMsg = '';
+    if (category === 'folga_compensatoria' && targetEmp?.id) {
+      const debitMin = calculateTimeOffDebitMinutes(effectiveReq, targetEmp, conflictingShiftsForDebit);
+      if (debitMin > 0) {
+        const savedMov = await createTimeBankMovementSupabase({
+          companyId: targetEmp.companyId || activeEmployee?.companyId,
+          employeeId: targetEmp.id,
+          requestId: effectiveReq.id,
+          referenceDate: normalizeDateToISO(effectiveReq.date) || getTodayDateString(),
+          type: 'compensacao_folga',
+          minutes: -debitMin,
+          multiplier: 1,
+          reason: `Compensação automática: Folga Compensatória lançada pela gestão (${periodText})`,
+          createdById: activeEmployee?.id,
+        });
+        appendTimeBankMovement(savedMov);
+        debitedTimeBankMsg = ` (-${formatMinutesToHoursString(debitMin)} debitadas do Banco de Horas)`;
+      }
+    }
+
+    if (targetEmp?.id) {
+      await createNotificationSupabase({
+        targetEmployeeId: targetEmp.id,
+        title: `${meta.shortLabel} Registrada`,
+        message: `A gestão registrou ${meta.label} (${periodText}) no seu calendário${debitedTimeBankMsg}.`,
+        type: 'approval',
+      });
+    }
+
+    showToast(
+      `${meta.shortLabel} Registrada`,
+      shiftIdsToRemove.length > 0
+        ? `Período ${periodText} salvo e ${shiftIdsToRemove.length} turno(s) desescalados${debitedTimeBankMsg}.`
+        : `Período ${periodText} homologado para ${targetEmp?.name || 'colaborador'}${debitedTimeBankMsg}.`,
+      'success'
+    );
+  };
+
+  const handleManagerUpdateRequest = async (
+    id: string,
+    updates: Partial<TimeOffRequest>,
+    shiftIdsToRemove: string[] = []
+  ) => {
+    const existing = requests.find(r => r.id === id);
+    const nextStart = updates.date || existing?.date || getTodayDateString();
+    const nextEnd = updates.endDate || existing?.endDate || nextStart;
+    const nextDays = Math.max(1, updates.daysCount || calculateInclusiveDays(nextStart, nextEnd));
+    const nextCategory = updates.timeOffType || existing?.timeOffType;
+    const mergedUpdates: Partial<TimeOffRequest> = {
+      ...updates,
+      date: nextStart,
+      endDate: nextEnd,
+      daysCount: nextDays,
+      timeOffType: nextCategory,
+    };
+
+    setRequests(prev => prev.map(r => r.id === id ? { ...r, ...mergedUpdates } : r));
+    await updateSolicitacaoSupabase(id, mergedUpdates);
+
+    if (shiftIdsToRemove.length > 0) {
+      await handleDeleteShiftsBulk(shiftIdsToRemove);
+    }
+
+    const meta = getTimeOffTypeMeta(nextCategory);
+    const periodText = formatTimeOffPeriodBR(nextStart, nextEnd);
+    if (existing?.employeeId) {
+      await createNotificationSupabase({
+        targetEmployeeId: existing.employeeId,
+        title: `Período de ${meta.shortLabel} Atualizado`,
+        message: `O período da sua solicitação de ${meta.label} foi atualizado para ${periodText}.`,
+        type: 'approval',
+      });
+    }
+
+    showToast(
+      'Período Atualizado',
+      shiftIdsToRemove.length > 0
+        ? `Período ajustado para ${periodText} e ${shiftIdsToRemove.length} turno(s) desescalados.`
+        : `Período atualizado para ${periodText}.`,
+      'success'
+    );
+  };
+
+  const handleApproveJustification = async (
+    id: string,
+    customFeedback?: string,
+    silentToast: boolean = false,
+    overtimeDestination?: OvertimeDestination
+  ) => {
     const feedback = customFeedback || 'Homologado pelo RH';
     const target = justifications.find(j => j.id === id);
     setJustifications(prev => prev.map(j => j.id === id ? { ...j, status: 'approved', managerNotes: feedback } : j));
@@ -1646,6 +1883,7 @@ function AppContent() {
     const isForgetExitTarget = isForgetfulnessTarget && (lowerReason.includes('esquecimento de saída') || lowerReason.includes('esquecimento de saida'));
     const isOvertimeTarget = !isForgetfulnessTarget && (lowerReason.includes('hora extra') || (target as any)?.justificationType === 'overtime');
     let isTimeDeviationTarget = lowerReason.includes('atraso') || isEarlyLeaveTarget || isEarlyEntryTarget || isForgetfulnessTarget || isOvertimeTarget;
+    let resolvedOvertimeDest: OvertimeDestination | undefined;
 
     if (target) {
       let targetShift = target.shiftId ? shifts.find(s => s.id === target.shiftId) : undefined;
@@ -1658,23 +1896,58 @@ function AppContent() {
         isTimeDeviationTarget = isTimeDeviationTarget || hasWorkedPunch;
 
         if (hasWorkedPunch) {
+          const targetEmp = employees.find(e => e.id === targetShift!.employeeId);
+          if (isOvertimeTarget) {
+            resolvedOvertimeDest = overtimeDestination || resolveDefaultOvertimeDestination(targetShift.date, targetEmp?.overtimePolicy);
+          }
+
           const abonoLabel = isForgetfulnessTarget
             ? (isForgetExitTarget
                 ? '[HOMOLOGADO GESTOR: Esquecimento de Saída Homologado / Horário Normal Ajustado]'
                 : '[HOMOLOGADO GESTOR: Esquecimento de Entrada Homologado / Horário Normal Ajustado]')
             : isOvertimeTarget
-              ? '[HOMOLOGADO GESTOR: Hora Extra Aprovada]'
+              ? buildOvertimeHomologationTag(resolvedOvertimeDest || 'banco_horas')
               : isEarlyLeaveTarget
                 ? '[ABONO GESTOR: Saída Antecipada Abonada]'
                 : isEarlyEntryTarget
                   ? '[ABONO GESTOR: Entrada Antecipada Abonada]'
                   : '[ABONO GESTOR: Atraso Abonado]';
-          const updatedNotes = targetShift.notes?.includes(abonoLabel)
-            ? targetShift.notes
-            : `${targetShift.notes ? `${targetShift.notes} | ` : ''}${abonoLabel}`;
+
+          const baseNotes = isOvertimeTarget
+            ? stripOvertimeDecisionTags(targetShift.notes)
+            : (targetShift.notes || '');
+          const updatedNotes = baseNotes.includes(abonoLabel)
+            ? baseNotes
+            : `${baseNotes ? `${baseNotes} | ` : ''}${abonoLabel}`;
           const updatedShift = { ...targetShift, notes: updatedNotes };
           setShifts(prev => prev.map(s => s.id === targetShift!.id ? updatedShift : s));
           await updateShiftSupabase(updatedShift);
+
+          if (isOvertimeTarget && resolvedOvertimeDest === 'banco_horas') {
+            const classified = classifyShiftAttendance({
+              shift: updatedShift,
+              employee: targetEmp,
+              justifications,
+            });
+            if (classified.overtimeMinutes > 0) {
+              const refIso = classified.dateIso || normalizeDateToISO(targetShift.date) || getTodayDateString();
+              const expiryMonths = Math.max(1, Math.min(12, Number(targetEmp?.timeBankExpiryMonths) || DEFAULT_TIME_BANK_EXPIRY_MONTHS));
+              const savedMov = await createTimeBankMovementSupabase({
+                companyId: targetEmp?.companyId || activeEmployee?.companyId,
+                employeeId: targetShift.employeeId,
+                shiftId: targetShift.id,
+                referenceDate: refIso,
+                type: 'credito_he',
+                minutes: classified.overtimeMinutes,
+                destination: 'banco_horas',
+                multiplier: 1,
+                expiresAt: addMonthsToIsoDate(refIso, expiryMonths),
+                reason: customFeedback || 'Hora extra homologada para crédito no Banco de Horas',
+                createdById: activeEmployee?.id,
+              });
+              appendTimeBankMovement(savedMov);
+            }
+          }
         } else {
           const updatedShift = { ...targetShift, attendanceStatus: 'justified' as const };
           setShifts(prev => prev.map(s => s.id === targetShift!.id ? updatedShift : s));
@@ -1686,22 +1959,81 @@ function AppContent() {
     if (target?.employeeId) {
       await createNotificationSupabase({
         targetEmployeeId: target.employeeId,
-        title: isTimeDeviationTarget ? 'Justificativa Homologada' : 'Atestado Homologado',
-        message: isTimeDeviationTarget
-          ? `Sua justificativa de horário para ${target.date} foi homologada. Parecer: "${feedback}".`
-          : `Seu atestado médico para ${target.date} foi homologado. Parecer: "${feedback}". As horas do dia foram abonadas.`,
+        title: isOvertimeTarget
+          ? 'Hora Extra Homologada'
+          : isTimeDeviationTarget
+            ? 'Justificativa Homologada'
+            : 'Atestado Homologado',
+        message: isOvertimeTarget && resolvedOvertimeDest
+          ? `Sua hora extra do dia ${target.date} foi homologada (${formatOvertimeDestinationLabel(resolvedOvertimeDest)}). Parecer: "${feedback}".`
+          : isTimeDeviationTarget
+            ? `Sua justificativa de horário para ${target.date} foi homologada. Parecer: "${feedback}".`
+            : `Seu atestado médico para ${target.date} foi homologado. Parecer: "${feedback}". As horas do dia foram abonadas.`,
         type: 'justification',
       });
     }
     if (!silentToast) {
       showToast(
-        isTimeDeviationTarget ? 'Ocorrência Abonada' : 'Atestado Homologado',
-        isTimeDeviationTarget
-          ? 'A justificativa de horário foi homologada pelo gestor.'
-          : 'O atestado/justificativa foi homologado e o turno atualizado no sistema.',
+        isOvertimeTarget ? 'Hora Extra Homologada' : isTimeDeviationTarget ? 'Ocorrência Abonada' : 'Atestado Homologado',
+        isOvertimeTarget && resolvedOvertimeDest
+          ? `Hora extra homologada com destino: ${formatOvertimeDestinationLabel(resolvedOvertimeDest)}.`
+          : isTimeDeviationTarget
+            ? 'A justificativa de horário foi homologada pelo gestor.'
+            : 'O atestado/justificativa foi homologado e o turno atualizado no sistema.',
         'success'
       );
     }
+  };
+
+  const handleHomologateShiftOvertime = async (
+    shiftId: string,
+    destination: OvertimeDestination,
+    customFeedback?: string
+  ) => {
+    const targetShift = shifts.find(s => s.id === shiftId);
+    if (!targetShift) return;
+
+    const targetEmp = employees.find(e => e.id === targetShift.employeeId);
+    const tag = buildOvertimeHomologationTag(destination);
+    const baseNotes = stripOvertimeDecisionTags(targetShift.notes);
+    const updatedNotes = baseNotes ? `${baseNotes} | ${tag}` : tag;
+    const updatedShift: Shift = { ...targetShift, notes: updatedNotes };
+
+    setShifts(prev => prev.map(s => s.id === shiftId ? updatedShift : s));
+    await updateShiftSupabase(updatedShift);
+
+    const classified = classifyShiftAttendance({
+      shift: updatedShift,
+      employee: targetEmp,
+      justifications,
+    });
+
+    if (destination === 'banco_horas' && classified.overtimeMinutes > 0) {
+      const refIso = classified.dateIso || normalizeDateToISO(targetShift.date) || getTodayDateString();
+      const expiryMonths = Math.max(1, Math.min(12, Number(targetEmp?.timeBankExpiryMonths) || DEFAULT_TIME_BANK_EXPIRY_MONTHS));
+      const savedMov = await createTimeBankMovementSupabase({
+        companyId: targetEmp?.companyId || activeEmployee?.companyId,
+        employeeId: targetShift.employeeId,
+        shiftId: targetShift.id,
+        referenceDate: refIso,
+        type: 'credito_he',
+        minutes: classified.overtimeMinutes,
+        destination: 'banco_horas',
+        multiplier: 1,
+        expiresAt: addMonthsToIsoDate(refIso, expiryMonths),
+        reason: customFeedback || 'Hora extra homologada para crédito no Banco de Horas',
+        createdById: activeEmployee?.id,
+      });
+      appendTimeBankMovement(savedMov);
+    }
+
+    const destLabel = formatOvertimeDestinationLabel(destination);
+    await createNotificationSupabase({
+      targetEmployeeId: targetShift.employeeId,
+      title: 'Hora Extra Homologada',
+      message: `Sua hora extra do dia ${formatDateBR(targetShift.date)} (+${classified.overtimeMinutes} min) foi homologada para ${destLabel}.${customFeedback ? ` Parecer: "${customFeedback}".` : ''}`,
+      type: 'approval',
+    });
   };
 
   const handleRejectJustification = async (id: string, customFeedback?: string, silentToast: boolean = false) => {
@@ -1741,13 +2073,40 @@ function AppContent() {
                 : isEarlyEntryTarget
                   ? '[AJUSTE GESTOR: Entrada Antecipada Não Homologada]'
                   : '[AJUSTE GESTOR: Débito de Atraso Confirmado]';
-          const updatedNotes = targetShift.notes?.includes(rejectLabel)
-            ? targetShift.notes
-            : `${targetShift.notes ? `${targetShift.notes} | ` : ''}${rejectLabel}`;
+          const baseNotes = isOvertimeTarget
+            ? stripOvertimeDecisionTags(targetShift.notes)
+            : (targetShift.notes || '');
+          const updatedNotes = baseNotes.includes(rejectLabel)
+            ? baseNotes
+            : `${baseNotes ? `${baseNotes} | ` : ''}${rejectLabel}`;
           const preservedStatus: Shift['attendanceStatus'] = targetShift.attendanceStatus === 'late' ? 'late' : (targetShift.attendanceStatus || 'present');
           const updatedShift: Shift = { ...targetShift, attendanceStatus: preservedStatus, notes: updatedNotes };
           setShifts(prev => prev.map(s => s.id === targetShift!.id ? updatedShift : s));
           await updateShiftSupabase(updatedShift);
+
+          if (!isOvertimeTarget && !isForgetfulnessTarget && !isEarlyEntryTarget && (isEarlyLeaveTarget || lowerReason.includes('atraso'))) {
+            const targetEmp = employees.find(e => e.id === targetShift!.employeeId);
+            const classified = classifyShiftAttendance({
+              shift: updatedShift,
+              employee: targetEmp,
+              justifications,
+            });
+            const debitMin = isEarlyLeaveTarget ? classified.earlyLeaveMinutes : classified.lateMinutes;
+            if (debitMin > 0) {
+              const savedMov = await createTimeBankMovementSupabase({
+                companyId: targetEmp?.companyId || activeEmployee?.companyId,
+                employeeId: targetShift.employeeId,
+                shiftId: targetShift.id,
+                referenceDate: classified.dateIso || normalizeDateToISO(targetShift.date) || getTodayDateString(),
+                type: isEarlyLeaveTarget ? 'debito_saida_antecipada' : 'debito_atraso',
+                minutes: -debitMin,
+                multiplier: 1,
+                reason: feedback,
+                createdById: activeEmployee?.id,
+              });
+              appendTimeBankMovement(savedMov);
+            }
+          }
         } else {
           setShifts(prev => prev.map(s => s.id === targetShift!.id ? { ...s, attendanceStatus: 'absent' } : s));
           await updateShiftAttendanceStatusSupabase(targetShift.id, 'absent');
@@ -1772,6 +2131,97 @@ function AppContent() {
         'info'
       );
     }
+  };
+
+  const handleConfirmTimeBankDebit = async (
+    shiftId: string,
+    kind: 'delay' | 'early_leave',
+    customFeedback?: string
+  ) => {
+    const targetShift = shifts.find(s => s.id === shiftId);
+    if (!targetShift) return;
+
+    const targetEmp = employees.find(e => e.id === targetShift.employeeId);
+    const tag =
+      kind === 'early_leave'
+        ? '[AJUSTE GESTOR: Saída Antecipada Não Abonada]'
+        : '[AJUSTE GESTOR: Débito de Atraso Confirmado]';
+
+    const updatedNotes = targetShift.notes?.includes(tag)
+      ? targetShift.notes
+      : `${targetShift.notes ? `${targetShift.notes} | ` : ''}${tag}`;
+    const updatedShift: Shift = { ...targetShift, notes: updatedNotes };
+    setShifts(prev => prev.map(s => s.id === shiftId ? updatedShift : s));
+    await updateShiftSupabase(updatedShift);
+
+    const classified = classifyShiftAttendance({
+      shift: updatedShift,
+      employee: targetEmp,
+      justifications,
+    });
+    const debitMin = kind === 'early_leave' ? classified.earlyLeaveMinutes : classified.lateMinutes;
+    if (debitMin > 0) {
+      const refIso = classified.dateIso || normalizeDateToISO(targetShift.date) || getTodayDateString();
+      const savedMov = await createTimeBankMovementSupabase({
+        companyId: targetEmp?.companyId || activeEmployee?.companyId,
+        employeeId: targetShift.employeeId,
+        shiftId: targetShift.id,
+        referenceDate: refIso,
+        type: kind === 'early_leave' ? 'debito_saida_antecipada' : 'debito_atraso',
+        minutes: -debitMin,
+        multiplier: 1,
+        reason:
+          customFeedback ||
+          (kind === 'early_leave'
+            ? `Débito de saída antecipada (${debitMin} min)`
+            : `Débito de atraso confirmado (${debitMin} min)`),
+        createdById: activeEmployee?.id,
+      });
+      appendTimeBankMovement(savedMov);
+    }
+  };
+
+  const handleCreateTimeBankManualMovement = async (payload: {
+    employeeId: string;
+    type: TimeBankMovementType;
+    minutes: number;
+    referenceDate: string;
+    reason: string;
+    destination?: OvertimeDestination;
+  }) => {
+    const targetEmp = employees.find(e => e.id === payload.employeeId);
+    const refIso = normalizeDateToISO(payload.referenceDate) || getTodayDateString();
+    const expiryMonths = Math.max(1, Math.min(12, Number(targetEmp?.timeBankExpiryMonths) || DEFAULT_TIME_BANK_EXPIRY_MONTHS));
+
+    const saved = await createTimeBankMovementSupabase({
+      companyId: targetEmp?.companyId || activeEmployee?.companyId,
+      employeeId: payload.employeeId,
+      referenceDate: refIso,
+      type: payload.type,
+      minutes: Math.trunc(payload.minutes),
+      destination: payload.destination,
+      multiplier: 1,
+      expiresAt: payload.minutes > 0 ? addMonthsToIsoDate(refIso, expiryMonths) : undefined,
+      reason: payload.reason,
+      createdById: activeEmployee?.id,
+    });
+    appendTimeBankMovement(saved);
+
+    if (targetEmp?.id) {
+      const signedStr = `${payload.minutes >= 0 ? '+' : '-'}${formatMinutesToHoursString(Math.abs(payload.minutes))}`;
+      await createNotificationSupabase({
+        targetEmployeeId: targetEmp.id,
+        title: payload.type === 'pagamento_folha' ? 'Fechamento de Banco de Horas p/ Folha' : 'Movimentação no Banco de Horas',
+        message: `Registro no seu Banco de Horas (${signedStr}) em ${formatDateBR(refIso)}. Motivo: "${payload.reason}".`,
+        type: 'approval',
+      });
+    }
+
+    showToast(
+      payload.type === 'pagamento_folha' ? 'Baixa p/ Folha Registrada' : 'Lançamento Registrado',
+      `Movimento de ${payload.minutes >= 0 ? '+' : '-'}${formatMinutesToHoursString(Math.abs(payload.minutes))} salvo para ${targetEmp?.name || 'colaborador'}.`,
+      'success'
+    );
   };
 
   const handleApprovePjReport = async (id: string) => {
@@ -1877,6 +2327,7 @@ function AppContent() {
     setNotifications([]);
     setReminders([]);
     setPjReports([]);
+    setTimeBankMovements([]);
     setIsAuthenticated(false);
     setShowLogin(true);
   };
@@ -2108,22 +2559,28 @@ function AppContent() {
             justifications={justifications}
             requests={requests}
             pjReports={pjReports}
+            timeBankMovements={timeBankMovements}
             onApproveRequest={handleApproveRequest}
             onRejectRequest={handleRejectRequest}
+            onCreateDirectTimeOff={handleCreateDirectTimeOff}
+            onUpdateRequest={handleManagerUpdateRequest}
             onApproveJustification={handleApproveJustification}
             onRejectJustification={handleRejectJustification}
+            onHomologateShiftOvertime={handleHomologateShiftOvertime}
+            onConfirmTimeBankDebit={handleConfirmTimeBankDebit}
+            onCreateTimeBankMovement={handleCreateTimeBankManualMovement}
             onApprovePjReport={handleApprovePjReport}
             onRejectPjReport={handleRejectPjReport}
           />
         </div>
       ) : (
         /* EMPLOYEE VIEW */
-        <div className={`flex-1 flex flex-col md:flex-row overflow-hidden ${(employeeTab === 'requests' || employeeTab === 'justifications') && activeEmployee.contractType !== 'PJ' ? (!isDark ? 'bg-[#f4f5f8]' : 'colaborador-page-container') : (!isDark ? 'bg-[#f4f5f8]' : (employeeTab === 'chat' ? 'bg-[#0F1117]' : 'bg-[#050104]'))}`}>
+        <div className={`flex-1 flex flex-col md:flex-row overflow-hidden ${employeeTab === 'requests' || (employeeTab === 'justifications' && activeEmployee.contractType !== 'PJ') ? (!isDark ? 'bg-[#f4f5f8]' : 'colaborador-page-container') : (!isDark ? 'bg-[#f4f5f8]' : (employeeTab === 'chat' ? 'bg-[#0F1117]' : 'bg-[#050104]'))}`}>
           {/* Full-height Collapsible Sidebar on Desktop / Horizontal Sub-Header Bar on Mobile */}
           <EmployeeSidebar
             activeTab={
               activeEmployee.contractType === 'PJ'
-                ? (employeeTab === 'chat' || employeeTab === 'pj_reports' || employeeTab === 'trainings' ? employeeTab : 'overview')
+                ? (employeeTab === 'chat' || employeeTab === 'pj_reports' || employeeTab === 'trainings' || employeeTab === 'requests' ? employeeTab : 'overview')
                 : (employeeTab === 'pj_reports' ? 'overview' : employeeTab)
             }
             onTabChange={(tab) => {
@@ -2197,13 +2654,15 @@ function AppContent() {
                   isLightTheme={!isDark}
                   employees={employees}
                   justifications={justifications}
+                  requests={requests}
+                  timeBankMovements={timeBankMovements}
                   onOpenJustificationModal={handleOpenJustificationModal}
                 />
               );
             })()}
 
             {/* Tab PJ: Painel & Notas PJ (overview) OU Timesheet & Entregas PJ (pj_reports) */}
-            {activeEmployee.contractType === 'PJ' && (employeeTab === 'pj_reports' || employeeTab === 'overview' || employeeTab === 'calendar' || employeeTab === 'requests' || employeeTab === 'justifications') && (() => {
+            {activeEmployee.contractType === 'PJ' && (employeeTab === 'pj_reports' || employeeTab === 'overview' || employeeTab === 'calendar' || employeeTab === 'justifications') && (() => {
               const todayIso = getTodayDateString();
               const pjReminders = (reminders || []).filter(rem => {
                 if (rem.completed) return false;
@@ -2255,8 +2714,8 @@ function AppContent() {
               </ErrorBoundary>
             )}
 
-            {/* Tab 3: Time Off & Swaps (Apenas CLT / Temporário) */}
-            {activeEmployee.contractType !== 'PJ' && employeeTab === 'requests' && (
+            {/* Tab 3: Folgas, Férias & Licenças (CLT, Temporário e PJ) */}
+            {employeeTab === 'requests' && (
               <div
                 className={`relative z-10 space-y-4 transition-colors duration-300 ${
                   !isDark ? 'text-slate-800' : 'text-white'
@@ -2310,7 +2769,7 @@ function AppContent() {
                         Minhas Solicitações
                       </span>
                       <span className="block bg-gradient-to-r from-[#96183c] via-[#f89642] to-[#c98200] bg-clip-text text-transparent">
-                        de Folga e Troca de Turno
+                        {activeEmployee.contractType === 'PJ' ? 'de Folgas e Licenças' : 'de Folga, Licença e Troca'}
                       </span>
                     </h2>
 
@@ -2441,7 +2900,7 @@ function AppContent() {
                           : 'bg-[#0d0d10] border-white/10 text-slate-400'
                       }`}
                     >
-                      Você ainda não possui solicitações de folga ou troca enviadas.
+                      Você ainda não possui solicitações de folga, licença ou troca enviadas.
                     </div>
                   ) : (
                     myRequests.map(req => {
@@ -2499,7 +2958,7 @@ function AppContent() {
                                 className="w-1.5 h-1.5 rounded-full"
                                 style={{ background: accentColor }}
                               />
-                              {req.type === 'swap' ? 'Troca de Turno' : 'Folga'}
+                              {req.type === 'swap' ? 'Troca de Turno' : getTimeOffTypeMeta(req.timeOffType).shortLabel}
                             </span>
 
                             <span
@@ -2563,7 +3022,7 @@ function AppContent() {
                               ? `Troca com ${req.targetEmployeeName}`
                               : req.type === 'swap'
                               ? 'Solicitação de Troca de Turno'
-                              : 'Solicitação de Folga Compensatória'}
+                              : getTimeOffTypeMeta(req.timeOffType).label}
                           </h3>
                           <p className={`text-xs leading-relaxed line-clamp-2 ${
                             !isDark ? 'text-slate-600' : 'text-slate-400'
@@ -2594,9 +3053,26 @@ function AppContent() {
                               ? 'text-amber-800 bg-amber-50 border-amber-200'
                               : 'text-[#F9DE97] bg-[#F59242]/10 border-[#F59242]/20'
                           }`}>
-                            {req.type === 'swap' ? 'Troca' : 'Folga'}
+                            {req.type === 'swap' ? 'Troca' : getTimeOffTypeMeta(req.timeOffType).groupLabel}
                           </span>
                         </div>
+
+                        {req.documentUrl && (
+                          <div className="mb-2">
+                            <button
+                              type="button"
+                              onClick={() => openDocumentSafe(req.documentUrl, req.documentName)}
+                              className={`inline-flex items-center gap-1.5 text-[11px] font-mono px-2.5 py-1 rounded-lg border cursor-pointer transition-colors ${
+                                !isDark
+                                  ? 'text-[#96183c] bg-[#96183c]/10 border-[#96183c]/25 hover:bg-[#96183c]/15'
+                                  : 'text-[#F9DE97] bg-[#F59242]/10 border-[#F59242]/30 hover:bg-[#F59242]/20'
+                              }`}
+                            >
+                              <span>📎</span>
+                              <span className="truncate max-w-[220px]">{req.documentName || 'Ver comprovante'}</span>
+                            </button>
+                          </div>
+                        )}
 
                         {/* Footer Row: Date Pill & CreatedAt */}
                         <div className={`pt-3 border-t flex flex-wrap items-center justify-between gap-2 text-xs ${
@@ -2607,7 +3083,11 @@ function AppContent() {
                               !isDark ? 'bg-slate-100 border-slate-200 text-slate-700' : 'bg-[#0e0f12] border-[#282a33] text-slate-300'
                             }`}>
                               <Calendar className={`w-3.5 h-3.5 ${!isDark ? 'text-slate-500' : 'text-slate-400'}`} />
-                              <span>{formatDateBR(req.date)}</span>
+                              <span>
+                                {req.type === 'time_off'
+                                  ? formatTimeOffPeriodBR(req.date, req.endDate)
+                                  : formatDateBR(req.date)}
+                              </span>
                             </div>
                           </div>
 
@@ -2915,6 +3395,7 @@ function AppContent() {
         onClose={() => setIsManagerRequestsModalOpen(false)}
         requests={requests}
         justifications={justifications}
+        shifts={shifts}
         pjReports={pjReports}
         onApproveRequest={handleApproveRequest}
         onRejectRequest={handleRejectRequest}

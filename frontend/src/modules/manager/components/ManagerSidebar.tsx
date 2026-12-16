@@ -110,7 +110,7 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
     },
     {
       id: 'relatorios',
-      label: 'Relatório de Presenças',
+      label: 'Relatórios & Banco',
       shortLabel: 'Relatórios',
       icon: <FileText className="w-5 h-5" />,
     },
@@ -224,7 +224,7 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
                 <Bell className="w-5 h-5 transition-transform duration-200 hover:scale-110" />
                 {unreadCount > 0 && (
                   <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 bg-gradient-to-br from-[#96183C] to-[#F89847] text-white rounded-full text-[9px] font-black flex items-center justify-center shadow-xs">
-                    {unreadCount}
+                    {unreadCount > 99 ? '99+' : unreadCount}
                   </span>
                 )}
               </div>

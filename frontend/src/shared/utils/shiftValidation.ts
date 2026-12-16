@@ -1,4 +1,9 @@
 import { Shift, TimeOffRequest, AbsenceJustification } from '@/types';
+import {
+  getTimeOffTypeMeta,
+  isDateWithinTimeOffPeriod,
+  normalizeIsoDatePart,
+} from './timeOffTypes';
 
 export interface ShiftConflictResult {
   hasConflict: boolean;
@@ -9,6 +14,7 @@ export interface ShiftConflictResult {
 export interface AbsenceConflictResult {
   hasConflict: boolean;
   type: 'time_off' | 'swap' | 'justification';
+  timeOffLabel?: string;
   reason: string;
   message: string;
 }
@@ -132,18 +138,35 @@ export function checkTimeOffConflict(
 
   if (!employeeId || !dateStr) return null;
 
-  // 1. Verifica solicitações de folga / férias aprovadas
+  // 1. Verifica solicitações de folga / férias / licenças aprovadas (considerando todo o período)
   if (requests && requests.length > 0) {
-    const approvedRequest = requests.find(
-      r => r.employeeId === employeeId && r.date === dateStr && r.status === 'approved'
-    );
+    const approvedRequest = requests.find((r) => {
+      if (r.employeeId !== employeeId || r.status !== 'approved') return false;
+      if (r.type === 'time_off') {
+        return isDateWithinTimeOffPeriod(dateStr, r.date, r.endDate);
+      }
+      return normalizeIsoDatePart(r.date) === normalizeIsoDatePart(dateStr);
+    });
     if (approvedRequest) {
-      const label = approvedRequest.type === 'time_off' ? 'Folga / Férias' : 'Troca de Turno';
+      const meta = getTimeOffTypeMeta(approvedRequest.timeOffType);
+      const label = approvedRequest.type === 'time_off' ? meta.label : 'Troca de Turno';
+      const startIso = normalizeIsoDatePart(approvedRequest.date);
+      const endIso = normalizeIsoDatePart(approvedRequest.endDate) || startIso;
+      const formatBr = (iso: string) => {
+        const parts = iso.split('-');
+        return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : iso;
+      };
+      const periodText =
+        approvedRequest.type === 'time_off' && endIso && endIso > startIso
+          ? `no período de ${formatBr(startIso)} a ${formatBr(endIso)}`
+          : 'para este dia';
+
       return {
         hasConflict: true,
         type: approvedRequest.type,
+        timeOffLabel: label,
         reason: approvedRequest.reason || 'Ausência aprovada pela gestão',
-        message: `O colaborador possui solicitação de ${label} APROVADA para este dia (${approvedRequest.reason || 'Sem justificativa adicional'}).`,
+        message: `O colaborador possui ${label} APROVADA ${periodText} (${approvedRequest.reason || 'Sem justificativa adicional'}).`,
       };
     }
   }

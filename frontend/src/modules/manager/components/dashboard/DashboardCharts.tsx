@@ -510,6 +510,11 @@ export const HoursComparisonChart: React.FC<{
               <span className={`text-sm font-black font-mono ${isDark ? 'text-white' : 'text-slate-900'}`}>
                 +{formatMinutesToHoursString(kpis.overtimeHomologatedMinutes)}
               </span>
+              {kpis.overtimeHomologatedMinutes > 0 && (
+                <span className={`block text-[9px] font-mono mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                  Banco: {formatMinutesToHoursString(kpis.overtimeBankMinutes)} • Folha: {formatMinutesToHoursString(kpis.overtimePayroll50Minutes + kpis.overtimePayroll100Minutes)}
+                </span>
+              )}
             </div>
             <div className={`p-2.5 rounded-xl border ${isDark ? 'bg-[#0e0f12] border-[#282a33]' : 'bg-slate-50 border-slate-200'}`}>
               <span className="text-[10px] font-bold uppercase text-amber-500 block">HE Pendentes</span>

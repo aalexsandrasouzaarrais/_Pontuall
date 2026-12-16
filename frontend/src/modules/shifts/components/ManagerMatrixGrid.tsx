@@ -48,7 +48,7 @@ import {
   ArrowUp,
   ArrowDown
 } from 'lucide-react';
-import { Employee, Shift, TimeOffRequest, AbsenceJustification } from '@/types';
+import { Employee, OvertimeDestination, Shift, TimeBankMovement, TimeBankMovementType, TimeOffCategory, TimeOffRequest, AbsenceJustification } from '@/types';
 import { supabase } from '@/shared/services/supabase';
 import { DEFAULT_TEAM_CHANNELS, ChatChannelItem, ChatMessage } from '@/modules/chat/components/ChatModal';
 import { 
@@ -71,9 +71,22 @@ import {
 import { EmployeesManagementView } from '@/modules/manager/components/EmployeesManagementView';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
 import { DeleteShiftsModal } from './DeleteShiftsModal';
-import { addDaysLocal, startOfWeekMonday, toLocalDateString, getTodayDateString, formatDateBR, normalizeDateToISO, isShiftPast24hWithoutPunch, evaluatePunchTolerance, parseDateSortTimestamp, matchesDateSearchQuery } from '@/shared/utils/dateUtils';
+import { addDaysLocal, startOfWeekMonday, toLocalDateString, getTodayDateString, formatDateBR, formatMinutesToHoursString, normalizeDateToISO, isShiftPast24hWithoutPunch, evaluatePunchTolerance, parseDateSortTimestamp, matchesDateSearchQuery } from '@/shared/utils/dateUtils';
 import { resolveAttendanceReportStatusAndObs } from '@/shared/utils/attendanceUtils';
 import { calculateSafeDurationMinutes, classifyShiftAttendance } from '@/shared/utils/attendanceAnalytics';
+import {
+  buildOvertimeHomologationTag,
+  formatOvertimeDestinationLabel,
+  formatOvertimeDestinationShort,
+  parseOvertimeStatusFromNotes,
+  resolveDefaultOvertimeDestination,
+  stripOvertimeDecisionTags,
+} from '@/shared/utils/overtimeUtils';
+import {
+  buildEffectiveTimeBankLedger,
+  buildTimeBankCsv,
+} from '@/modules/attendance/domain/overtimeTimeBankDomain';
+import { ManagerTimeBankPanel } from '@/modules/attendance/components/ManagerTimeBankPanel';
 import { showPolishedToast } from '@/components/ui/halo-toast';
 import {
   ReminderItem,
@@ -86,6 +99,20 @@ import {
 import { updateJustificativaStatusSupabase, updateSolicitacaoStatusSupabase } from '@/modules/requests/services/requestService';
 import { openDocumentSafe } from '@/shared/services/storageService';
 import { createNotificationSupabase } from '@/modules/notifications/services/notificationService';
+import { ManagerTimeOffModal } from '@/modules/requests/components/ManagerTimeOffModal';
+import { SearchableEmployeeFilter } from '@/shared/components/SearchableEmployeeFilter';
+import { TIME_OFF_TYPE_LIST, getTimeOffTypeMeta, normalizeIsoDatePart } from '@/shared/utils/timeOffTypes';
+import {
+  buildEmployeeFilenameSlug,
+  buildTimeOffCsv,
+  calculateInclusiveDays,
+  countDaysInMonth,
+  doesPeriodOverlapMonth,
+  filterTimeOffRequestsForExport,
+  findConflictingShiftsInPeriod,
+  formatTimeOffPeriodBR,
+  listCoveredYearMonths,
+} from '@/modules/requests/domain/timeOffDomain';
 
 interface ManagerMatrixGridProps {
   employees: Employee[];
@@ -95,7 +122,12 @@ interface ManagerMatrixGridProps {
   onOpenEditShift: (shift: Shift) => void;
   onOpenRequests: () => void;
   onOpenPjModal: () => void;
-  onExportCsv: (targetMonth?: string, targetDept?: string) => void;
+  onExportCsv: (
+    targetMonth?: string,
+    targetDept?: string,
+    targetEmployeeId?: string,
+    targetContractType?: 'all' | 'CLT' | 'PJ' | 'TEMPORARIO'
+  ) => void;
   onAddEmployee: () => void;
   onSwitchToEmployee?: () => void;
   onOpenChat?: () => void;
@@ -112,32 +144,24 @@ interface ManagerMatrixGridProps {
   onDeleteShiftsBulk?: (ids: string[]) => void;
   justifications?: AbsenceJustification[];
   requests?: TimeOffRequest[];
-  onApproveRequest?: (id: string, customFeedback?: string) => void;
+  timeBankMovements?: TimeBankMovement[];
+  onApproveRequest?: (id: string, customFeedback?: string, shiftIdsToRemove?: string[]) => void;
   onRejectRequest?: (id: string, customFeedback?: string) => void;
-  onApproveJustification?: (id: string, customFeedback?: string, silentToast?: boolean) => void | Promise<void>;
+  onCreateDirectTimeOff?: (payload: Partial<TimeOffRequest>, shiftIdsToRemove?: string[]) => void | Promise<void>;
+  onUpdateRequest?: (id: string, updates: Partial<TimeOffRequest>, shiftIdsToRemove?: string[]) => void | Promise<void>;
+  onApproveJustification?: (id: string, customFeedback?: string, silentToast?: boolean, overtimeDestination?: OvertimeDestination) => void | Promise<void>;
   onRejectJustification?: (id: string, customFeedback?: string, silentToast?: boolean) => void | Promise<void>;
-}
-
-export interface BancoHorasItem {
-  id: string;
-  shiftId?: string;
-  employeeId: string;
-  employeeName: string;
-  employeeRole: string;
-  employeeDept: string;
-  employeeAvatar: string;
-  date: string;
-  scheduledTime: string;
-  punchTime: string;
-  diffMinutes: number;
-  diffBadge: string;
-  type: 'hora_extra' | 'atraso' | 'esquecimento' | 'ausencia';
-  typeLabel: string;
-  reason: string;
-  documentName?: string;
-  documentUrl?: string;
-  status: 'Pendente' | 'Homologado' | 'Ajustado' | 'Justificado';
-  feedback: string;
+  onHomologateShiftOvertime?: (shiftId: string, destination: OvertimeDestination, customFeedback?: string) => void | Promise<void>;
+  onConfirmTimeBankDebit?: (shiftId: string, kind: 'delay' | 'early_leave', customFeedback?: string) => void | Promise<void>;
+  onCreateTimeBankMovement?: (payload: {
+    employeeId: string;
+    type: TimeBankMovementType;
+    minutes: number;
+    referenceDate: string;
+    reason: string;
+    destination?: OvertimeDestination;
+  }) => void | Promise<void>;
+  onNavigateToApprovals?: () => void;
 }
 
 export const formatDateToDDMMAAAA = (val?: string): string => {
@@ -169,10 +193,17 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
   onDeleteShiftsBulk,
   justifications = [],
   requests = [],
+  timeBankMovements = [],
   onApproveRequest,
   onRejectRequest,
+  onCreateDirectTimeOff,
+  onUpdateRequest,
   onApproveJustification,
   onRejectJustification,
+  onHomologateShiftOvertime,
+  onConfirmTimeBankDebit,
+  onCreateTimeBankMovement,
+  onNavigateToApprovals,
 }) => {
   // Active top tab state: 'escala' | 'aprovacoes' | 'relatorios' | 'tarefas' | 'chat' | 'colaboradores'
   const [internalActiveTab, setInternalActiveTab] = useState<'escala' | 'aprovacoes' | 'relatorios' | 'tarefas' | 'chat' | 'colaboradores'>(sidebarTab || 'aprovacoes');
@@ -182,6 +213,13 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
   const isRh = propsIsRh || activeEmployee?.isRh || activeEmployee?.roleType === 'rh' || activeEmployee?.isMasterManager;
 
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [isManagerTimeOffModalOpen, setIsManagerTimeOffModalOpen] = useState(false);
+  const [editingTimeOffRequest, setEditingTimeOffRequest] = useState<TimeOffRequest | null>(null);
+  const [pendingTimeOffApproval, setPendingTimeOffApproval] = useState<{
+    request: TimeOffRequest;
+    conflictingShifts: Shift[];
+    feedback?: string;
+  } | null>(null);
 
   useEffect(() => {
     if (sidebarTab) setInternalActiveTab(sidebarTab);
@@ -204,12 +242,17 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
   const [expandedReasons, setExpandedReasons] = useState<Record<string, boolean>>({});
   const [selectedDetailOccurrence, setSelectedDetailOccurrence] = useState<{
     id: string;
+    shiftId?: string;
     employeeId?: string;
     employeeName: string;
     employeeRole: string;
     employeeDept: string;
     employeeAvatar: string;
     type: string;
+    diffMinutes?: number;
+    overtimeRatePercent?: 50 | 100;
+    overtimeDestination?: OvertimeDestination;
+    exceedsDailyCltCap?: boolean;
     reason: string;
     date: string;
     documentName: string;
@@ -233,6 +276,24 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     feedback: '',
   });
 
+  const [overtimeDestinationByRowId, setOvertimeDestinationByRowId] = useState<
+    Record<string, OvertimeDestination>
+  >({});
+
+  const getSelectedOvertimeDestination = (row?: {
+    id: string;
+    employeeId?: string;
+    date: string;
+    overtimeDestination?: OvertimeDestination;
+  }): OvertimeDestination => {
+    if (!row) return 'banco_horas';
+    const override = overtimeDestinationByRowId[row.id];
+    if (override) return override;
+    if (row.overtimeDestination) return row.overtimeDestination;
+    const emp = row.employeeId ? employees.find(e => e.id === row.employeeId) : undefined;
+    return resolveDefaultOvertimeDestination(row.date, emp?.overtimePolicy);
+  };
+
   const [approvalsData, setApprovalsData] = useState<Array<{
     id: string;
     shiftId?: string;
@@ -242,9 +303,17 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     employeeDept: string;
     employeeAvatar: string;
     type: string;
+    isTimeOffRequest?: boolean;
+    timeOffType?: TimeOffCategory;
+    endDate?: string;
+    daysCount?: number;
+    rawRequest?: TimeOffRequest;
     reason: string;
     date: string;
     diffMinutes?: number;
+    overtimeRatePercent?: 50 | 100;
+    overtimeDestination?: OvertimeDestination;
+    exceedsDailyCltCap?: boolean;
     documentName: string;
     documentUrl?: string;
     status: 'Aprovado' | 'Recusado / Falta' | 'Falta Lançada' | 'Pendente';
@@ -285,23 +354,17 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
 
   // Tab 3 (Relatórios) & Banco de Horas States
   const [relatorioSubTab, setRelatorioSubTab] = useState<'geral' | 'banco_horas'>('geral');
-  const [bancoHorasData, setBancoHorasData] = useState<BancoHorasItem[]>([]);
-  const [bancoHorasSearch, setBancoHorasSearch] = useState('');
-  const [bancoHorasDate, setBancoHorasDate] = useState('');
-  const [bancoHorasDept, setBancoHorasDept] = useState('all');
-  const [bancoHorasStatus, setBancoHorasStatus] = useState<'all' | 'pending' | 'homologated' | 'adjusted'>('all');
-  const [selectedDetailBancoItem, setSelectedDetailBancoItem] = useState<BancoHorasItem | null>(null);
-  const [expandedBancoReasons, setExpandedBancoReasons] = useState<Record<string, boolean>>({});
 
-  const toggleExpandBancoReason = (id: string) => {
-    setExpandedBancoReasons(prev => ({ ...prev, [id]: !prev[id] }));
-  };
-
-  // Estados e cálculos para exportação mensal de presenças e aprovações
+  // Estados e cálculos para exportação mensal de presenças, banco de horas, aprovações e folgas
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
-  const [exportModalContext, setExportModalContext] = useState<'attendance' | 'approvals'>('attendance');
+  const [exportModalContext, setExportModalContext] = useState<'attendance' | 'approvals' | 'time_off' | 'time_bank'>('attendance');
   const [exportReportFormat, setExportReportFormat] = useState<'detailed' | 'consolidated_employees_dept' | 'consolidated_dept'>('consolidated_employees_dept');
+  const [timeBankExportFormat, setTimeBankExportFormat] = useState<'summary' | 'statement'>('summary');
   const [selectedExportDept, setSelectedExportDept] = useState<string>('all');
+  const [selectedExportEmployeeId, setSelectedExportEmployeeId] = useState<string>('all');
+  const [selectedTimeOffTypeFilter, setSelectedTimeOffTypeFilter] = useState<'all' | TimeOffCategory>('all');
+  const [selectedExportContractFilter, setSelectedExportContractFilter] = useState<'all' | 'CLT' | 'PJ' | 'TEMPORARIO'>('all');
+  const [selectedTimeOffStatusFilter, setSelectedTimeOffStatusFilter] = useState<'all' | 'approved' | 'pending' | 'rejected'>('all');
   const [selectedExportMonth, setSelectedExportMonth] = useState<string>(() => {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -393,19 +456,25 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
 
     (approvalsData || []).forEach(item => {
       if (!item.date) return;
-      const iso = normalizeDateToISO(item.date);
-      const key = iso.substring(0, 7);
-      if (monthsMap.has(key)) {
-        monthsMap.get(key)!.count++;
-      } else {
-        const [y, m] = key.split('-').map(Number);
-        if (y && m && m >= 1 && m <= 12) {
-          monthsMap.set(key, {
-            label: `${monthNames[m - 1]}/${y}`,
-            count: 1
-          });
+      const startIso = normalizeIsoDatePart(item.date) || normalizeDateToISO(item.date);
+      const coveredMonths = item.isTimeOffRequest
+        ? listCoveredYearMonths(startIso, item.endDate)
+        : [startIso.substring(0, 7)];
+
+      coveredMonths.forEach(key => {
+        if (!key) return;
+        if (monthsMap.has(key)) {
+          monthsMap.get(key)!.count++;
+        } else {
+          const [y, m] = key.split('-').map(Number);
+          if (y && m && m >= 1 && m <= 12) {
+            monthsMap.set(key, {
+              label: `${monthNames[m - 1]}/${y}`,
+              count: 1
+            });
+          }
         }
-      }
+      });
     });
 
     const list = Array.from(monthsMap.entries()).map(([key, val]) => ({
@@ -423,12 +492,146 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     return list;
   }, [approvalsData]);
 
-  const handleOpenExportModal = (context: 'attendance' | 'approvals') => {
+  const availableTimeOffExportMonths = useMemo(() => {
+    const monthsMap = new Map<string, { label: string; count: number }>();
+    const monthNames = [
+      'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+      'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
+    ];
+    const now = new Date();
+    const curYear = now.getFullYear();
+    const curMonth = now.getMonth();
+    const curKey = `${curYear}-${String(curMonth + 1).padStart(2, '0')}`;
+
+    const prevDate = new Date(curYear, curMonth - 1, 1);
+    const prevKey = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+
+    monthsMap.set(curKey, { label: `${monthNames[curMonth]}/${curYear} (Mês Atual)`, count: 0 });
+    monthsMap.set(prevKey, { label: `${monthNames[prevDate.getMonth()]}/${prevDate.getFullYear()} (Mês Anterior)`, count: 0 });
+
+    const timeOffRequests = (requests || []).filter((r) => r.type === 'time_off');
+    timeOffRequests.forEach((r) => {
+      const covered = listCoveredYearMonths(r.date, r.endDate);
+      covered.forEach((key) => {
+        if (monthsMap.has(key)) {
+          monthsMap.get(key)!.count++;
+        } else {
+          const [y, m] = key.split('-').map(Number);
+          if (y && m && m >= 1 && m <= 12) {
+            monthsMap.set(key, { label: `${monthNames[m - 1]}/${y}`, count: 1 });
+          }
+        }
+      });
+    });
+
+    const list = Array.from(monthsMap.entries()).map(([key, val]) => ({
+      key,
+      label: val.label,
+      count: val.count,
+    }));
+
+    list.push({
+      key: 'all',
+      label: 'Todos os Períodos / Histórico Completo',
+      count: timeOffRequests.length,
+    });
+
+    return list;
+  }, [requests]);
+
+  const timeBankLedger = useMemo(
+    () =>
+      buildEffectiveTimeBankLedger({
+        employees,
+        shifts,
+        requests,
+        justifications,
+        persistedMovements: timeBankMovements,
+      }),
+    [employees, shifts, requests, justifications, timeBankMovements]
+  );
+
+  const availableTimeBankExportMonths = useMemo(() => {
+    const monthsMap = new Map<string, { label: string; count: number }>();
+    const monthNames = [
+      'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+      'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
+    ];
+    const now = new Date();
+    const curYear = now.getFullYear();
+    const curMonth = now.getMonth();
+    const curKey = `${curYear}-${String(curMonth + 1).padStart(2, '0')}`;
+    const prevDate = new Date(curYear, curMonth - 1, 1);
+    const prevKey = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+
+    monthsMap.set(curKey, { label: `${monthNames[curMonth]}/${curYear} (Mês Atual)`, count: 0 });
+    monthsMap.set(prevKey, { label: `${monthNames[prevDate.getMonth()]}/${prevDate.getFullYear()} (Mês Anterior)`, count: 0 });
+
+    const addToMonth = (key: string, delta: number) => {
+      if (!key || delta <= 0) return;
+      if (monthsMap.has(key)) {
+        monthsMap.get(key)!.count += delta;
+      } else {
+        const [y, mo] = key.split('-').map(Number);
+        if (y && mo && mo >= 1 && mo <= 12) {
+          monthsMap.set(key, { label: `${monthNames[mo - 1]}/${y}`, count: delta });
+        }
+      }
+    };
+
+    timeBankLedger.allMovements.forEach((m) => {
+      addToMonth((m.referenceDate || '').substring(0, 7), 1);
+    });
+
+    let nonBankShiftsTotal = 0;
+    timeBankLedger.summaries.forEach((s) => {
+      Object.entries(s.monthlyOvertime || {}).forEach(([key, bucket]) => {
+        if (bucket.nonBankShiftCount > 0) {
+          addToMonth(key, bucket.nonBankShiftCount);
+          nonBankShiftsTotal += bucket.nonBankShiftCount;
+        }
+      });
+    });
+
+    const list = Array.from(monthsMap.entries()).map(([key, val]) => ({
+      key,
+      label: val.label,
+      count: val.count,
+    }));
+
+    list.unshift({
+      key: 'all',
+      label: 'Saldo Acumulado Completo (Todos os Lançamentos)',
+      count: timeBankLedger.allMovements.length + nonBankShiftsTotal,
+    });
+
+    return list;
+  }, [timeBankLedger.allMovements, timeBankLedger.summaries]);
+
+  const handleOpenExportModal = (context: 'attendance' | 'approvals' | 'time_off' | 'time_bank') => {
     setExportModalContext(context);
-    const targetList = context === 'approvals' ? availableApprovalsExportMonths : availableExportMonths;
+    setSelectedExportEmployeeId('all');
+    setSelectedExportContractFilter('all');
+    if (context === 'time_off') {
+      setSelectedTimeOffTypeFilter('all');
+      setSelectedTimeOffStatusFilter('all');
+    }
+    const targetList =
+      context === 'time_off'
+        ? availableTimeOffExportMonths
+        : context === 'approvals'
+          ? availableApprovalsExportMonths
+          : context === 'time_bank'
+            ? availableTimeBankExportMonths
+            : availableExportMonths;
     const now = new Date();
     const curKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-    if (targetList.some(m => m.key === curKey)) {
+    if (context === 'time_bank') {
+      setSelectedExportMonth('all');
+    } else if (context === 'time_off' && targetList.some(m => m.key === 'all')) {
+      const curItem = targetList.find(m => m.key === curKey);
+      setSelectedExportMonth(curItem && curItem.count > 0 ? curKey : 'all');
+    } else if (targetList.some(m => m.key === curKey)) {
       setSelectedExportMonth(curKey);
     } else if (targetList.length > 0) {
       setSelectedExportMonth(targetList[0].key);
@@ -502,7 +705,13 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       const isEarlyEntryJust = rLower.includes('entrada antecipada') || (j as any).justificationType === 'early_entry';
       const isDelayJust = rLower.includes('atraso') || (j as any).justificationType === 'delay';
       const isAbsenceJust = (j as any).justificationType === 'absence' || rLower.includes('ausência') || rLower.includes('ausencia') || rLower.includes('falta');
-      const resolvedShiftId = j.shiftId || (shifts || []).find(s => s.employeeId === j.employeeId && s.date === j.date)?.id;
+      const resolvedShift = j.shiftId
+        ? (shifts || []).find(s => s.id === j.shiftId)
+        : (shifts || []).find(s => s.employeeId === j.employeeId && s.date === j.date);
+      const resolvedShiftId = resolvedShift?.id || j.shiftId;
+      const classifiedForJust = isOvertimeJust && resolvedShift
+        ? classifyShiftAttendance({ shift: resolvedShift, employee: emp, justifications })
+        : undefined;
       const typeLabel = isOvertimeJust
         ? 'Hora Extra'
         : isEntryForgetfulness
@@ -518,7 +727,9 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                   : isAbsenceJust
                     ? (j.status === 'approved' ? 'Falta Justificada' : 'Justificativa de Ausência')
                     : 'Atestado Médico';
-      const parsedDiff = (j as any).delayMinutes || (j.reason?.match(/(\d+)\s*min/)?.[1] ? Number(j.reason?.match(/(\d+)\s*min/)?.[1]) : undefined);
+      const parsedDiff = isOvertimeJust && classifiedForJust && classifiedForJust.overtimeMinutes > 0
+        ? classifiedForJust.overtimeMinutes
+        : ((j as any).delayMinutes || (j.reason?.match(/(\d+)\s*min/)?.[1] ? Number(j.reason?.match(/(\d+)\s*min/)?.[1]) : undefined));
       const hasDocUrl = Boolean(j.documentUrl && j.documentUrl.trim() !== '' && j.documentUrl !== 'null' && j.documentUrl !== 'undefined');
       return {
         id: j.id,
@@ -530,12 +741,21 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         employeeAvatar: emp?.avatar || j.employeeAvatar || '',
         type: typeLabel,
         diffMinutes: parsedDiff,
+        overtimeRatePercent: isOvertimeJust ? (classifiedForJust?.overtimeRatePercent) : undefined,
+        overtimeDestination: isOvertimeJust ? (classifiedForJust?.overtimeDestination) : undefined,
+        exceedsDailyCltCap: isOvertimeJust && parsedDiff ? parsedDiff > 120 : false,
         reason: j.reason,
         date: j.date,
         documentName: hasDocUrl ? (j.documentName || 'Comprovante.pdf') : undefined,
         documentUrl: hasDocUrl ? j.documentUrl : undefined,
         status: (j.status === 'approved' ? 'Aprovado' : j.status === 'rejected' ? 'Recusado / Falta' : 'Pendente') as 'Aprovado' | 'Recusado / Falta' | 'Falta Lançada' | 'Pendente',
-        actionText: j.status === 'approved' ? 'Homologado' : j.status === 'rejected' ? 'Não homologado' : undefined,
+        actionText: j.status === 'approved'
+          ? (isOvertimeJust && classifiedForJust?.overtimeDestination
+              ? formatOvertimeDestinationShort(classifiedForJust.overtimeDestination)
+              : 'Homologado')
+          : j.status === 'rejected'
+            ? 'Não homologado'
+            : undefined,
         feedback: j.managerNotes || '',
       };
     });
@@ -548,10 +768,12 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         ? `${r.reason} (Com: ${r.targetEmployeeName || targetEmp?.name} • ${peerBadge})`
         : r.reason;
 
-      const typeLabel = r.type === 'swap' 
-        ? 'Troca de Turno' 
-        : r.type === 'time_off' 
-        ? 'Folga / Dispensa' 
+      const timeOffMeta = getTimeOffTypeMeta(r.timeOffType);
+      const hasDocUrl = Boolean(r.documentUrl && r.documentUrl.trim() !== '' && r.documentUrl !== 'null' && r.documentUrl !== 'undefined');
+      const typeLabel = r.type === 'swap'
+        ? 'Troca de Turno'
+        : r.type === 'time_off'
+        ? timeOffMeta.label
         : 'Alteração de Escala';
 
       return {
@@ -562,10 +784,17 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         employeeDept: emp?.department || 'Geral',
         employeeAvatar: emp?.avatar || r.employeeAvatar || '',
         type: typeLabel,
+        isTimeOffRequest: r.type === 'time_off',
+        timeOffType: r.timeOffType,
+        endDate: r.endDate,
+        daysCount: r.daysCount,
+        rawRequest: r,
         reason: formattedReason,
         date: r.date,
-        documentName: 'Não se aplica',
-        documentUrl: undefined,
+        documentName: r.type === 'time_off'
+          ? (hasDocUrl ? (r.documentName || 'Comprovante.pdf') : 'Sem anexo')
+          : 'Não se aplica',
+        documentUrl: r.type === 'time_off' && hasDocUrl ? r.documentUrl : undefined,
         status: (r.status === 'approved' ? 'Aprovado' : r.status === 'rejected' ? 'Recusado / Falta' : 'Pendente') as 'Aprovado' | 'Recusado / Falta' | 'Falta Lançada' | 'Pendente',
         actionText: r.status === 'approved' ? 'Aprovado' : r.status === 'rejected' ? 'Recusado' : undefined,
         feedback: r.managerNotes || '',
@@ -658,7 +887,8 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
 
     // Ocorrências de Atraso, Antecipação e Horas Extras apuradas imediatamente pelas batidas e notas para a Central Única de Aprovações
     const mappedDelaysAndOvertimeFromShifts = (shifts || []).flatMap(s => {
-      const emp = employees.find(e => e.id === s.employeeId) || emp1;
+      const realEmployee = employees.find(e => e.id === s.employeeId);
+      const emp = realEmployee || emp1;
       const results: Array<{
         id: string;
         shiftId: string;
@@ -669,6 +899,9 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         employeeAvatar: string;
         type: string;
         diffMinutes?: number;
+        overtimeRatePercent?: 50 | 100;
+        overtimeDestination?: OvertimeDestination;
+        exceedsDailyCltCap?: boolean;
         reason: string;
         date: string;
         documentName: string;
@@ -747,37 +980,46 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         }
       }
 
-      // 2. Avaliar Saída (Hora Extra, Saída Antecipada ou Esquecimento)
-      const outTol = (s.endTime && s.checkOutTime)
-        ? evaluatePunchTolerance(s.endTime, s.checkOutTime, 'saida', 10)
-        : null;
-      const hasHe = Boolean(s.notes?.includes('[HE')) || Boolean(outTol?.isOvertime);
-      const hasEarlyLeave = !hasHe && (Boolean(s.notes?.includes('[Saída Antecipada') || s.notes?.includes('[Saida Antecipada')) || Boolean(outTol?.isEarlyLeave));
+      // 2. Avaliar Saída (Hora Extra, Saída Antecipada ou Esquecimento) usando mesma fonte de verdade do Dashboard
+      const classifiedShift = classifyShiftAttendance({
+        shift: s,
+        employee: realEmployee,
+        justifications,
+      });
+      const parsedExitNotes = parseOvertimeStatusFromNotes(s.notes);
       const isForgetfulnessExit = Boolean(
-        s.notes?.includes('Esquecimento de Saída') ||
-        s.notes?.includes('Esquecimento de Saida') ||
-        (s.notes?.includes('Justificativa Esquecimento') && !s.notes?.includes('Esquecimento de Entrada'))
+        parsedExitNotes.isForgetfulnessExit &&
+          (s.notes?.includes('Esquecimento de Saída') ||
+            s.notes?.includes('Esquecimento de Saida') ||
+            (s.notes?.includes('Justificativa Esquecimento') && !s.notes?.includes('Esquecimento de Entrada')) ||
+            classifiedShift.overtimeStatus === 'forgetfulness')
+      );
+      const hasEarlyLeave = !isForgetfulnessExit && classifiedShift.overtimeStatus === 'none' && (Boolean(s.notes?.includes('[Saída Antecipada') || s.notes?.includes('[Saida Antecipada')) || classifiedShift.earlyLeaveMinutes > 0);
+      const hasHe = !isForgetfulnessExit && !hasEarlyLeave && (
+        classifiedShift.overtimeMinutes > 0 ||
+        classifiedShift.overtimeStatus === 'homologated' ||
+        classifiedShift.overtimeStatus === 'adjusted' ||
+        (Boolean(s.notes?.includes('[HE')) && !s.checkInTime && classifiedShift.exitExtraMinutes > 0)
       );
 
       if (hasHe || hasEarlyLeave || isForgetfulnessExit) {
         const exitKind = hasEarlyLeave ? 'early_leave' : 'overtime';
         const existingJust = findJustForKind(exitKind);
         if (!existingJust) {
-          const heMatch = s.notes?.match(/\[HE \+(\d+)m/);
           const earlyLeaveMatch = s.notes?.match(/\[Sa[íi]da Antecipada (\d+)m/);
           const diffMins = hasHe
-            ? (heMatch ? Number(heMatch[1]) : (outTol?.isOvertime ? outTol.diffMinutes : 0))
-            : (earlyLeaveMatch ? Number(earlyLeaveMatch[1]) : (outTol?.isEarlyLeave ? outTol.diffMinutes : 0));
+            ? (classifiedShift.overtimeMinutes > 0 ? classifiedShift.overtimeMinutes : classifiedShift.exitExtraMinutes)
+            : (earlyLeaveMatch ? Number(earlyLeaveMatch[1]) : classifiedShift.earlyLeaveMinutes);
 
           const isHomologated = Boolean(
-            (hasHe && s.notes?.includes('[HOMOLOGADO GESTOR: Hora Extra')) ||
+            (hasHe && classifiedShift.isOvertimeHomologated) ||
             (isForgetfulnessExit && (s.notes?.includes('Esquecimento de Saída Homologado') || (s.notes?.includes('Esquecimento Homologado') && !s.notes?.includes('Esquecimento de Entrada')))) ||
-            (hasEarlyLeave && s.notes?.includes('[ABONO GESTOR: Saída Antecipada'))
+            (hasEarlyLeave && parsedExitNotes.isEarlyLeaveAbonado)
           );
           const isAdjusted = Boolean(
-            (hasHe && (s.notes?.includes('[AJUSTE GESTOR: Ajustado') || s.notes?.includes('Hora Extra Não Homologada'))) ||
+            (hasHe && classifiedShift.isOvertimeAdjusted) ||
             (isForgetfulnessExit && (s.notes?.includes('Esquecimento de Saída Não Aceito') || (s.notes?.includes('Esquecimento Não Aceito') && !s.notes?.includes('Esquecimento de Entrada')))) ||
-            (hasEarlyLeave && s.notes?.includes('Saída Antecipada Não Abonada'))
+            (hasEarlyLeave && parsedExitNotes.isEarlyLeaveDebited)
           );
 
           results.push({
@@ -790,16 +1032,27 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
             employeeAvatar: emp.avatar || '',
             type: hasEarlyLeave ? 'Saída Antecipada' : isForgetfulnessExit ? 'Esquecimento de Saída' : 'Hora Extra',
             diffMinutes: diffMins,
+            overtimeRatePercent: hasHe ? classifiedShift.overtimeRatePercent : undefined,
+            overtimeDestination: hasHe ? classifiedShift.overtimeDestination : undefined,
+            exceedsDailyCltCap: hasHe ? diffMins > 120 : false,
             reason: hasEarlyLeave
               ? `Saída às ${s.checkOutTime || '--:--'} (previsto ${s.endTime})${diffMins ? ` • -${diffMins} min antes do término` : ''} — aguardando justificativa ou decisão do gestor.`
               : isForgetfulnessExit
-                ? `Saída registrada às ${s.checkOutTime || '--:--'} (previsto ${s.endTime})${diffMins ? ` • +${diffMins} min após o término` : ''} — Esquecimento de batida declarado.`
-                : `Saída às ${s.checkOutTime || '--:--'} (previsto ${s.endTime})${diffMins ? ` • +${diffMins} min após o término` : ''}.`,
+                ? `Saída registrada às ${s.checkOutTime || '--:--'} (previsto ${s.endTime})${classifiedShift.exitExtraMinutes ? ` • +${classifiedShift.exitExtraMinutes} min após o término` : ''} — Esquecimento de batida declarado.`
+                : `Saída às ${s.checkOutTime || '--:--'} (previsto ${s.endTime})${diffMins ? ` • +${diffMins} min líquidos extras` : ''}.`,
             date: s.date,
             documentName: 'Sem anexo',
             documentUrl: undefined,
             status: isHomologated ? 'Aprovado' : isAdjusted ? 'Recusado / Falta' : 'Pendente',
-            actionText: isHomologated ? (hasEarlyLeave ? 'Abonado' : 'Homologado') : isAdjusted ? (hasEarlyLeave ? 'Debitado' : 'Ajustado') : undefined,
+            actionText: isHomologated
+              ? (hasEarlyLeave
+                  ? 'Abonado'
+                  : hasHe && classifiedShift.overtimeDestination
+                    ? formatOvertimeDestinationShort(classifiedShift.overtimeDestination)
+                    : 'Homologado')
+              : isAdjusted
+                ? (hasEarlyLeave ? 'Debitado' : 'Ajustado')
+                : undefined,
             feedback: '',
           });
         }
@@ -857,161 +1110,10 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     });
 
     setApprovalsData(allApprovals);
-
-    // Ocorrências de Banco de Horas & Registro de Ponto (Exclusivo para jornada com trabalho efetivo)
-    const mappedFromShifts: BancoHorasItem[] = (shifts || []).filter(s => {
-      const hasHe = s.notes && s.notes.includes('[HE');
-      const hasLate = (s.notes && s.notes.includes('[Atraso')) || s.attendanceStatus === 'late';
-      const hasAdjustment = s.notes && (s.notes.includes('Esquecimento') || s.notes.includes('AJUSTE') || s.notes.includes('HOMOLOGADO'));
-      return hasHe || hasLate || hasAdjustment;
-    }).map(s => {
-      const matchedEmp = employees.find(e => e.id === s.employeeId);
-      const emp = matchedEmp || emp1;
-      const classified = classifyShiftAttendance({ shift: s, employee: matchedEmp, justifications });
-      const isHe = Boolean(s.notes?.includes('[HE')) || classified.overtimeMinutes > 0;
-      const isForget = classified.isForgetfulness;
-      const isForgetEntry = isForget && Boolean(s.notes?.toLowerCase().includes('esquecimento de entrada'));
-      const isLate = (Boolean(s.notes?.includes('[Atraso')) || s.attendanceStatus === 'late' || classified.lateMinutes > 0) && !isHe;
-
-      let type: 'hora_extra' | 'atraso' | 'esquecimento' = 'hora_extra';
-      let typeLabel = 'Hora Extra';
-      let diffMinutes = 0;
-      let diffBadge = '0 min';
-
-      if (isForget) {
-        type = 'esquecimento';
-        typeLabel = isForgetEntry ? 'Esquecimento de Entrada' : 'Esquecimento de Saída';
-        diffMinutes = 0;
-        diffBadge = '0 min (Esquecimento)';
-      } else if (isLate) {
-        type = 'atraso';
-        typeLabel = 'Atraso de Entrada';
-        const lateMatch = s.notes?.match(/\[Atraso (\d+)m/);
-        const realLate = lateMatch
-          ? Number(lateMatch[1])
-          : (classified.lateMinutes > 0
-              ? classified.lateMinutes
-              : (s.startTime && s.checkInTime
-                  ? Math.max(0, evaluatePunchTolerance(s.startTime, s.checkInTime, 'entrada', 10).diffMinutes)
-                  : 0));
-        diffMinutes = realLate > 0 ? -realLate : 0;
-        diffBadge = diffMinutes !== 0 ? `${diffMinutes} min` : '0 min';
-      } else if (isHe) {
-        type = 'hora_extra';
-        typeLabel = 'Hora Extra';
-        const heMatch = s.notes?.match(/\[HE \+(\d+)m/);
-        const realHe = heMatch ? Number(heMatch[1]) : classified.overtimeMinutes;
-        diffMinutes = Math.max(0, realHe);
-        diffBadge = `+${diffMinutes} min`;
-      }
-
-      const isHomologated = s.notes?.includes('HOMOLOGADO') || s.notes?.includes('ABONO GESTOR');
-      const isAdjusted = s.notes?.includes('AJUSTE GESTOR');
-      const defaultReason = isLate ? 'Entrada com atraso superior à tolerância CLT' : 'Ocorrência de jornada';
-
-      const shiftJust = (justifications || []).find(j => 
-        (j.shiftId && j.shiftId === s.id) || (j.employeeId === s.employeeId && j.date === s.date)
-      );
-
-      let statusVal: 'Pendente' | 'Homologado' | 'Ajustado' = isHomologated ? 'Homologado' : isAdjusted ? 'Ajustado' : 'Pendente';
-      let feedbackVal = '';
-      if (isAdjusted) {
-        feedbackVal = 'Ponto mantido com ajuste para jornada contratual (sem HE indevida)';
-      } else if (isHomologated) {
-        feedbackVal = 'Aprovado para Banco de Horas / Folha';
-      } else if (shiftJust && shiftJust.status === 'approved') {
-        statusVal = 'Homologado';
-        feedbackVal = 'Atraso abonado com base em atestado/comprovante';
-      }
-
-      return {
-        id: `bh-shift-${s.id}`,
-        shiftId: s.id,
-        employeeId: s.employeeId,
-        employeeName: emp.name,
-        employeeRole: emp.role || 'Colaborador',
-        employeeDept: emp.department || 'Geral',
-        employeeAvatar: emp.avatar || '',
-        date: s.date,
-        scheduledTime: `${s.startTime} às ${s.endTime}`,
-        punchTime: s.checkInTime ? `${s.checkInTime} às ${s.checkOutTime || '--:--'}` : 'Sem batida de ponto',
-        diffMinutes,
-        diffBadge,
-        type,
-        typeLabel,
-        reason: shiftJust?.reason || s.notes || defaultReason,
-        documentName: shiftJust?.documentName,
-        documentUrl: shiftJust?.documentUrl,
-        status: statusVal,
-        feedback: feedbackVal,
-      };
-    });
-
-    const demoHoraExtra: BancoHorasItem = {
-      id: 'bh-sim-1',
-      employeeId: emp1.id,
-      employeeName: emp1.name,
-      employeeRole: emp1.role || 'Analista de Operações',
-      employeeDept: emp1.department || 'Operações',
-      employeeAvatar: emp1.avatar || 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150',
-      date: today,
-      scheduledTime: '08:00 às 15:20',
-      punchTime: '08:00 às 15:59',
-      diffMinutes: 39,
-      diffBadge: '+39 min',
-      type: 'hora_extra',
-      typeLabel: 'Hora Extra',
-      reason: 'Atendimento urgente e suporte estendido a cliente corporativo',
-      status: 'Pendente',
-      feedback: '',
-    };
-
-    const demoAtraso: BancoHorasItem = {
-      id: 'bh-sim-2',
-      employeeId: emp2.id,
-      employeeName: emp2.name || 'Carlos Silveira',
-      employeeRole: emp2.role || 'Supervisor',
-      employeeDept: emp2.department || 'Logística',
-      employeeAvatar: emp2.avatar || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
-      date: today,
-      scheduledTime: '08:00 às 17:00',
-      punchTime: '08:35 às 17:00',
-      diffMinutes: -35,
-      diffBadge: '-35 min',
-      type: 'atraso',
-      typeLabel: 'Atraso de Entrada',
-      reason: 'Atraso de 35 min: Consulta médica matinal com declaração de comparecimento anexada',
-      documentName: 'Declaracao_Comparecimento_Horas.pdf',
-      documentUrl: 'https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf',
-      status: 'Pendente',
-      feedback: '',
-    };
-
-    const demoEsquecimento: BancoHorasItem = {
-      id: 'bh-sim-3',
-      employeeId: emp3.id,
-      employeeName: emp3.name || 'Mariana Rios',
-      employeeRole: emp3.role || 'Atendente',
-      employeeDept: emp3.department || 'Atendimento',
-      employeeAvatar: emp3.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
-      date: today,
-      scheduledTime: '08:00 às 15:20',
-      punchTime: '08:00 às 15:59',
-      diffMinutes: 0,
-      diffBadge: '0 min (Esquecimento)',
-      type: 'esquecimento',
-      typeLabel: 'Esquecimento de Saída',
-      reason: 'Esquecimento de Saída: Saída real no horário previsto (15:20) - Batida às 15:59',
-      status: 'Pendente',
-      feedback: '',
-    };
-
-    const finalBancoHoras: BancoHorasItem[] = [...mappedFromShifts];
-    setBancoHorasData(finalBancoHoras);
   }, [employees, justifications, requests, shifts]);
 
   // Ações de Homologação / Aprovação para Atestados, Faltas, Atrasos e Horas Extras (Central de Aprovações)
-  const handleApproveOccurrence = async (id: string) => {
+  const handleApproveOccurrence = async (id: string, shiftIdsToRemove?: string[]) => {
     const targetItem = approvalsData.find(i => i.id === id);
     const isFalta = targetItem?.type === 'Falta Não Justificada' || id.startsWith('absence-');
     const isEarlyEntry = targetItem?.type === 'Entrada Antecipada';
@@ -1020,7 +1122,33 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     const isHe = targetItem?.type === 'Hora Extra';
     const customFeedback = targetItem?.feedback?.trim() || undefined;
 
-    const actionText = isFalta ? 'Abonada' : isAtraso ? 'Abonado' : isHe ? 'Homologado' : 'Homologado agora';
+    if (shiftIdsToRemove === undefined && targetItem?.isTimeOffRequest && targetItem.rawRequest) {
+      const conflicting = findConflictingShiftsInPeriod(
+        targetItem.rawRequest.employeeId,
+        targetItem.rawRequest.date,
+        targetItem.rawRequest.endDate,
+        shifts
+      );
+      if (conflicting.length > 0) {
+        setPendingTimeOffApproval({
+          request: targetItem.rawRequest,
+          conflictingShifts: conflicting,
+          feedback: customFeedback,
+        });
+        return;
+      }
+    }
+
+    const chosenOvertimeDest: OvertimeDestination = isHe
+      ? getSelectedOvertimeDestination(targetItem)
+      : 'banco_horas';
+    const actionText = isFalta
+      ? 'Abonada'
+      : isAtraso
+        ? 'Abonado'
+        : isHe
+          ? formatOvertimeDestinationShort(chosenOvertimeDest)
+          : 'Homologado agora';
 
     setApprovalsData(prev => prev.map(item => item.id === id ? { 
       ...item, 
@@ -1122,23 +1250,29 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       const matchingJust = id.startsWith('shift-occ-') ? undefined : justifications.find(j => j.id === id);
       if (matchingJust) {
         if (onApproveJustification) {
-          await onApproveJustification(matchingJust.id, customFeedback || 'Hora extra homologada pelo gestor', true);
+          await onApproveJustification(matchingJust.id, customFeedback || 'Hora extra homologada pelo gestor', true, chosenOvertimeDest);
         } else {
           await updateJustificativaStatusSupabase(matchingJust.id, 'approved', customFeedback || 'Hora extra homologada pelo gestor');
         }
       } else if (shiftId) {
-        const targetShift = shifts.find(s => s.id === shiftId);
-        if (targetShift) {
-          onOpenEditShift?.({
-            ...targetShift,
-            notes: `${targetShift.notes || ''} [HOMOLOGADO GESTOR: Hora Extra Aprovada]`
-          });
+        if (onHomologateShiftOvertime) {
+          await onHomologateShiftOvertime(shiftId, chosenOvertimeDest, customFeedback);
+        } else {
+          const targetShift = shifts.find(s => s.id === shiftId);
+          if (targetShift) {
+            const baseNotes = stripOvertimeDecisionTags(targetShift.notes);
+            const tag = buildOvertimeHomologationTag(chosenOvertimeDest);
+            onOpenEditShift?.({
+              ...targetShift,
+              notes: baseNotes ? `${baseNotes} | ${tag}` : tag,
+            });
+          }
         }
       }
       showPolishedToast({
         id: 'homologar-he-success',
         title: 'Hora Extra Homologada!',
-        description: 'As horas extras foram aprovadas e lançadas com sucesso para crédito no Banco de Horas / Folha.',
+        description: `Horas extras aprovadas com destino: ${formatOvertimeDestinationLabel(chosenOvertimeDest)}.`,
         rimVariant: 'success',
         duration: 4000,
       });
@@ -1151,7 +1285,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       const isRequest = requests.some(r => r.id === id);
       if (isRequest) {
         if (onApproveRequest) {
-          onApproveRequest(id, customFeedback);
+          onApproveRequest(id, customFeedback, shiftIdsToRemove);
         } else {
           await updateSolicitacaoStatusSupabase(id, 'approved', customFeedback || 'Aprovado pelo gestor');
         }
@@ -1224,12 +1358,16 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
           await updateJustificativaStatusSupabase(matchingJust.id, 'rejected', customFeedback || 'Ocorrência não abonada pelo gestor');
         }
       } else if (shiftId) {
-        const targetShift = shifts.find(s => s.id === shiftId);
-        if (targetShift) {
-          onOpenEditShift?.({
-            ...targetShift,
-            notes: `${targetShift.notes || ''} ${rejectTag}`
-          });
+        if ((isEarlyLeave || targetItem?.type === 'Atraso de Entrada') && onConfirmTimeBankDebit) {
+          await onConfirmTimeBankDebit(shiftId, isEarlyLeave ? 'early_leave' : 'delay', customFeedback);
+        } else {
+          const targetShift = shifts.find(s => s.id === shiftId);
+          if (targetShift) {
+            onOpenEditShift?.({
+              ...targetShift,
+              notes: `${targetShift.notes || ''} ${rejectTag}`
+            });
+          }
         }
       }
       showPolishedToast({
@@ -1286,9 +1424,11 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       } else if (shiftId) {
         const targetShift = shifts.find(s => s.id === shiftId);
         if (targetShift) {
+          const baseNotes = stripOvertimeDecisionTags(targetShift.notes);
+          const adjTag = '[AJUSTE GESTOR: Ajustado p/ Horário Normal]';
           onOpenEditShift?.({
             ...targetShift,
-            notes: `${targetShift.notes || ''} [AJUSTE GESTOR: Ajustado p/ Horário Normal]`
+            notes: baseNotes ? `${baseNotes} | ${adjTag}` : adjTag,
           });
         }
       }
@@ -1327,8 +1467,6 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     });
   };
 
-  // Ações do Gestor para Banco de Horas e Ajustes CLT (Aba Relatório de Presenças)
-  // Exportação especializada de Fechamento de Folha & Banco de Horas para o RH (Padrão Contábil / eSocial)
   const getEmployeeMatricula = (empId?: string, empName?: string): string => {
     const found = employees.find(
       e => (empId && e.id === empId) || (empName && e.name.toLowerCase() === empName.toLowerCase())
@@ -1338,96 +1476,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     return '—';
   };
 
-  const handleExportBancoHorasCsv = (rowsToExport: BancoHorasItem[]) => {
-    const headers = [
-      'Colaborador',
-      'Matrícula',
-      'Departamento',
-      'Cargo',
-      'Data',
-      'Escala Contratual',
-      'Batidas de Ponto',
-      'Tipo de Ocorrência',
-      'Variação (min)',
-      'Horas Extras (HH:MM)',
-      'Horas Extras Decimal (p/ Folha)',
-      'Atrasos a Debitar (min)',
-      'Atrasos Decimal (p/ Folha)',
-      'Status Homologação',
-      'Justificativa do Colaborador',
-      'Comprovante Anexado',
-      'Parecer / Observação do Gestor',
-      'Fundamentação Legal'
-    ];
-
-    const escapeCsv = sanitizeCsvCell;
-
-    const rows = rowsToExport.map(row => {
-      const isHe = row.type === 'hora_extra';
-      const isAtraso = row.type === 'atraso';
-      const isEsquecimento = row.type === 'esquecimento';
-
-      const heMinutes = isHe && row.status === 'Homologado' ? Math.max(0, row.diffMinutes) : 0;
-      const heH = Math.floor(heMinutes / 60);
-      const heM = heMinutes % 60;
-      const heHHMM = `${String(heH).padStart(2, '0')}:${String(heM).padStart(2, '0')}`;
-      const heDecimal = (heMinutes / 60).toFixed(2).replace('.', ',');
-
-      const atrasoMinutes = isAtraso && row.status === 'Ajustado' ? Math.abs(row.diffMinutes) : 0;
-      const atrasoDecimal = (atrasoMinutes / 60).toFixed(2).replace('.', ',');
-
-      let statusLabel: string = row.status;
-      if (row.status === 'Homologado') {
-        statusLabel = isHe ? 'Aprovado p/ Banco de Horas' : 'Atraso Abonado c/ Comprovante';
-      } else if (row.status === 'Ajustado') {
-        statusLabel = isHe ? 'Ajustado p/ Horário Contratual' : 'Débito Confirmado no Banco';
-      }
-
-      let fundLegal = 'CLT Art. 58';
-      if (isEsquecimento) fundLegal = 'CLT Art. 4º § 2º (Não cômputo sem trabalho efetivo)';
-      else if (isHe) fundLegal = 'CLT Art. 59 (Acordo de Banco de Horas / HE)';
-      else if (isAtraso) fundLegal = 'Portaria MTE 671 / CLT Art. 58';
-
-      return [
-        escapeCsv(row.employeeName),
-        escapeCsv(getEmployeeMatricula(row.employeeId, row.employeeName)),
-        escapeCsv(row.employeeDept),
-        escapeCsv(row.employeeRole),
-        escapeCsv(formatDateToDDMMAAAA(row.date)),
-        escapeCsv(row.scheduledTime),
-        escapeCsv(row.punchTime),
-        escapeCsv(row.typeLabel),
-        row.diffMinutes,
-        escapeCsv(heHHMM),
-        escapeCsv(heDecimal),
-        atrasoMinutes,
-        escapeCsv(atrasoDecimal),
-        escapeCsv(statusLabel),
-        escapeCsv(row.reason),
-        escapeCsv(row.documentName || 'Sem anexo'),
-        escapeCsv(row.feedback || ''),
-        escapeCsv(fundLegal)
-      ].join(';');
-    });
-
-    const csvContent = '\uFEFF' + [headers.join(';'), ...rows].join('\r\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = `fechamento-banco-horas-folha-${getTodayDateString()}.csv`;
-    link.click();
-    URL.revokeObjectURL(link.href);
-
-    showPolishedToast({
-      id: 'csv-folha-export',
-      title: 'Planilha de Folha Exportada!',
-      description: 'Relatório formatado em horas decimais e rubricas de fechamento contábil baixado com sucesso.',
-      rimVariant: 'success',
-      duration: 4000,
-    });
-  };
-
-  const handleExportApprovalsCsv = (rowsToExport: any[], targetMonth?: string) => {
+  const handleExportApprovalsCsv = (rowsToExport: any[], targetMonth?: string, targetEmployeeSlug?: string) => {
     if (!rowsToExport || rowsToExport.length === 0) {
       showPolishedToast({
         id: 'csv-approvals-export-empty',
@@ -1444,7 +1493,9 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       'Matrícula',
       'Departamento',
       'Cargo',
-      'Data da Ocorrência',
+      'Data da Ocorrência / Início',
+      'Data Fim',
+      'Duração (Dias)',
       'Tipo de Ocorrência',
       'Motivo / Detalhes da Solicitação',
       'Comprovante / Atestado Anexado',
@@ -1461,13 +1512,13 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         statusFormatted = 'Recusado / Descontado';
       }
 
-      let dateFormatted = row.date;
-      if (row.date && row.date.includes('-')) {
-        const parts = row.date.split('-');
-        if (parts.length === 3) {
-          dateFormatted = `${parts[2]}/${parts[1]}/${parts[0]}`;
-        }
-      }
+      const dateFormatted = formatDateBR(row.date) || row.date || '—';
+      const endFormatted = row.isTimeOffRequest
+        ? (formatDateBR(row.endDate || row.date) || dateFormatted)
+        : dateFormatted;
+      const daysValue = row.isTimeOffRequest
+        ? (row.daysCount || Math.max(1, calculateInclusiveDays(row.date, row.endDate)))
+        : 1;
 
       return [
         escapeCsv(row.employeeName),
@@ -1475,6 +1526,8 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         escapeCsv(row.employeeDept),
         escapeCsv(row.employeeRole),
         escapeCsv(dateFormatted),
+        escapeCsv(endFormatted),
+        daysValue,
         escapeCsv(row.type),
         escapeCsv(row.reason),
         escapeCsv(row.documentName || 'Sem anexo'),
@@ -1489,7 +1542,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
     const monthSuffix = targetMonth && targetMonth !== 'all' ? targetMonth : getTodayDateString();
-    link.download = `relatorio-aprovacoes-e-faltas-${monthSuffix}.csv`;
+    link.download = `relatorio-aprovacoes-e-faltas-${monthSuffix}${targetEmployeeSlug ? `-${targetEmployeeSlug}` : ''}.csv`;
     link.click();
     URL.revokeObjectURL(link.href);
 
@@ -1502,176 +1555,47 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     });
   };
 
-  const handleHomologarAusencia = async (shiftId?: string, rowId?: string) => {
-    if (shiftId) {
-      const targetShift = shifts.find(s => s.id === shiftId);
-      if (targetShift) {
-        onOpenEditShift?.({
-          ...targetShift,
-          attendanceStatus: 'justified',
-          notes: `${targetShift.notes || ''} [HOMOLOGADO GESTOR: Ausência Justificada / Abonada]`
-        });
-      }
+  const handleExportTimeOffCsv = (employeeIdOverride?: string) => {
+    const employeeIdToUse = employeeIdOverride || selectedExportEmployeeId;
+    const filtered = filterTimeOffRequestsForExport(requests || [], employees, {
+      month: selectedExportMonth,
+      department: selectedExportDept,
+      contractType: selectedExportContractFilter,
+      timeOffType: selectedTimeOffTypeFilter,
+      status: selectedTimeOffStatusFilter,
+      employeeId: employeeIdToUse,
+    });
+
+    if (filtered.length === 0) {
+      showPolishedToast({
+        id: 'csv-timeoff-export-empty',
+        title: 'Nenhuma folga ou licença encontrada',
+        description: 'Ajuste os filtros de colaborador, período, tipo, regime ou status para exportar.',
+        rimVariant: 'default',
+        duration: 3500,
+      });
+      return;
     }
-    if (rowId) {
-      setBancoHorasData(prev => prev.map(i => i.id === rowId ? { ...i, status: 'Homologado', feedback: 'Ausência justificada e homologada pelo gestor (Abonada)' } : i));
-    }
+
+    const csvContent = buildTimeOffCsv(filtered, employees, selectedExportMonth);
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    const monthSuffix = selectedExportMonth && selectedExportMonth !== 'all' ? selectedExportMonth : getTodayDateString();
+    const typeSuffix = selectedTimeOffTypeFilter !== 'all' ? `-${selectedTimeOffTypeFilter}` : '';
+    const selectedEmp = employeeIdToUse !== 'all' ? employees.find(e => e.id === employeeIdToUse) : undefined;
+    const empSlug = buildEmployeeFilenameSlug(selectedEmp?.name);
+    link.download = `relatorio-folgas-e-afastamentos-${monthSuffix}${typeSuffix}${empSlug ? `-${empSlug}` : ''}.csv`;
+    link.click();
+    URL.revokeObjectURL(link.href);
+
     showPolishedToast({
-      id: 'ausencia-homologada',
-      title: 'Ausência Homologada e Justificada!',
-      description: 'A ausência do colaborador foi justificada e abonada no espelho com sucesso.',
+      id: 'csv-timeoff-export',
+      title: 'Relatório de Folgas Exportado!',
+      description: `${filtered.length} registro(s) de folga / afastamento baixado(s) em CSV.`,
       rimVariant: 'success',
       duration: 4000,
     });
-  };
-
-  const handleHomologarBanco = (id: string) => {
-    const item = bancoHorasData.find(i => i.id === id);
-    if (item?.shiftId) {
-      const targetShift = shifts.find(s => s.id === item.shiftId);
-      if (targetShift) {
-        onOpenEditShift?.({
-          ...targetShift,
-          notes: `${targetShift.notes || ''} [HOMOLOGADO GESTOR: Aprovado para Banco de Horas]`
-        });
-      }
-    }
-    const isLate = item?.type === 'atraso';
-    const defaultFeedback = isLate
-      ? 'Atraso abonado pelo gestor com base na justificativa / comprovante (sem débito)'
-      : (item?.feedback || 'Horas extras aprovadas para crédito no Banco de Horas / folha');
-
-    setBancoHorasData(prev => prev.map(i => i.id === id ? { ...i, status: 'Homologado', feedback: defaultFeedback } : i));
-    showPolishedToast({
-      id: 'bh-homologado',
-      title: isLate ? 'Atraso Abonado com Sucesso!' : 'Hora Extra Homologada!',
-      description: isLate ? 'O atraso foi abonado com base no comprovante e não gerará débito no Banco de Horas.' : 'Saldo aprovado e creditado no Banco de Horas do colaborador com sucesso.',
-      rimVariant: 'success',
-      duration: 4000,
-    });
-  };
-
-  const handleAjustarHorarioNormal = (id: string) => {
-    const item = bancoHorasData.find(i => i.id === id);
-    if (item?.shiftId) {
-      const targetShift = shifts.find(s => s.id === item.shiftId);
-      if (targetShift) {
-        onOpenEditShift?.({
-          ...targetShift,
-          notes: `${targetShift.notes || ''} [AJUSTE GESTOR: Ajuste aplicado]`
-        });
-      }
-    }
-    const isLate = item?.type === 'atraso';
-    const defaultFeedback = isLate
-      ? 'Débito de minutos de atraso confirmado para compensação no Banco de Horas'
-      : (item?.feedback || 'Tratado para horário previsto contratual (CLT Art. 4º § 2º - Sem HE indevida)');
-
-    setBancoHorasData(prev => prev.map(i => i.id === id ? { ...i, status: 'Ajustado', feedback: defaultFeedback } : i));
-    showPolishedToast({
-      id: 'bh-ajustado',
-      title: isLate ? 'Débito de Atraso Confirmado' : 'Ponto Ajustado p/ Horário Normal',
-      description: isLate ? 'O atraso foi lançado para compensação no saldo do Banco de Horas.' : 'Registro técnico preservado (Portaria 671). Ajuste de tratamento aplicado sem gerar HE indevida (Art. 4º CLT).',
-      rimVariant: 'success',
-      duration: 5000,
-    });
-  };
-
-  const handleUpdateBancoHorasFeedback = (id: string, feedback: string) => {
-    setBancoHorasData(prev => prev.map(i => i.id === id ? { ...i, feedback } : i));
-  };
-
-  const handleGenerateBancoHorasSample = (type: 'hora_extra' | 'atraso' | 'esquecimento') => {
-    const today = getTodayDateString();
-    const targetEmp = employees[0] || {
-      id: 'emp-sample-1',
-      name: 'Alexsandra Arrais',
-      role: 'Analista de Operações',
-      department: 'Operações',
-      avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150',
-    };
-
-    const simId = `sim-bh-${Date.now()}`;
-    let newOcc: BancoHorasItem;
-
-    if (type === 'hora_extra') {
-      newOcc = {
-        id: simId,
-        employeeId: targetEmp.id,
-        employeeName: targetEmp.name,
-        employeeRole: targetEmp.role || 'Colaborador',
-        employeeDept: targetEmp.department || 'Operações',
-        employeeAvatar: targetEmp.avatar || '',
-        date: today,
-        scheduledTime: '08:00 às 15:20',
-        punchTime: '08:00 às 15:59',
-        diffMinutes: 39,
-        diffBadge: '+39 min',
-        type: 'hora_extra',
-        typeLabel: 'Hora Extra',
-        reason: 'Atendimento urgente e suporte estendido a cliente corporativo',
-        status: 'Pendente',
-        feedback: '',
-      };
-      showPolishedToast({
-        id: 'sim-he-created',
-        title: 'Caso de Hora Extra Gerado (+39 min)',
-        description: 'Colaborador saiu após o término da escala. Clique em "Homologar Banco" para creditar.',
-        rimVariant: 'success',
-      });
-    } else if (type === 'atraso') {
-      newOcc = {
-        id: simId,
-        employeeId: targetEmp.id,
-        employeeName: targetEmp.name,
-        employeeRole: targetEmp.role || 'Colaborador',
-        employeeDept: targetEmp.department || 'Operações',
-        employeeAvatar: targetEmp.avatar || '',
-        date: today,
-        scheduledTime: '08:00 às 17:00',
-        punchTime: '08:35 às 17:00',
-        diffMinutes: -35,
-        diffBadge: '-35 min',
-        type: 'atraso',
-        typeLabel: 'Atraso de Entrada',
-        reason: 'Paralisação inesperada e atraso no transporte público na linha 9',
-        status: 'Pendente',
-        feedback: '',
-      };
-      showPolishedToast({
-        id: 'sim-late-created',
-        title: 'Caso de Atraso Gerado (-35 min)',
-        description: 'Colaborador entrou 35 min após o início da escala. Avalie o débito/justificativa.',
-        rimVariant: 'success',
-      });
-    } else {
-      newOcc = {
-        id: simId,
-        employeeId: targetEmp.id,
-        employeeName: targetEmp.name,
-        employeeRole: targetEmp.role || 'Colaborador',
-        employeeDept: targetEmp.department || 'Operações',
-        employeeAvatar: targetEmp.avatar || '',
-        date: today,
-        scheduledTime: '08:00 às 15:20',
-        punchTime: '08:00 às 15:59',
-        diffMinutes: 0,
-        diffBadge: '0 min (Esquecimento)',
-        type: 'esquecimento',
-        typeLabel: 'Esquecimento de Saída',
-        reason: 'Esquecimento de Saída: Saída real no horário previsto (15:20) - Batida às 15:59',
-        status: 'Pendente',
-        feedback: '',
-      };
-      showPolishedToast({
-        id: 'sim-forgot-created',
-        title: 'Caso de Esquecimento Gerado',
-        description: 'Colaborador registrou saída tardia por esquecimento. Clique em "Ajustar Horário Normal" (Art. 4º CLT).',
-        rimVariant: 'success',
-      });
-    }
-
-    setBancoHorasData(prev => [newOcc, ...prev]);
   };
 
   const feedbackDebounceTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
@@ -1868,50 +1792,44 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
             : `${Math.round(s.checkOutLocation.distanceMeters)} m`;
         }
 
-        let scheduledMin = 0;
+        const classified = classifyShiftAttendance({
+          shift: s,
+          employee: emp,
+          justifications,
+        });
+
+        const scheduledMin = classified.scheduledMinutes;
         let scheduledHoursFormatted = '—';
-        if (s.startTime && s.endTime) {
-          const diff = calculateSafeDurationMinutes(s.startTime, s.endTime, s.breakMinutes ?? 0);
-          scheduledMin = diff;
-          const sH = Math.floor(diff / 60);
-          const sM = diff % 60;
+        if (scheduledMin > 0) {
+          const sH = Math.floor(scheduledMin / 60);
+          const sM = scheduledMin % 60;
           scheduledHoursFormatted = `${sH}h${sM > 0 ? ` ${sM}m` : ''}`;
         }
 
-        let workedMin = 0;
+        const workedMin = classified.effectiveWorkedMinutes;
         let calculatedHours = '—';
         if (s.checkInTime && hasRealExit) {
-          const diffMin = calculateSafeDurationMinutes(s.checkInTime, s.checkOutTime!, s.breakMinutes ?? 0, {
-            onlySubtractBreakIfExceeds: true,
-          });
-          workedMin = diffMin;
-          const h = Math.floor(diffMin / 60);
-          const m = diffMin % 60;
-          calculatedHours = diffMin === 0 ? '< 1m' : `${h}h${m > 0 ? ` ${m}m` : ''}`;
+          calculatedHours = workedMin === 0 ? '< 1m' : formatMinutesToHoursString(workedMin);
         } else if (s.checkInTime && !hasRealExit) {
           calculatedHours = 'Em andamento';
         } else if (!s.checkInTime) {
           calculatedHours = '0h';
         }
 
-        const isPast24h = isShiftPast24hWithoutPunch(s);
-        const shiftJusts = (justifications || []).filter(j =>
-          (j.shiftId && j.shiftId === s.id) || (j.employeeId === s.employeeId && j.date === s.date)
-        );
-        const {
-          status: finalReportStatus,
-          isDecisionPending,
-          cleanObs,
-        } = resolveAttendanceReportStatusAndObs({
-          hasWorkedPunch: Boolean(s.checkInTime) || Boolean(s.checkOutTime),
-          attendanceStatus: s.attendanceStatus,
-          notes: s.notes,
-          isPast24h,
-          justifications: shiftJusts,
-        });
+        const finalReportStatus = classified.statusLabel;
+        const isDecisionPending = classified.isDecisionPending;
+        const cleanObs = classified.cleanObs;
 
         let apuracaoSaldo = 'Regular';
-        let apuracaoKind: 'overtime' | 'deficit' | 'regular' | 'falta' | 'pending' = 'regular';
+        let apuracaoKind:
+          | 'overtime_homologated'
+          | 'overtime_pending'
+          | 'forgetfulness'
+          | 'adjusted'
+          | 'deficit'
+          | 'regular'
+          | 'falta'
+          | 'pending' = 'regular';
 
         if (!s.checkInTime) {
           if (finalReportStatus === 'Justificado') {
@@ -1927,19 +1845,22 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         } else if (!hasRealExit) {
           apuracaoSaldo = 'Em andamento';
           apuracaoKind = 'pending';
+        } else if (classified.overtimeStatus === 'forgetfulness') {
+          apuracaoSaldo = 'Esquecimento Ajustado';
+          apuracaoKind = 'forgetfulness';
+        } else if (classified.overtimeStatus === 'adjusted') {
+          apuracaoSaldo = 'Ajustado (Horário Normal)';
+          apuracaoKind = 'adjusted';
+        } else if (classified.overtimeStatus === 'homologated') {
+          apuracaoSaldo = `HE Homologada (+${formatMinutesToHoursString(classified.overtimeHomologatedMinutes)} • ${formatOvertimeDestinationShort(classified.overtimeDestination)})`;
+          apuracaoKind = 'overtime_homologated';
+        } else if (classified.overtimeStatus === 'pending') {
+          apuracaoSaldo = `HE Pendente (+${formatMinutesToHoursString(classified.overtimePendingMinutes)})`;
+          apuracaoKind = 'overtime_pending';
         } else if (scheduledMin > 0) {
           const balance = workedMin - scheduledMin;
-          // CLT Art. 58 § 1º: tolerância geral de até 10 minutos no dia
-          if (balance > 10) {
-            const extraH = Math.floor(balance / 60);
-            const extraM = balance % 60;
-            apuracaoSaldo = `Hora Extra (+${extraH > 0 ? `${extraH}h ` : ''}${extraM}m)`;
-            apuracaoKind = 'overtime';
-          } else if (balance < -10) {
-            const absBal = Math.abs(balance);
-            const defH = Math.floor(absBal / 60);
-            const defM = absBal % 60;
-            apuracaoSaldo = `Déficit (-${defH > 0 ? `${defH}h ` : ''}${defM}m)`;
+          if (balance < -10) {
+            apuracaoSaldo = `Déficit (-${formatMinutesToHoursString(Math.abs(balance))})`;
             apuracaoKind = 'deficit';
           } else {
             apuracaoSaldo = 'Regular (No horário)';
@@ -1979,6 +1900,11 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
             ? `${s.checkInTime}${hasRealExit ? ` → ${s.checkOutTime}` : ' (Entrada)'}` 
             : `${s.startTime} – ${s.endTime}`,
           hours: calculatedHours,
+          rawHoursNote:
+            classified.rawWorkedMinutes > classified.effectiveWorkedMinutes
+              ? `Batida bruta: ${formatMinutesToHoursString(classified.rawWorkedMinutes)}`
+              : undefined,
+          exceedsDailyCltCap: classified.exceedsDailyCltCap,
           status: finalReportStatus,
           isDecisionPending,
           type: apuracaoSaldo,
@@ -1999,16 +1925,22 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
   }, [shifts, employees, justifications, livePunches]);
 
   // Consolidação por Departamento: Presença, Assiduidade, Absenteísmo e Horas Trabalhadas (Fechamento Contábil & Folha)
-  const buildDepartmentConsolidatedRows = (targetMonthFilter?: string) => {
+  const buildDepartmentConsolidatedRows = (
+    targetMonthFilter?: string,
+    targetContractFilter: 'all' | 'CLT' | 'PJ' | 'TEMPORARIO' = 'all'
+  ) => {
+    const matchesContract = (emp?: Employee) =>
+      targetContractFilter === 'all' || (emp?.contractType || 'CLT') === targetContractFilter;
+
     const deptSet = new Set<string>();
     employees.forEach(e => {
-      if (e.department) deptSet.add(e.department);
+      if (e.department && matchesContract(e)) deptSet.add(e.department);
     });
     shifts.forEach(s => {
       const emp = employees.find(e => e.id === s.employeeId);
-      if (emp?.department) deptSet.add(emp.department);
+      if (emp?.department && matchesContract(emp)) deptSet.add(emp.department);
     });
-    if (deptSet.size === 0) {
+    if (deptSet.size === 0 && targetContractFilter === 'all') {
       ['Atendimento', 'Suporte Técnico', 'Operações', 'Comercial'].forEach(d => deptSet.add(d));
     }
 
@@ -2025,10 +1957,10 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     const empMap = new Map(employees.map(e => [e.id, e]));
 
     return Array.from(deptSet).map(deptName => {
-      const deptEmployees = employees.filter(e => (e.department || 'Geral') === deptName);
+      const deptEmployees = employees.filter(e => (e.department || 'Geral') === deptName && matchesContract(e));
       const deptShifts = scopedShifts.filter(s => {
         const emp = empMap.get(s.employeeId);
-        return (emp?.department || 'Geral') === deptName;
+        return (emp?.department || 'Geral') === deptName && matchesContract(emp);
       });
 
       let presentCount = 0;
@@ -2037,6 +1969,10 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       let absentCount = 0;
       let scheduledMinutes = 0;
       let workedMinutes = 0;
+      let overtimeBankMinutes = 0;
+      let overtimePayroll50Minutes = 0;
+      let overtimePayroll100Minutes = 0;
+      let overtimePendingMinutes = 0;
 
       deptShifts.forEach(s => {
         const classified = classifyShiftAttendance({
@@ -2052,11 +1988,22 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
 
         if (classified.category !== 'pending') {
           scheduledMinutes += classified.scheduledMinutes;
-          if (classified.workedMinutes > 0) {
-            workedMinutes += classified.workedMinutes;
+          if (classified.effectiveWorkedMinutes > 0) {
+            workedMinutes += classified.effectiveWorkedMinutes;
           } else if (classified.category === 'justified') {
             workedMinutes += classified.scheduledMinutes;
           }
+        }
+        if (classified.overtimeStatus === 'homologated') {
+          if (classified.overtimeDestination === 'pagamento_100') {
+            overtimePayroll100Minutes += classified.overtimeHomologatedMinutes;
+          } else if (classified.overtimeDestination === 'pagamento_50') {
+            overtimePayroll50Minutes += classified.overtimeHomologatedMinutes;
+          } else {
+            overtimeBankMinutes += classified.overtimeHomologatedMinutes;
+          }
+        } else if (classified.overtimeStatus === 'pending') {
+          overtimePendingMinutes += classified.overtimePendingMinutes;
         }
       });
 
@@ -2098,8 +2045,13 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         balanceDecimal,
         workedMinutes,
         scheduledMinutes,
+        overtimeBankMinutes,
+        overtimePayroll50Minutes,
+        overtimePayroll100Minutes,
+        overtimePendingMinutes,
       };
-    });
+    })
+      .filter(row => targetContractFilter === 'all' || row.employeesCount > 0);
   };
 
   const departmentConsolidatedRows = useMemo(
@@ -2110,7 +2062,9 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
   const handleExportConsolidatedDepartmentCsv = (
     targetMonth?: string,
     targetDept: string = 'all',
-    mode: 'consolidated_employees_dept' | 'consolidated_dept' = 'consolidated_employees_dept'
+    mode: 'consolidated_employees_dept' | 'consolidated_dept' = 'consolidated_employees_dept',
+    targetEmployeeId: string = 'all',
+    targetContractFilter: 'all' | 'CLT' | 'PJ' | 'TEMPORARIO' = 'all'
   ) => {
     const escapeCsv = sanitizeCsvCell;
     const formatMinToHHMM = (min: number) => {
@@ -2122,7 +2076,10 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     const deptSlug = targetDept && targetDept !== 'all'
       ? `-${targetDept.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-')}`
       : '-geral';
-    const suffix = (targetMonth && targetMonth !== 'all' ? targetMonth : getTodayDateString()) + deptSlug;
+    const contractSlug = targetContractFilter && targetContractFilter !== 'all'
+      ? `-${targetContractFilter.toLowerCase()}`
+      : '';
+    const suffix = (targetMonth && targetMonth !== 'all' ? targetMonth : getTodayDateString()) + deptSlug + contractSlug;
 
     if (mode === 'consolidated_dept') {
       const headers = [
@@ -2137,15 +2094,20 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         'Taxa de Absenteísmo (%)',
         'Horas Contratuais Previstas (HH:MM)',
         'Horas Previstas Decimal (Contábil)',
-        'Horas Trabalhadas Apuradas (HH:MM)',
+        'Horas Consideradas Apuradas (HH:MM)',
         'Horas Trabalhadas Decimal (p/ Folha)',
         'Saldo Líquido Decimal (Banco / Folha)',
+        'HE Banco (HH:MM)',
+        'HE Folha 50% (HH:MM)',
+        'HE Folha 100% (HH:MM)',
+        'HE Pendente (HH:MM)',
         'Situação Contábil / Fechamento'
       ];
 
-      const monthRows = targetMonth && targetMonth !== 'all'
-        ? buildDepartmentConsolidatedRows(targetMonth)
-        : departmentConsolidatedRows;
+      const monthRows =
+        (targetMonth && targetMonth !== 'all') || targetContractFilter !== 'all'
+          ? buildDepartmentConsolidatedRows(targetMonth, targetContractFilter)
+          : departmentConsolidatedRows;
       const filteredDepts = targetDept && targetDept !== 'all'
         ? monthRows.filter(d => d.dept === targetDept)
         : monthRows;
@@ -2165,6 +2127,10 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         escapeCsv(d.workedFormatted),
         escapeCsv(d.workedDecimal),
         escapeCsv(d.balanceDecimal),
+        escapeCsv(formatMinToHHMM(d.overtimeBankMinutes)),
+        escapeCsv(formatMinToHHMM(d.overtimePayroll50Minutes)),
+        escapeCsv(formatMinToHHMM(d.overtimePayroll100Minutes)),
+        escapeCsv(formatMinToHHMM(d.overtimePendingMinutes)),
         escapeCsv(d.absentCount === 0 ? 'Regular — Pronto p/ Folha' : `Atenção: ${d.absentCount} falta(s) apurada(s)`)
       ].join(';'));
 
@@ -2186,10 +2152,17 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       return;
     }
 
-    // Modo 'consolidated_employees_dept': Lista todos os funcionários do setor selecionado (ou de todos os setores) com presença, assiduidade, absenteísmo e horas trabalhadas
-    const targetEmployees = (targetDept && targetDept !== 'all'
-      ? employees.filter(e => (e.department || 'Geral') === targetDept)
-      : [...employees]
+    // Modo 'consolidated_employees_dept': Lista os funcionários do setor/colaborador selecionado com presença, assiduidade, absenteísmo e horas trabalhadas
+    const contractFilteredEmployees = targetContractFilter && targetContractFilter !== 'all'
+      ? employees.filter(e => (e.contractType || 'CLT') === targetContractFilter)
+      : [...employees];
+    const deptEmployees = targetDept && targetDept !== 'all'
+      ? contractFilteredEmployees.filter(e => (e.department || 'Geral') === targetDept)
+      : contractFilteredEmployees;
+    const targetEmployees = (
+      targetEmployeeId && targetEmployeeId !== 'all'
+        ? deptEmployees.filter(e => e.id === targetEmployeeId)
+        : deptEmployees
     ).sort((a, b) => (a.department || '').localeCompare(b.department || '', 'pt-BR') || (a.name || '').localeCompare(b.name || '', 'pt-BR'));
 
     const headers = [
@@ -2207,9 +2180,13 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       'Taxa de Absenteísmo (%)',
       'Horas Previstas (HH:MM)',
       'Horas Previstas Decimal',
-      'Horas Trabalhadas (HH:MM)',
+      'Horas Consideradas (HH:MM)',
       'Horas Trabalhadas Decimal (p/ Folha)',
       'Saldo Líquido Decimal (Banco / Folha)',
+      'HE Banco (HH:MM)',
+      'HE Folha 50% (HH:MM)',
+      'HE Folha 100% (HH:MM)',
+      'HE Pendente (HH:MM)',
       'Situação para Fechamento de Folha'
     ];
 
@@ -2228,6 +2205,10 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       let absentCount = 0;
       let scheduledMinutes = 0;
       let workedMinutes = 0;
+      let overtimeBankMinutes = 0;
+      let overtimePayroll50Minutes = 0;
+      let overtimePayroll100Minutes = 0;
+      let overtimePendingMinutes = 0;
 
       empShifts.forEach(s => {
         const classified = classifyShiftAttendance({
@@ -2243,11 +2224,22 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
 
         if (classified.category !== 'pending') {
           scheduledMinutes += classified.scheduledMinutes;
-          if (classified.workedMinutes > 0) {
-            workedMinutes += classified.workedMinutes;
+          if (classified.effectiveWorkedMinutes > 0) {
+            workedMinutes += classified.effectiveWorkedMinutes;
           } else if (classified.category === 'justified') {
             workedMinutes += classified.scheduledMinutes;
           }
+        }
+        if (classified.overtimeStatus === 'homologated') {
+          if (classified.overtimeDestination === 'pagamento_100') {
+            overtimePayroll100Minutes += classified.overtimeHomologatedMinutes;
+          } else if (classified.overtimeDestination === 'pagamento_50') {
+            overtimePayroll50Minutes += classified.overtimeHomologatedMinutes;
+          } else {
+            overtimeBankMinutes += classified.overtimeHomologatedMinutes;
+          }
+        } else if (classified.overtimeStatus === 'pending') {
+          overtimePendingMinutes += classified.overtimePendingMinutes;
         }
       });
 
@@ -2278,6 +2270,10 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         escapeCsv(formatMinToHHMM(workedMinutes)),
         escapeCsv(workedDecimal),
         escapeCsv(balanceDecimal),
+        escapeCsv(formatMinToHHMM(overtimeBankMinutes)),
+        escapeCsv(formatMinToHHMM(overtimePayroll50Minutes)),
+        escapeCsv(formatMinToHHMM(overtimePayroll100Minutes)),
+        escapeCsv(formatMinToHHMM(overtimePendingMinutes)),
         escapeCsv(absentCount === 0 ? 'Regular — Pronto p/ Folha' : `Desconto / Revisão: ${absentCount} falta(s)`)
       ].join(';');
     });
@@ -2286,14 +2282,20 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = `relatorio-consolidado-colaboradores-${suffix}.csv`;
+    const selectedEmp = targetEmployeeId && targetEmployeeId !== 'all'
+      ? employees.find(e => e.id === targetEmployeeId)
+      : undefined;
+    const empSlug = buildEmployeeFilenameSlug(selectedEmp?.name);
+    link.download = `relatorio-consolidado-colaboradores-${suffix}${empSlug ? `-${empSlug}` : ''}.csv`;
     link.click();
     URL.revokeObjectURL(link.href);
 
     showPolishedToast({
       id: 'csv-consolidated-emp-dept-export',
       title: 'Relatório Consolidado Exportado!',
-      description: targetDept && targetDept !== 'all'
+      description: selectedEmp
+        ? `Planilha individual de "${selectedEmp.name}" baixada com sucesso.`
+        : targetDept && targetDept !== 'all'
         ? `Planilha com todos os funcionários do setor "${targetDept}" (presença, assiduidade, absenteísmo e horas) baixada com sucesso.`
         : 'Planilha consolidada de todos os funcionários por setor baixada com sucesso.',
       rimVariant: 'success',
@@ -3650,7 +3652,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
             const matchDept = (row.employeeDept || '').toLowerCase().includes(q);
             const matchType = (row.type || '').toLowerCase().includes(q);
             const matchReason = (row.reason || '').toLowerCase().includes(q);
-            const matchDate = matchesDateSearchQuery(row.date, q);
+            const matchDate = matchesDateSearchQuery(row.date, q) || (row.endDate ? matchesDateSearchQuery(row.endDate, q) : false);
             if (!matchName && !matchRole && !matchDept && !matchType && !matchReason && !matchDate) {
               return false;
             }
@@ -3661,7 +3663,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
             return false;
           }
 
-          // Type filter (Todos, Trocas, Atestados Médicos, Faltas Não Justificadas, Justificados, Atrasos, Horas Extras, Folgas)
+          // Type filter (Todos, Trocas, Atestados Médicos, Faltas Não Justificadas, Justificados, Atrasos, Horas Extras, Folgas / Licenças)
           if (approvalsTypeFilter === 'swap') {
             if (!row.type.toLowerCase().includes('troca')) return false;
           } else if (approvalsTypeFilter === 'medical') {
@@ -3684,7 +3686,8 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
           } else if (approvalsTypeFilter === 'overtime') {
             if (!row.type.toLowerCase().includes('hora extra') && !row.type.toLowerCase().includes('extra')) return false;
           } else if (approvalsTypeFilter === 'time_off') {
-            if (!row.type.toLowerCase().includes('folga') && !row.type.toLowerCase().includes('dispensa')) return false;
+            const t = row.type.toLowerCase();
+            if (!row.isTimeOffRequest && !t.includes('folga') && !t.includes('dispensa') && !t.includes('férias') && !t.includes('licença') && !t.includes('day off')) return false;
           }
 
           // Tab filter (Todos, Pendentes, Aprovados, Faltas / Recusados)
@@ -3771,15 +3774,32 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                   </p>
                 </div>
 
-                <div className="relative z-10 flex items-center gap-3 shrink-0">
+                <div className="relative z-10 flex flex-wrap items-center gap-2.5 shrink-0">
                   <button
-                    onClick={() => handleOpenExportModal('approvals')}
+                    type="button"
+                    onClick={() => {
+                      setEditingTimeOffRequest(null);
+                      setIsManagerTimeOffModalOpen(true);
+                    }}
+                    className={`px-4 py-2.5 font-bold text-xs rounded-full flex items-center gap-1.5 border transition-all hover:scale-105 active:scale-95 cursor-pointer ${
+                      isDark
+                        ? 'bg-[#1a1b22] border-[#323442] text-white hover:border-[#F59242]'
+                        : 'bg-white border-slate-300 text-slate-800 hover:border-[#9F243C] shadow-xs'
+                    }`}
+                    title="Lançar férias, day off, licença ou folga diretamente para um colaborador"
+                  >
+                    <Plus className="w-4 h-4 text-[#F59242]" /> Lançar Folga / Licença
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleOpenExportModal(approvalsTypeFilter === 'time_off' ? 'time_off' : 'approvals')}
                     className="approvals-light-export px-5 py-2.5 font-bold text-xs rounded-full text-white flex items-center gap-2 shadow-lg transition-all hover:scale-105 active:scale-95 cursor-pointer"
                     style={{ 
                       background: 'linear-gradient(90deg, #640C1E 0%, #9F243C 55%, #F59242 100%)',
                       boxShadow: '0 4px 18px rgba(100, 12, 30, 0.30)'
                     }}
-                    title="Exportar folha mensal consolidada de aprovações e faltas em CSV"
+                    title="Exportar relatório de presenças, banco de horas, aprovações ou folgas/licenças em CSV"
                   >
                     <Download className="w-4 h-4" /> Exportar Relatório CSV
                   </button>
@@ -3909,7 +3929,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                 { id: 'absent', label: 'Faltas Não Justificadas' },
                 { id: 'justified', label: 'Justificados' },
                 { id: 'swap', label: 'Trocas de Turno' },
-                { id: 'time_off', label: 'Folgas / Dispensas' },
+                { id: 'time_off', label: 'Folgas / Licenças' },
               ].map(cat => {
                 const isActive = approvalsTypeFilter === cat.id;
                 const count = approvalsData.filter(row => {
@@ -3934,7 +3954,10 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                       (row.status === 'Aprovado' && (t.includes('falta') || t.includes('atraso') || t.includes('antecipada')));
                   }
                   if (cat.id === 'swap') return row.type.toLowerCase().includes('troca');
-                  if (cat.id === 'time_off') return row.type.toLowerCase().includes('folga') || row.type.toLowerCase().includes('dispensa');
+                  if (cat.id === 'time_off') {
+                    const t = row.type.toLowerCase();
+                    return Boolean(row.isTimeOffRequest) || t.includes('folga') || t.includes('dispensa') || t.includes('férias') || t.includes('licença') || t.includes('day off');
+                  }
                   return true;
                 }).length;
 
@@ -4065,9 +4088,31 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                                 </span>
                               )}
                               {row.type === 'Hora Extra' && (
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border border-emerald-500/30">
-                                  +{row.diffMinutes || (row.reason.match(/\+(\d+)\s*min/)?.[1]) || (row.reason.match(/(\d+)\s*min/)?.[1]) || 15} min
-                                </span>
+                                <>
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border border-emerald-500/30">
+                                    +{row.diffMinutes || (row.reason.match(/\+(\d+)\s*min/)?.[1]) || (row.reason.match(/(\d+)\s*min/)?.[1]) || 15} min
+                                  </span>
+                                  {row.overtimeRatePercent && (
+                                    <span
+                                      title={
+                                        row.overtimeRatePercent === 100
+                                          ? 'Adicional legal de +100% (Domingo/Feriado — pago em dobro se direcionado à folha)'
+                                          : 'Adicional legal de +50% (Segunda a Sábado — +50% sobre a hora normal se direcionado à folha)'
+                                      }
+                                      className="px-1.5 py-0.5 rounded-full text-[9.5px] font-mono font-bold bg-[#F59242]/15 text-[#F59242] border border-[#F59242]/30 cursor-help"
+                                    >
+                                      HE {row.overtimeRatePercent}%
+                                    </span>
+                                  )}
+                                  {(row.exceedsDailyCltCap || (row.diffMinutes || 0) > 120) && (
+                                    <span
+                                      title="Ultrapassa limite legal CLT Art. 59 (máximo 2h extras/dia)"
+                                      className="px-1.5 py-0.5 rounded-full text-[9.5px] font-mono font-bold bg-rose-500/15 text-rose-500 border border-rose-500/30"
+                                    >
+                                      &gt;2h CLT
+                                    </span>
+                                  )}
+                                </>
                               )}
                               {row.type === 'Saída Antecipada' && (
                                 <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-orange-500/15 text-orange-500 dark:text-orange-300 border border-orange-500/30">
@@ -4111,7 +4156,11 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                               : 'bg-slate-100 border-slate-200 text-slate-700'
                           }`}>
                             <Calendar className={`w-3 h-3 ${isDark ? 'text-slate-400' : 'text-slate-500'}`} />
-                            <span>{formatDateBR(row.date)}</span>
+                            <span>
+                              {row.isTimeOffRequest
+                                ? formatTimeOffPeriodBR(row.date, row.endDate)
+                                : formatDateBR(row.date)}
+                            </span>
                           </div>
                         </td>
 
@@ -4188,91 +4237,132 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                               : 'bg-white shadow-[-6px_0_12px_rgba(0,0,0,0.06)]'
                           }`}
                         >
-                          {row.status === 'Pendente' ? (
-                            <div className="flex items-center justify-end gap-1.5">
-                              {row.type === 'Falta Não Justificada' ? (
-                                <button
-                                  type="button"
-                                  onClick={() => handleRejectOccurrence(row.id)}
-                                  title="Descontar Falta: Confirma falta injustificada para desconto em folha (1 dia de salário + perda de DSR semanal)"
-                                  className="approvals-light-reject px-3 py-1.5 border border-rose-500/40 text-rose-500 dark:text-rose-300 hover:bg-rose-500/15 font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 cursor-pointer active:scale-95 shrink-0 shadow-xs"
-                                >
-                                  <XCircle className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400" />
-                                  <span>Descontar</span>
-                                </button>
-                              ) : row.type === 'Atraso de Entrada' ? (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleApproveOccurrence(row.id)}
-                                    title="Abonar Atraso: Justifica e abona os minutos de atraso (sem débito)"
-                                    className="approvals-light-approve px-2.5 py-1.5 rounded-xl font-bold text-xs text-white transition-all shadow-md flex items-center gap-1 cursor-pointer hover:scale-105 active:scale-95 shrink-0"
-                                    style={{ background: 'linear-gradient(135deg, #059669, #10b981)' }}
-                                  >
-                                    <CheckCircle2 className="w-3.5 h-3.5" />
-                                    <span>Abonar</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleRejectOccurrence(row.id)}
-                                    title="Debitar Atraso: Confirma débito de atraso para compensação no Banco de Horas"
-                                    className="approvals-light-reject px-2 py-1.5 border border-rose-500/30 text-rose-500 dark:text-rose-300 hover:bg-rose-500/10 font-bold text-xs rounded-xl transition-all flex items-center gap-1 cursor-pointer active:scale-95 shrink-0"
-                                  >
-                                    <XCircle className="w-3.5 h-3.5" />
-                                    <span>Debitar</span>
-                                  </button>
-                                </>
-                              ) : (row.type === 'Hora Extra' || row.type?.includes('Esquecimento')) ? (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleApproveOccurrence(row.id)}
-                                    title={row.type?.includes('Esquecimento') ? "Homologar Esquecimento: Ajusta para o horário contratual sem gerar débito ou hora extra indevida" : "Homologar Hora Extra: Aprova para crédito no Banco de Horas ou pagamento em Folha"}
-                                    className="approvals-light-approve px-2.5 py-1.5 rounded-xl font-bold text-xs text-white transition-all shadow-md flex items-center gap-1 cursor-pointer hover:scale-105 active:scale-95 shrink-0"
-                                    style={{ background: 'linear-gradient(135deg, #059669, #10b981)' }}
-                                  >
-                                    <CheckCircle2 className="w-3.5 h-3.5" />
-                                    <span>Homologar</span>
-                                  </button>
+                          <div className="flex items-center justify-end gap-1.5">
+                            {row.isTimeOffRequest && row.rawRequest && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingTimeOffRequest(row.rawRequest!);
+                                  setIsManagerTimeOffModalOpen(true);
+                                }}
+                                title="Editar ou aumentar período desta folga / licença"
+                                className={`px-2 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-all shrink-0 ${
+                                  isDark
+                                    ? 'bg-white/5 border-white/10 text-slate-300 hover:text-white hover:border-[#F59242]'
+                                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100 hover:border-[#9F243C]'
+                                }`}
+                              >
+                                <Calendar className="w-3.5 h-3.5 text-[#F59242]" />
+                                <span>Período</span>
+                              </button>
+                            )}
+                            {row.status === 'Pendente' ? (
+                              <>
+                                {row.type === 'Falta Não Justificada' ? (
                                   <button
                                     type="button"
                                     onClick={() => handleRejectOccurrence(row.id)}
-                                    title="Ajustar Horário Normal: Trata para a jornada contratual sem gerar HE indevida (Art. 4º CLT)"
-                                    className="approvals-light-reject px-2 py-1.5 border border-amber-500/30 text-amber-600 dark:text-amber-300 hover:bg-amber-500/10 font-bold text-xs rounded-xl transition-all flex items-center gap-1 cursor-pointer active:scale-95 shrink-0"
+                                    title="Descontar Falta: Confirma falta injustificada para desconto em folha (1 dia de salário + perda de DSR semanal)"
+                                    className="approvals-light-reject px-3 py-1.5 border border-rose-500/40 text-rose-500 dark:text-rose-300 hover:bg-rose-500/15 font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 cursor-pointer active:scale-95 shrink-0 shadow-xs"
                                   >
-                                    <Clock className="w-3.5 h-3.5" />
-                                    <span>Ajustar</span>
+                                    <XCircle className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400" />
+                                    <span>Descontar</span>
                                   </button>
-                                </>
-                              ) : (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleApproveOccurrence(row.id)}
-                                    title="Aprovar Solicitação"
-                                    className="approvals-light-approve px-2.5 py-1.5 rounded-xl font-bold text-xs text-white transition-all shadow-md flex items-center gap-1 cursor-pointer hover:scale-105 active:scale-95 shrink-0"
-                                    style={{ background: 'linear-gradient(135deg, #059669, #10b981)' }}
-                                  >
-                                    <CheckCircle2 className="w-3.5 h-3.5" />
-                                    <span>Aprovar</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleRejectOccurrence(row.id)}
-                                    title="Recusar Solicitação"
-                                    className="approvals-light-reject px-2 py-1.5 border border-rose-500/30 text-rose-500 dark:text-rose-300 hover:bg-rose-500/10 font-bold text-xs rounded-xl transition-all flex items-center gap-1 cursor-pointer active:scale-95 shrink-0"
-                                  >
-                                    <XCircle className="w-3.5 h-3.5" />
-                                    <span>Recusar</span>
-                                  </button>
-                                </>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="text-slate-400 font-mono text-[11px] italic">
-                              {row.actionText || 'Processado'}
-                            </span>
-                          )}
+                                ) : row.type === 'Atraso de Entrada' ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleApproveOccurrence(row.id)}
+                                      title="Abonar Atraso: Justifica e abona os minutos de atraso (sem débito)"
+                                      className="approvals-light-approve px-2.5 py-1.5 rounded-xl font-bold text-xs text-white transition-all shadow-md flex items-center gap-1 cursor-pointer hover:scale-105 active:scale-95 shrink-0"
+                                      style={{ background: 'linear-gradient(135deg, #059669, #10b981)' }}
+                                    >
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                      <span>Abonar</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRejectOccurrence(row.id)}
+                                      title="Debitar Atraso: Confirma débito de atraso para compensação no Banco de Horas"
+                                      className="approvals-light-reject px-2 py-1.5 border border-rose-500/30 text-rose-500 dark:text-rose-300 hover:bg-rose-500/10 font-bold text-xs rounded-xl transition-all flex items-center gap-1 cursor-pointer active:scale-95 shrink-0"
+                                    >
+                                      <XCircle className="w-3.5 h-3.5" />
+                                      <span>Debitar</span>
+                                    </button>
+                                  </>
+                                ) : (row.type === 'Hora Extra' || row.type?.includes('Esquecimento')) ? (
+                                  <>
+                                    {row.type === 'Hora Extra' && (
+                                      <select
+                                        value={getSelectedOvertimeDestination(row)}
+                                        onChange={(e) =>
+                                          setOvertimeDestinationByRowId(prev => ({
+                                            ...prev,
+                                            [row.id]: e.target.value as OvertimeDestination,
+                                          }))
+                                        }
+                                        title="Destino da Hora Extra ao homologar — Banco de Horas (folga) ou Pagar em Folha (Seg–Sáb: +50% | Dom/Feriado: +100%)"
+                                        className={`px-2 py-1.5 rounded-xl text-[11px] font-bold border outline-none cursor-pointer shrink-0 ${
+                                          isDark
+                                            ? 'bg-[#0e0f12] border-[#282a33] text-slate-200 focus:border-[#F59242]'
+                                            : 'bg-slate-50 border-slate-200 text-slate-800 focus:border-[#9F243C]'
+                                        }`}
+                                      >
+                                        <option value="banco_horas">Banco de Horas</option>
+                                        <option value="pagamento_50">Pagar Folha (+50%)</option>
+                                        <option value="pagamento_100">Pagar Folha (+100%)</option>
+                                      </select>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => handleApproveOccurrence(row.id)}
+                                      title={row.type?.includes('Esquecimento') ? "Homologar Esquecimento: Ajusta para o horário contratual sem gerar débito ou hora extra indevida" : "Homologar Hora Extra no destino selecionado (Banco de Horas ou Folha 50%/100%)"}
+                                      className="approvals-light-approve px-2.5 py-1.5 rounded-xl font-bold text-xs text-white transition-all shadow-md flex items-center gap-1 cursor-pointer hover:scale-105 active:scale-95 shrink-0"
+                                      style={{ background: 'linear-gradient(135deg, #059669, #10b981)' }}
+                                    >
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                      <span>Homologar</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRejectOccurrence(row.id)}
+                                      title={row.type?.includes('Esquecimento') ? "Não aceitar esquecimento de batida" : "Ajustar Horário Normal: usar somente em esquecimento de batida ou permanência particular (CLT Art. 4º §2º — não gera HE)"}
+                                      className="approvals-light-reject px-2 py-1.5 border border-amber-500/30 text-amber-600 dark:text-amber-300 hover:bg-amber-500/10 font-bold text-xs rounded-xl transition-all flex items-center gap-1 cursor-pointer active:scale-95 shrink-0"
+                                    >
+                                      <Clock className="w-3.5 h-3.5" />
+                                      <span>Ajustar</span>
+                                    </button>
+                                  </>
+                                ) : (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleApproveOccurrence(row.id)}
+                                      title="Aprovar Solicitação"
+                                      className="approvals-light-approve px-2.5 py-1.5 rounded-xl font-bold text-xs text-white transition-all shadow-md flex items-center gap-1 cursor-pointer hover:scale-105 active:scale-95 shrink-0"
+                                      style={{ background: 'linear-gradient(135deg, #059669, #10b981)' }}
+                                    >
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                      <span>Aprovar</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRejectOccurrence(row.id)}
+                                      title="Recusar Solicitação"
+                                      className="approvals-light-reject px-2 py-1.5 border border-rose-500/30 text-rose-500 dark:text-rose-300 hover:bg-rose-500/10 font-bold text-xs rounded-xl transition-all flex items-center gap-1 cursor-pointer active:scale-95 shrink-0"
+                                    >
+                                      <XCircle className="w-3.5 h-3.5" />
+                                      <span>Recusar</span>
+                                    </button>
+                                  </>
+                                )}
+                              </>
+                            ) : (
+                              <span className="text-slate-400 font-mono text-[11px] italic">
+                                {row.actionText || 'Processado'}
+                              </span>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -4560,14 +4650,36 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                             </button>
                           </>
                         ) : (selectedDetailOccurrence.type === 'Hora Extra' || selectedDetailOccurrence.type?.includes('Esquecimento')) ? (
-                          <>
+                          <div className="flex flex-wrap items-center justify-end gap-2">
+                            {selectedDetailOccurrence.type === 'Hora Extra' && (
+                              <select
+                                value={getSelectedOvertimeDestination(selectedDetailOccurrence)}
+                                onChange={(e) =>
+                                  setOvertimeDestinationByRowId(prev => ({
+                                    ...prev,
+                                    [selectedDetailOccurrence.id]: e.target.value as OvertimeDestination,
+                                  }))
+                                }
+                                title="Destino da Hora Extra ao homologar — Banco de Horas (folga) ou Pagar em Folha (Seg–Sáb: +50% | Dom/Feriado: +100%)"
+                                className={`px-2.5 py-2 rounded-xl text-xs font-bold border outline-none cursor-pointer ${
+                                  isDark
+                                    ? 'bg-[#0e0f12] border-[#282a33] text-white'
+                                    : 'bg-white border-slate-300 text-slate-800'
+                                }`}
+                              >
+                                <option value="banco_horas">Destino: Banco de Horas</option>
+                                <option value="pagamento_50">Destino: Pagar em Folha (+50%)</option>
+                                <option value="pagamento_100">Destino: Pagar em Folha (+100%)</option>
+                              </select>
+                            )}
                             <button
                               type="button"
                               onClick={() => {
                                 handleRejectOccurrence(selectedDetailOccurrence.id);
                                 setSelectedDetailOccurrence(prev => prev ? { ...prev, status: 'Recusado / Falta', actionText: 'Ajustado' } : null);
                               }}
-                              className="px-3.5 py-2 rounded-xl border border-amber-500/40 text-amber-300 hover:bg-amber-500/15 font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer"
+                              title={selectedDetailOccurrence.type?.includes('Esquecimento') ? undefined : 'Usar somente em esquecimento de batida ou permanência particular (CLT Art. 4º §2º)'}
+                              className="px-3.5 py-2 rounded-xl border border-amber-500/40 text-amber-400 hover:bg-amber-500/15 font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer"
                             >
                               <Clock className="w-4 h-4" />
                               <span>Ajustar Horário Contratual</span>
@@ -4576,8 +4688,15 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                             <button
                               type="button"
                               onClick={() => {
+                                const chosenDest = getSelectedOvertimeDestination(selectedDetailOccurrence);
                                 handleApproveOccurrence(selectedDetailOccurrence.id);
-                                setSelectedDetailOccurrence(prev => prev ? { ...prev, status: 'Aprovado', actionText: 'Homologado' } : null);
+                                setSelectedDetailOccurrence(prev => prev ? {
+                                  ...prev,
+                                  status: 'Aprovado',
+                                  actionText: selectedDetailOccurrence.type === 'Hora Extra'
+                                    ? formatOvertimeDestinationShort(chosenDest)
+                                    : 'Homologado',
+                                } : null);
                               }}
                               className="px-4 py-2 rounded-xl font-bold text-xs text-white flex items-center gap-1.5 transition-all shadow-md cursor-pointer hover:scale-105 active:scale-95"
                               style={{ background: 'linear-gradient(135deg, #059669, #10b981)' }}
@@ -4585,7 +4704,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                               <CheckCircle2 className="w-4 h-4" />
                               <span>{selectedDetailOccurrence.type?.includes('Esquecimento') ? 'Homologar Esquecimento' : 'Homologar Hora Extra'}</span>
                             </button>
-                          </>
+                          </div>
                         ) : (
                           <>
                             <button
@@ -4817,17 +4936,57 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                     WebkitTextFillColor: 'transparent',
                     backgroundClip: 'text'
                   }}>
-                    Presenças
+                    {relatorioSubTab === 'banco_horas' ? 'Banco de Horas & HE' : 'Presenças'}
                   </span>
                 </h1>
                 <p className={`text-xs sm:text-sm leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                  Consolidação em tempo real de jornadas, faltas justificadas, assiduidade e histórico operacional.
+                  {relatorioSubTab === 'banco_horas'
+                    ? 'Extrato consolidado de créditos, débitos, compensações por folga, fechamento para folha e vencimentos CLT.'
+                    : 'Consolidação em tempo real de jornadas, faltas justificadas, assiduidade e histórico operacional.'}
                 </p>
               </div>
 
-              <div className="relative z-10 flex items-center gap-3 shrink-0">
+              <div className="relative z-10 flex flex-wrap items-center gap-3 shrink-0">
+                <div
+                  className={`flex items-center gap-1 p-1 rounded-full border ${
+                    isDark ? 'bg-[#0e0f12] border-[#282a33]' : 'bg-slate-100 border-slate-200'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setRelatorioSubTab('geral')}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
+                      relatorioSubTab === 'geral'
+                        ? 'bg-[#9F243C] text-white shadow-sm'
+                        : isDark
+                          ? 'text-slate-400 hover:text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Presenças
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRelatorioSubTab('banco_horas')}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                      relatorioSubTab === 'banco_horas'
+                        ? 'bg-[#9F243C] text-white shadow-sm'
+                        : isDark
+                          ? 'text-slate-400 hover:text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <span>Banco de Horas &amp; HE</span>
+                    {(timeBankLedger.totals.totalPendingOvertimeMinutes > 0 ||
+                      timeBankLedger.totals.totalExpiringSoonMinutes > 0 ||
+                      timeBankLedger.totals.totalExpiredMinutes > 0) && (
+                      <span className="w-2 h-2 rounded-full bg-[#F59242]" />
+                    )}
+                  </button>
+                </div>
+
                 <button
-                  onClick={() => handleOpenExportModal('attendance')}
+                  onClick={() => handleOpenExportModal(relatorioSubTab === 'banco_horas' ? 'time_bank' : 'attendance')}
                   className="attendance-report-export px-5 py-2.5 font-bold text-xs rounded-full text-white flex items-center gap-2 shadow-lg hover:scale-105 active:scale-95 transition-all cursor-pointer"
                   style={{ 
                     background: 'linear-gradient(90deg, #640C1E 0%, #9F243C 55%, #F59242 100%)',
@@ -4839,6 +4998,20 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
               </div>
             </div>
           </div>
+
+          {relatorioSubTab === 'banco_horas' ? (
+            <ManagerTimeBankPanel
+              employees={employees}
+              shifts={shifts}
+              requests={requests}
+              justifications={justifications}
+              timeBankMovements={timeBankMovements}
+              isDark={isDark}
+              onCreateManualMovement={onCreateTimeBankMovement}
+              onNavigateToApprovals={onNavigateToApprovals}
+            />
+          ) : (
+            <>
 
           {/* Micro-aviso Sutil e Condicional: Fechamento de Mês OU Retenção de 60 Dias */}
           {(monthClosingInfo || expiringAttendanceInfo) && !isRetentionNoticeDismissed && (
@@ -5145,7 +5318,14 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                             {row.punchReal}
                           </span>
                         </td>
-                        <td className={`p-3.5 font-mono font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>{row.hours}</td>
+                        <td className={`p-3.5 font-mono font-bold ${isDark ? 'text-white' : 'text-slate-900'}`} title={row.rawHoursNote}>
+                          <div>{row.hours}</div>
+                          {row.rawHoursNote && (
+                            <span className={`block text-[9.5px] font-normal ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                              {row.rawHoursNote}
+                            </span>
+                          )}
+                        </td>
                         <td className="p-3.5 text-center">
                           <div className="flex items-center justify-center">
                             <span 
@@ -5167,29 +5347,50 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                           </div>
                         </td>
                         <td className="p-3.5 text-[11px] whitespace-nowrap">
-                          {row.apuracaoKind === 'overtime' ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                              {row.apuracao}
-                            </span>
-                          ) : row.apuracaoKind === 'deficit' ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-400 border border-amber-500/30">
-                              {row.apuracao}
-                            </span>
-                          ) : row.apuracaoKind === 'falta' ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-400 border border-rose-500/30">
-                              {row.apuracao}
-                            </span>
-                          ) : row.apuracaoKind === 'pending' ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-purple-500/15 text-purple-300 border border-purple-500/30">
-                              {row.apuracao}
-                            </span>
-                          ) : (
-                            <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-medium ${
-                              isDark ? 'bg-white/5 text-slate-300 border border-white/10' : 'bg-slate-100 text-slate-700 border border-slate-200'
-                            }`}>
-                              {row.apuracao}
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {row.apuracaoKind === 'overtime_homologated' ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-500 border border-emerald-500/30">
+                                {row.apuracao}
+                              </span>
+                            ) : row.apuracaoKind === 'overtime_pending' ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-500 border border-amber-500/30">
+                                {row.apuracao}
+                              </span>
+                            ) : row.apuracaoKind === 'forgetfulness' ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-500/15 text-sky-500 border border-sky-500/30">
+                                {row.apuracao}
+                              </span>
+                            ) : row.apuracaoKind === 'adjusted' ? (
+                              <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-medium ${
+                                isDark ? 'bg-white/10 text-slate-300 border border-white/15' : 'bg-slate-200 text-slate-700 border border-slate-300'
+                              }`}>
+                                {row.apuracao}
+                              </span>
+                            ) : row.apuracaoKind === 'deficit' ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-500 border border-amber-500/30">
+                                {row.apuracao}
+                              </span>
+                            ) : row.apuracaoKind === 'falta' ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-500 border border-rose-500/30">
+                                {row.apuracao}
+                              </span>
+                            ) : row.apuracaoKind === 'pending' ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-purple-500/15 text-purple-400 border border-purple-500/30">
+                                {row.apuracao}
+                              </span>
+                            ) : (
+                              <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-medium ${
+                                isDark ? 'bg-white/5 text-slate-300 border border-white/10' : 'bg-slate-100 text-slate-700 border border-slate-200'
+                              }`}>
+                                {row.apuracao}
+                              </span>
+                            )}
+                            {row.exceedsDailyCltCap && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-rose-500/15 text-rose-500 border border-rose-500/30">
+                                &gt;2h CLT
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className={`p-3.5 text-[11px] max-w-[280px] ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
                           <div className="flex items-center gap-2 truncate" title={row.obsFull || row.cleanObs}>
@@ -5208,6 +5409,8 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                 </table>
               </div>
             </div>
+            </>
+          )}
         </div>
       )}
 
@@ -7168,177 +7371,708 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         </ErrorBoundary>
       )}
 
-      {/* Modal de Seleção de Mês para Exportação da Folha CSV (Presenças ou Aprovações) */}
+      {/* Modal de Seleção de Mês para Exportação da Folha CSV (Presenças, Banco de Horas, Aprovações ou Folgas) */}
       {isExportModalOpen && (() => {
-        const activeMonths = exportModalContext === 'approvals'
-          ? availableApprovalsExportMonths
-          : availableExportMonths;
+        const activeMonths =
+          exportModalContext === 'time_off'
+            ? availableTimeOffExportMonths
+            : exportModalContext === 'approvals'
+              ? availableApprovalsExportMonths
+              : exportModalContext === 'time_bank'
+                ? availableTimeBankExportMonths
+                : availableExportMonths;
+
+        const exportCandidateEmployees = (employees || []).filter(emp => {
+          if (selectedExportDept !== 'all' && (emp.department || 'Geral') !== selectedExportDept) {
+            return false;
+          }
+          if (
+            selectedExportContractFilter !== 'all' &&
+            (emp.contractType || 'CLT') !== selectedExportContractFilter
+          ) {
+            return false;
+          }
+          return true;
+        });
+
+        const effectiveExportEmployeeId =
+          selectedExportEmployeeId !== 'all' && exportCandidateEmployees.some(e => e.id === selectedExportEmployeeId)
+            ? selectedExportEmployeeId
+            : 'all';
+
+        const selectedExportEmpObj =
+          effectiveExportEmployeeId !== 'all'
+            ? exportCandidateEmployees.find(e => e.id === effectiveExportEmployeeId)
+            : undefined;
+        const selectedExportEmpSlug = buildEmployeeFilenameSlug(selectedExportEmpObj?.name);
+
+        const matchingTimeBankMovementsCount =
+          exportModalContext === 'time_bank'
+            ? timeBankLedger.allMovements.filter(m => {
+                const emp = employees.find(e => e.id === m.employeeId);
+                if (selectedExportDept !== 'all' && (emp?.department || 'Geral') !== selectedExportDept) return false;
+                if (selectedExportContractFilter !== 'all' && (emp?.contractType || 'CLT') !== selectedExportContractFilter) return false;
+                if (effectiveExportEmployeeId !== 'all' && m.employeeId !== effectiveExportEmployeeId) return false;
+                if (selectedExportMonth !== 'all' && !m.referenceDate.startsWith(selectedExportMonth)) return false;
+                return true;
+              }).length
+            : 0;
+
+        const matchingTimeOffRows =
+          exportModalContext === 'time_off'
+            ? filterTimeOffRequestsForExport(requests || [], employees, {
+                month: selectedExportMonth,
+                department: selectedExportDept,
+                contractType: selectedExportContractFilter,
+                timeOffType: selectedTimeOffTypeFilter,
+                status: selectedTimeOffStatusFilter,
+                employeeId: effectiveExportEmployeeId,
+              })
+            : [];
+
+        const matchingTimeOffDays = matchingTimeOffRows.reduce(
+          (acc, r) => acc + countDaysInMonth(r.date, r.endDate, selectedExportMonth),
+          0
+        );
+
+        const matchingApprovalsRows =
+          exportModalContext === 'approvals'
+            ? approvalsData.filter(row => {
+                if (selectedExportMonth !== 'all') {
+                  if (!row.date) return false;
+                  if (row.isTimeOffRequest) {
+                    if (!doesPeriodOverlapMonth(row.date, row.endDate, selectedExportMonth)) return false;
+                  } else if (!normalizeDateToISO(row.date).startsWith(selectedExportMonth)) {
+                    return false;
+                  }
+                }
+                if (selectedExportDept !== 'all' && (row.employeeDept || 'Geral') !== selectedExportDept) {
+                  return false;
+                }
+                if (selectedExportContractFilter !== 'all') {
+                  const emp =
+                    (row.employeeId ? employees.find(e => e.id === row.employeeId) : undefined) ||
+                    employees.find(e => e.name === row.employeeName);
+                  if ((emp?.contractType || 'CLT') !== selectedExportContractFilter) {
+                    return false;
+                  }
+                }
+                if (effectiveExportEmployeeId !== 'all') {
+                  if (row.employeeId) {
+                    if (row.employeeId !== effectiveExportEmployeeId) return false;
+                  } else if (selectedExportEmpObj && row.employeeName !== selectedExportEmpObj.name) {
+                    return false;
+                  }
+                }
+                return true;
+              })
+            : [];
+
+        const matchingDetailedShiftCount =
+          exportModalContext === 'attendance' && exportReportFormat === 'detailed'
+            ? (shifts || []).filter(s => {
+                if (selectedExportMonth !== 'all') {
+                  if (!s.date || !normalizeDateToISO(s.date).startsWith(selectedExportMonth)) return false;
+                }
+                const emp = employees.find(e => e.id === s.employeeId);
+                if (selectedExportDept !== 'all' && (emp?.department || 'Geral') !== selectedExportDept) {
+                  return false;
+                }
+                if (selectedExportContractFilter !== 'all' && (emp?.contractType || 'CLT') !== selectedExportContractFilter) {
+                  return false;
+                }
+                if (effectiveExportEmployeeId !== 'all' && s.employeeId !== effectiveExportEmployeeId) {
+                  return false;
+                }
+                return true;
+              }).length
+            : 0;
+
+        const matchingConsolidatedDeptCount =
+          exportModalContext === 'attendance' && exportReportFormat === 'consolidated_dept'
+            ? buildDepartmentConsolidatedRows(selectedExportMonth, selectedExportContractFilter).filter(
+                d => selectedExportDept === 'all' || d.dept === selectedExportDept
+              ).length
+            : 0;
 
         return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
-            <div className={`w-full max-w-md rounded-2xl border p-6 shadow-2xl space-y-5 transition-all ${
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/65 backdrop-blur-xs animate-in fade-in duration-200">
+            <div className={`w-full max-w-4xl rounded-2xl border shadow-2xl transition-all max-h-[90vh] flex flex-col overflow-hidden ${
               isDark ? 'bg-[#15161b] border-[#282a33] text-white' : 'bg-white border-slate-200 text-slate-800'
             }`}>
-              <div className="flex items-start justify-between gap-3">
+              {/* Cabeçalho Fixo */}
+              <div className={`px-6 py-4 border-b flex items-start justify-between gap-4 shrink-0 ${
+                isDark ? 'border-[#282a33] bg-[#121318]' : 'border-slate-200 bg-slate-50/70'
+              }`}>
                 <div className="space-y-1">
-                  <h3 className="text-base font-bold">Exportar Folha Mensal</h3>
+                  <h3 className="text-lg font-bold tracking-tight">
+                    {exportModalContext === 'attendance'
+                      ? 'Exportar Folha Mensal'
+                      : exportModalContext === 'time_bank'
+                        ? 'Exportar Banco de Horas & HE'
+                        : exportModalContext === 'time_off'
+                          ? 'Exportar Folgas & Licenças'
+                          : 'Exportar Relatório Geral (Aprovações)'}
+                  </h3>
                   <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                    {exportModalContext === 'approvals'
-                      ? 'Selecione o mês de competência para gerar a planilha consolidada de aprovações e faltas.'
-                      : 'Selecione o mês de competência para gerar a planilha consolidada de presenças.'}
+                    {exportModalContext === 'time_off'
+                      ? 'Relatório exclusivo de férias, day offs e licenças (CLT, Temporário e PJ), separado do relatório geral.'
+                      : exportModalContext === 'approvals'
+                        ? 'Planilha consolidada geral de atestados, faltas, atrasos, horas extras, trocas e solicitações.'
+                        : exportModalContext === 'time_bank'
+                          ? 'Planilha de saldos do Banco de Horas, folgas compensatórias e horas extras separadas por destino (Banco / Folha +50% / +100%).'
+                          : 'Selecione o mês de competência, setor, regime e colaborador para gerar a planilha consolidada de presenças.'}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setIsExportModalOpen(false)}
-                  className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                    isDark ? 'text-slate-400 hover:text-white hover:bg-white/5' : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100'
+                  className={`p-1.5 rounded-lg transition-colors cursor-pointer shrink-0 ${
+                    isDark ? 'text-slate-400 hover:text-white hover:bg-white/5' : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/70'
                   }`}
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="space-y-3">
-                <label className={`block text-xs font-semibold uppercase tracking-wider ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
-                  Mês de Competência
-                </label>
-                <select
-                  value={selectedExportMonth}
-                  onChange={(e) => setSelectedExportMonth(e.target.value)}
-                  className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-medium border outline-none cursor-pointer transition-colors ${
-                    isDark 
-                      ? 'bg-[#0e0f12] border-[#282a33] text-white focus:border-[#F59242]' 
-                      : 'bg-slate-50 border-slate-200 text-slate-900 focus:border-[#9F243C]'
-                  }`}
-                >
-                  {activeMonths.map(m => (
-                    <option key={m.key} value={m.key}>
-                      {m.label} ({m.count} {m.count === 1 ? 'registro' : 'registros'})
-                    </option>
-                  ))}
-                </select>
-
-                <div className="space-y-1.5 pt-1">
+              {/* Corpo do Modal */}
+              <div className="px-6 py-5 overflow-y-auto space-y-5 flex-1">
+                {/* Bloco 1: Tipo de Relatório (Largura Total — 4 opções lado a lado no desktop) */}
+                <div className="space-y-2">
                   <label className={`block text-xs font-semibold uppercase tracking-wider ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
-                    Departamento / Setor
+                    Tipo de Relatório
                   </label>
-                  <select
-                    value={selectedExportDept}
-                    onChange={(e) => setSelectedExportDept(e.target.value)}
-                    className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-medium border outline-none cursor-pointer transition-colors ${
-                      isDark 
-                        ? 'bg-[#0e0f12] border-[#282a33] text-white focus:border-[#F59242]' 
-                        : 'bg-slate-50 border-slate-200 text-slate-900 focus:border-[#9F243C]'
-                    }`}
-                  >
-                    <option value="all">Todos os Departamentos (Geral da Empresa)</option>
-                    {departmentConsolidatedRows.map(d => (
-                      <option key={d.dept} value={d.dept}>
-                        {d.dept} ({d.employeesCount} {d.employeesCount === 1 ? 'funcionário' : 'funcionários'})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {exportModalContext === 'attendance' && (
-                  <div className="space-y-1.5 pt-1">
-                    <label className={`block text-xs font-semibold uppercase tracking-wider ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
-                      Modelo de Relatório (CSV)
-                    </label>
-                    <select
-                      value={exportReportFormat}
-                      onChange={(e) => setExportReportFormat(e.target.value as 'detailed' | 'consolidated_employees_dept' | 'consolidated_dept')}
-                      className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-medium border outline-none cursor-pointer transition-colors ${
-                        isDark 
-                          ? 'bg-[#0e0f12] border-[#282a33] text-white focus:border-[#F59242]' 
-                          : 'bg-slate-50 border-slate-200 text-slate-900 focus:border-[#9F243C]'
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportModalContext('attendance');
+                        const now = new Date();
+                        const curKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+                        if (availableExportMonths.some(m => m.key === curKey)) {
+                          setSelectedExportMonth(curKey);
+                        } else if (availableExportMonths[0]) {
+                          setSelectedExportMonth(availableExportMonths[0].key);
+                        }
+                      }}
+                      className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                        exportModalContext === 'attendance'
+                          ? isDark
+                            ? 'bg-[#9F243C]/20 border-[#F59242] text-white shadow-xs'
+                            : 'bg-[#9F243C]/10 border-[#9F243C] text-slate-900 shadow-xs'
+                          : isDark
+                            ? 'bg-[#0e0f12] border-[#282a33] text-slate-400 hover:text-white hover:border-white/20'
+                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
                       }`}
                     >
-                      <option value="consolidated_employees_dept">
-                        Consolidado de Funcionários por Setor (Presença, Assiduidade, Absenteísmo e Horas p/ Folha)
-                      </option>
-                      <option value="consolidated_dept">
-                        Resumo Geral por Departamento (Totais Contábeis do Setor)
-                      </option>
-                      <option value="detailed">
-                        Espelho de Ponto Detalhado (Turnos e Batidas Diárias)
-                      </option>
-                    </select>
-                  </div>
-                )}
+                      <div className="text-xs font-bold leading-tight">Folha de Presenças</div>
+                      <div className="text-[10.5px] opacity-75 mt-1 leading-snug">
+                        Consolidado ou espelho de ponto
+                      </div>
+                    </button>
 
-                <div className={`p-3 rounded-xl border text-xs ${
-                  isDark ? 'bg-black/20 border-white/5 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'
-                }`}>
-                  <div className="flex items-center justify-between font-medium">
-                    <span>
-                      {exportModalContext === 'attendance' && exportReportFormat === 'consolidated_employees_dept'
-                        ? (selectedExportDept === 'all' ? 'Funcionários incluídos (Todos os setores):' : `Funcionários do setor ${selectedExportDept}:`)
-                        : exportModalContext === 'attendance' && exportReportFormat === 'consolidated_dept'
-                        ? 'Departamentos consolidados:'
-                        : 'Registros a exportar:'}
-                    </span>
-                    <span className="font-bold text-amber-500">
-                      {exportModalContext === 'attendance' && exportReportFormat === 'consolidated_employees_dept'
-                        ? (selectedExportDept === 'all'
-                            ? employees.length
-                            : employees.filter(e => (e.department || 'Geral') === selectedExportDept).length)
-                        : exportModalContext === 'attendance' && exportReportFormat === 'consolidated_dept'
-                        ? (selectedExportDept === 'all' ? departmentConsolidatedRows.length : 1)
-                        : (activeMonths.find(m => m.key === selectedExportMonth)?.count || 0)}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportModalContext('time_bank');
+                        setSelectedExportMonth('all');
+                      }}
+                      className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                        exportModalContext === 'time_bank'
+                          ? isDark
+                            ? 'bg-[#F59242]/20 border-[#F59242] text-white shadow-xs'
+                            : 'bg-amber-50 border-[#F59242] text-slate-900 shadow-xs'
+                          : isDark
+                            ? 'bg-[#0e0f12] border-[#282a33] text-slate-400 hover:text-white hover:border-white/20'
+                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      <div className="text-xs font-bold leading-tight">Banco de Horas &amp; HE</div>
+                      <div className="text-[10.5px] opacity-75 mt-1 leading-snug">
+                        Saldos, extrato e HE 50%/100%
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportModalContext('approvals');
+                        if (!availableApprovalsExportMonths.some(m => m.key === selectedExportMonth) && availableApprovalsExportMonths[0]) {
+                          setSelectedExportMonth(availableApprovalsExportMonths[0].key);
+                        }
+                      }}
+                      className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                        exportModalContext === 'approvals'
+                          ? isDark
+                            ? 'bg-[#9F243C]/20 border-[#F59242] text-white shadow-xs'
+                            : 'bg-[#9F243C]/10 border-[#9F243C] text-slate-900 shadow-xs'
+                          : isDark
+                            ? 'bg-[#0e0f12] border-[#282a33] text-slate-400 hover:text-white hover:border-white/20'
+                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      <div className="text-xs font-bold leading-tight">Geral (Aprovações)</div>
+                      <div className="text-[10.5px] opacity-75 mt-1 leading-snug">
+                        Atestados, faltas, atrasos, HE e trocas
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportModalContext('time_off');
+                        setSelectedTimeOffTypeFilter('all');
+                        setSelectedTimeOffStatusFilter('all');
+                        const now = new Date();
+                        const curKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+                        const curItem = availableTimeOffExportMonths.find(m => m.key === curKey);
+                        if (curItem && curItem.count > 0) {
+                          setSelectedExportMonth(curKey);
+                        } else if (availableTimeOffExportMonths.some(m => m.key === 'all')) {
+                          setSelectedExportMonth('all');
+                        } else if (availableTimeOffExportMonths[0]) {
+                          setSelectedExportMonth(availableTimeOffExportMonths[0].key);
+                        }
+                      }}
+                      className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                        exportModalContext === 'time_off'
+                          ? isDark
+                            ? 'bg-[#F59242]/20 border-[#F59242] text-white shadow-xs'
+                            : 'bg-amber-50 border-[#F59242] text-slate-900 shadow-xs'
+                          : isDark
+                            ? 'bg-[#0e0f12] border-[#282a33] text-slate-400 hover:text-white hover:border-white/20'
+                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      <div className="text-xs font-bold leading-tight">Folgas &amp; Licenças</div>
+                      <div className="text-[10.5px] opacity-75 mt-1 leading-snug">
+                        Separado: férias, day off e licenças
+                      </div>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Bloco 2: Filtros em 2 colunas no desktop */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                  {/* Coluna Esquerda: Competência, Setor/Regime e Opções do Relatório */}
+                  <div className="lg:col-span-7 space-y-3.5">
+                    <div className="space-y-1.5">
+                      <label className={`block text-xs font-semibold uppercase tracking-wider ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                        Mês de Competência
+                      </label>
+                      <select
+                        value={selectedExportMonth}
+                        onChange={(e) => setSelectedExportMonth(e.target.value)}
+                        className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-medium border outline-none cursor-pointer transition-colors ${
+                          isDark 
+                            ? 'bg-[#0e0f12] border-[#282a33] text-white focus:border-[#F59242]' 
+                            : 'bg-slate-50 border-slate-200 text-slate-900 focus:border-[#9F243C]'
+                        }`}
+                      >
+                        {activeMonths.map(m => (
+                          <option key={m.key} value={m.key}>
+                            {m.label} ({m.count} {m.count === 1 ? 'registro' : 'registros'})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <label className={`block text-xs font-semibold uppercase tracking-wider ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                          Departamento / Setor
+                        </label>
+                        <select
+                          value={selectedExportDept}
+                          onChange={(e) => setSelectedExportDept(e.target.value)}
+                          className={`w-full px-3 py-2.5 rounded-xl text-xs font-medium border outline-none cursor-pointer transition-colors ${
+                            isDark 
+                              ? 'bg-[#0e0f12] border-[#282a33] text-white focus:border-[#F59242]' 
+                              : 'bg-slate-50 border-slate-200 text-slate-900 focus:border-[#9F243C]'
+                          }`}
+                        >
+                          <option value="all">Todos os Departamentos</option>
+                          {departmentConsolidatedRows.map(d => (
+                            <option key={d.dept} value={d.dept}>
+                              {d.dept} ({d.employeesCount})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className={`block text-xs font-semibold uppercase tracking-wider ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                          Regime
+                        </label>
+                        <select
+                          value={selectedExportContractFilter}
+                          onChange={(e) => setSelectedExportContractFilter(e.target.value as any)}
+                          className={`w-full px-3 py-2.5 rounded-xl text-xs font-medium border outline-none cursor-pointer transition-colors ${
+                            isDark
+                              ? 'bg-[#0e0f12] border-[#282a33] text-white focus:border-[#F59242]'
+                              : 'bg-slate-50 border-slate-200 text-slate-900 focus:border-[#9F243C]'
+                          }`}
+                        >
+                          <option value="all">Todos (CLT / PJ / Temp.)</option>
+                          <option value="CLT">CLT</option>
+                          <option value="PJ">PJ</option>
+                          <option value="TEMPORARIO">Temporário</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {exportModalContext === 'time_bank' && (
+                      <div className="space-y-1.5">
+                        <label className={`block text-xs font-semibold uppercase tracking-wider ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                          Formato do Relatório
+                        </label>
+                        <select
+                          value={timeBankExportFormat}
+                          onChange={(e) => setTimeBankExportFormat(e.target.value as 'summary' | 'statement')}
+                          className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-medium border outline-none cursor-pointer transition-colors ${
+                            isDark
+                              ? 'bg-[#0e0f12] border-[#282a33] text-white focus:border-[#F59242]'
+                              : 'bg-slate-50 border-slate-200 text-slate-900 focus:border-[#9F243C]'
+                          }`}
+                        >
+                          <option value="summary">
+                            Consolidado por Colaborador (Saldos, HE Folha 50%/100% e Vencimentos)
+                          </option>
+                          <option value="statement">
+                            Extrato Detalhado de Movimentos (Créditos, Débitos, Folgas e Baixas)
+                          </option>
+                        </select>
+                      </div>
+                    )}
+
+                    {exportModalContext === 'time_off' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="space-y-1.5">
+                          <label className={`block text-xs font-semibold uppercase tracking-wider ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                            Tipo de Folga / Afastamento
+                          </label>
+                          <select
+                            value={selectedTimeOffTypeFilter}
+                            onChange={(e) => setSelectedTimeOffTypeFilter(e.target.value as any)}
+                            className={`w-full px-3 py-2.5 rounded-xl text-xs font-medium border outline-none cursor-pointer transition-colors ${
+                              isDark
+                                ? 'bg-[#0e0f12] border-[#282a33] text-white focus:border-[#F59242]'
+                                : 'bg-slate-50 border-slate-200 text-slate-900 focus:border-[#9F243C]'
+                            }`}
+                          >
+                            <option value="all">Todos os Tipos</option>
+                            {TIME_OFF_TYPE_LIST.map((t) => (
+                              <option key={t.id} value={t.id}>
+                                {t.label} ({t.groupLabel})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className={`block text-xs font-semibold uppercase tracking-wider ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                            Status
+                          </label>
+                          <select
+                            value={selectedTimeOffStatusFilter}
+                            onChange={(e) => setSelectedTimeOffStatusFilter(e.target.value as any)}
+                            className={`w-full px-3 py-2.5 rounded-xl text-xs font-medium border outline-none cursor-pointer ${
+                              isDark ? 'bg-[#0e0f12] border-[#282a33] text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                            }`}
+                          >
+                            <option value="all">Todos os Status</option>
+                            <option value="approved">Aprovados</option>
+                            <option value="pending">Pendentes</option>
+                            <option value="rejected">Recusados</option>
+                          </select>
+                        </div>
+                      </div>
+                    )}
+
+                    {exportModalContext === 'attendance' && (
+                      <div className="space-y-1.5">
+                        <label className={`block text-xs font-semibold uppercase tracking-wider ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                          Modelo de Relatório (CSV)
+                        </label>
+                        <select
+                          value={exportReportFormat}
+                          onChange={(e) => setExportReportFormat(e.target.value as 'detailed' | 'consolidated_employees_dept' | 'consolidated_dept')}
+                          className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-medium border outline-none cursor-pointer transition-colors ${
+                            isDark 
+                              ? 'bg-[#0e0f12] border-[#282a33] text-white focus:border-[#F59242]' 
+                              : 'bg-slate-50 border-slate-200 text-slate-900 focus:border-[#9F243C]'
+                          }`}
+                        >
+                          <option value="consolidated_employees_dept">
+                            Consolidado de Funcionários por Setor (Presença, Assiduidade, Absenteísmo e Horas p/ Folha)
+                          </option>
+                          <option value="consolidated_dept">
+                            Resumo Geral por Departamento (Totais Contábeis do Setor)
+                          </option>
+                          <option value="detailed">
+                            Espelho de Ponto Detalhado (Turnos e Batidas Diárias)
+                          </option>
+                        </select>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Coluna Direita: Seleção Pesquisável por Colaborador */}
+                  <div className="lg:col-span-5">
+                    {!(exportModalContext === 'attendance' && exportReportFormat === 'consolidated_dept') ? (
+                      <SearchableEmployeeFilter
+                        employees={exportCandidateEmployees}
+                        selectedEmployeeId={effectiveExportEmployeeId}
+                        onChange={setSelectedExportEmployeeId}
+                        isDark={isDark}
+                        label="Filtrar por Colaborador"
+                        listMaxHeightClass="max-h-64"
+                      />
+                    ) : (
+                      <div className={`p-4 rounded-xl border text-xs space-y-1.5 ${
+                        isDark ? 'bg-[#0e0f12] border-[#282a33] text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'
+                      }`}>
+                        <div className="font-bold flex items-center gap-1.5">
+                          <Building2 className="w-4 h-4 text-[#F59242]" />
+                          <span>Visão Consolidada por Setor</span>
+                        </div>
+                        <p className={`text-[11px] leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                          O Resumo Geral por Departamento agrupa automaticamente os totais de todos os colaboradores dos setores e do regime contratual selecionados ao lado.
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsExportModalOpen(false)}
-                  className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
-                    isDark ? 'text-slate-400 hover:text-white hover:bg-white/5' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                  }`}
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (exportModalContext === 'approvals') {
-                      const monthFiltered = selectedExportMonth === 'all'
-                        ? approvalsData
-                        : approvalsData.filter(row => row.date && normalizeDateToISO(row.date).startsWith(selectedExportMonth));
-                      const rowsToExport = selectedExportDept === 'all'
-                        ? monthFiltered
-                        : monthFiltered.filter(row => (row.employeeDept || 'Geral') === selectedExportDept);
+              {/* Rodapé Fixo com Resumo e Ações */}
+              <div className={`px-6 py-4 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0 ${
+                isDark ? 'border-[#282a33] bg-[#121318]' : 'border-slate-200 bg-slate-50/70'
+              }`}>
+                <div className={`px-3.5 py-2 rounded-xl border text-xs flex items-center gap-2 ${
+                  isDark ? 'bg-black/25 border-white/10 text-slate-300' : 'bg-white border-slate-200 text-slate-600'
+                }`}>
+                  <span className="font-medium">
+                    {exportModalContext === 'time_off'
+                      ? 'Folgas / Licenças no filtro:'
+                      : exportModalContext === 'time_bank'
+                        ? (timeBankExportFormat === 'summary' ? 'Colaboradores no saldo:' : 'Lançamentos no extrato:')
+                        : exportModalContext === 'attendance' && exportReportFormat === 'consolidated_employees_dept'
+                        ? (selectedExportDept === 'all' ? 'Funcionários incluídos (Todos os setores):' : `Funcionários do setor ${selectedExportDept}:`)
+                        : exportModalContext === 'attendance' && exportReportFormat === 'consolidated_dept'
+                        ? 'Departamentos consolidados:'
+                        : 'Registros a exportar:'}
+                  </span>
+                  <span className="font-bold text-amber-500">
+                    {exportModalContext === 'time_off'
+                      ? `${matchingTimeOffRows.length} (${matchingTimeOffDays} ${matchingTimeOffDays === 1 ? 'dia' : 'dias'})`
+                      : exportModalContext === 'time_bank'
+                      ? (timeBankExportFormat === 'summary'
+                          ? (effectiveExportEmployeeId !== 'all' ? (selectedExportEmpObj ? 1 : 0) : exportCandidateEmployees.length)
+                          : matchingTimeBankMovementsCount)
+                      : exportModalContext === 'approvals'
+                      ? matchingApprovalsRows.length
+                      : exportModalContext === 'attendance' && exportReportFormat === 'consolidated_employees_dept'
+                      ? (effectiveExportEmployeeId !== 'all'
+                          ? (selectedExportEmpObj ? 1 : 0)
+                          : exportCandidateEmployees.length)
+                      : exportModalContext === 'attendance' && exportReportFormat === 'consolidated_dept'
+                      ? matchingConsolidatedDeptCount
+                      : matchingDetailedShiftCount}
+                  </span>
+                </div>
 
-                      handleExportApprovalsCsv(rowsToExport, selectedExportMonth);
-                      setIsExportModalOpen(false);
-                    } else if (exportReportFormat === 'consolidated_employees_dept' || exportReportFormat === 'consolidated_dept') {
-                      handleExportConsolidatedDepartmentCsv(selectedExportMonth, selectedExportDept, exportReportFormat);
-                      setIsExportModalOpen(false);
-                    } else {
-                      onExportCsv(selectedExportMonth, selectedExportDept);
-                      setIsExportModalOpen(false);
-                      showPolishedToast({
-                        title: 'Planilha exportada com sucesso!',
-                        description: 'O arquivo CSV mensal foi baixado no padrão brasileiro.',
-                        rimVariant: 'success',
-                      });
-                    }
-                  }}
-                  className="px-5 py-2 rounded-xl text-xs font-bold text-white shadow-md hover:scale-105 active:scale-95 transition-all cursor-pointer flex items-center gap-2"
-                  style={{ background: 'linear-gradient(90deg, #640C1E 0%, #9F243C 55%, #F59242 100%)' }}
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Baixar Planilha (CSV)</span>
-                </button>
+                <div className="flex items-center justify-end gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setIsExportModalOpen(false)}
+                    className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                      isDark ? 'text-slate-400 hover:text-white hover:bg-white/5' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+                    }`}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (exportModalContext === 'time_off') {
+                        handleExportTimeOffCsv(effectiveExportEmployeeId);
+                        setIsExportModalOpen(false);
+                      } else if (exportModalContext === 'time_bank') {
+                        const csvRes = buildTimeBankCsv({
+                          summaries: timeBankLedger.summaries,
+                          movements: timeBankLedger.allMovements,
+                          employees,
+                          mode: timeBankExportFormat,
+                          monthFilter: selectedExportMonth,
+                          departmentFilter: selectedExportDept,
+                          contractTypeFilter: selectedExportContractFilter,
+                          employeeId: effectiveExportEmployeeId,
+                        });
+                        if (csvRes.rowCount === 0) {
+                          showPolishedToast({
+                            title: 'Nenhum registro no filtro',
+                            description: 'Ajuste o período, setor, regime ou colaborador para exportar o Banco de Horas.',
+                            rimVariant: 'default',
+                          });
+                          return;
+                        }
+                        const blob = new Blob([csvRes.csvContent], { type: 'text/csv;charset=utf-8;' });
+                        const link = document.createElement('a');
+                        link.href = URL.createObjectURL(blob);
+                        link.download = csvRes.filename;
+                        link.click();
+                        URL.revokeObjectURL(link.href);
+                        setIsExportModalOpen(false);
+                        showPolishedToast({
+                          title: 'Banco de Horas Exportado!',
+                          description: `${csvRes.rowCount} linha(s) exportada(s) para CSV.`,
+                          rimVariant: 'success',
+                        });
+                      } else if (exportModalContext === 'approvals') {
+                        handleExportApprovalsCsv(matchingApprovalsRows, selectedExportMonth, selectedExportEmpSlug);
+                        setIsExportModalOpen(false);
+                      } else if (exportReportFormat === 'consolidated_employees_dept' || exportReportFormat === 'consolidated_dept') {
+                        handleExportConsolidatedDepartmentCsv(
+                          selectedExportMonth,
+                          selectedExportDept,
+                          exportReportFormat,
+                          effectiveExportEmployeeId,
+                          selectedExportContractFilter
+                        );
+                        setIsExportModalOpen(false);
+                      } else {
+                        onExportCsv(
+                          selectedExportMonth,
+                          selectedExportDept,
+                          effectiveExportEmployeeId,
+                          selectedExportContractFilter
+                        );
+                        setIsExportModalOpen(false);
+                        showPolishedToast({
+                          title: 'Planilha exportada com sucesso!',
+                          description: selectedExportEmpObj
+                            ? `O arquivo CSV de ${selectedExportEmpObj.name} foi baixado no padrão brasileiro.`
+                            : 'O arquivo CSV mensal foi baixado no padrão brasileiro.',
+                          rimVariant: 'success',
+                        });
+                      }
+                    }}
+                    className="px-5 py-2.5 rounded-xl text-xs font-bold text-white shadow-md hover:scale-105 active:scale-95 transition-all cursor-pointer flex items-center gap-2"
+                    style={{ background: 'linear-gradient(90deg, #640C1E 0%, #9F243C 55%, #F59242 100%)' }}
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Baixar Planilha (CSV)</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
         );
       })()}
+
+      {/* Modal para Gestor/RH Lançar ou Prorrogar/Editar Folga */}
+      <ManagerTimeOffModal
+        isOpen={isManagerTimeOffModalOpen}
+        onClose={() => {
+          setIsManagerTimeOffModalOpen(false);
+          setEditingTimeOffRequest(null);
+        }}
+        employees={employees}
+        shifts={shifts}
+        requests={requests || []}
+        editingRequest={editingTimeOffRequest}
+        isDark={isDark}
+        onSaveDirectTimeOff={async (payload, shiftIdsToRemove) => {
+          if (onCreateDirectTimeOff) {
+            await onCreateDirectTimeOff(payload, shiftIdsToRemove);
+          }
+        }}
+        onUpdateTimeOff={async (id, updates, shiftIdsToRemove) => {
+          if (onUpdateRequest) {
+            await onUpdateRequest(id, updates, shiftIdsToRemove);
+          }
+        }}
+      />
+
+      {/* Confirmação de turnos impactados ao aprovar solicitação de folga */}
+      {pendingTimeOffApproval && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-in fade-in duration-200"
+          onClick={() => setPendingTimeOffApproval(null)}
+        >
+          <div
+            className={`w-full max-w-md rounded-2xl border p-6 shadow-2xl space-y-4 ${
+              isDark ? 'bg-[#15161b] border-[#282a33] text-white' : 'bg-white border-slate-200 text-slate-800'
+            }`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-500 shrink-0">
+                <AlertCircle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold">Turnos escalados no período da folga</h3>
+                <p className={`text-xs mt-1 leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                  <strong>{pendingTimeOffApproval.request.employeeName || 'O colaborador'}</strong> possui{' '}
+                  <strong>{pendingTimeOffApproval.conflictingShifts.length}</strong> turno(s) agendados em{' '}
+                  <strong>{formatTimeOffPeriodBR(pendingTimeOffApproval.request.date, pendingTimeOffApproval.request.endDate)}</strong>.
+                </p>
+              </div>
+            </div>
+
+            <ul className={`p-3 rounded-xl border text-xs space-y-1 max-h-36 overflow-y-auto ${
+              isDark ? 'bg-[#0e0f12] border-[#282a33] text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-700'
+            }`}>
+              {pendingTimeOffApproval.conflictingShifts.map((s) => (
+                <li key={s.id}>
+                  • {formatDateBR(s.date)} ({s.startTime} às {s.endTime}){s.title ? ` — ${s.title}` : ''}
+                </li>
+              ))}
+            </ul>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPendingTimeOffApproval(null)}
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
+                  isDark ? 'text-slate-400 hover:bg-white/5' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const pending = pendingTimeOffApproval;
+                  setPendingTimeOffApproval(null);
+                  await handleApproveOccurrence(pending.request.id, []);
+                }}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
+                  isDark ? 'border-white/15 text-slate-200 hover:bg-white/10' : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                Aprovar mantendo turnos
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const pending = pendingTimeOffApproval;
+                  setPendingTimeOffApproval(null);
+                  await handleApproveOccurrence(
+                    pending.request.id,
+                    pending.conflictingShifts.map((s) => s.id)
+                  );
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-white cursor-pointer shadow-md"
+                style={{ background: 'linear-gradient(90deg, #059669 0%, #10b981 100%)' }}
+              >
+                Aprovar e Desescalar ({pendingTimeOffApproval.conflictingShifts.length})
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal de Exclusão de Escalas em Lote / Filtro */}
       <DeleteShiftsModal
