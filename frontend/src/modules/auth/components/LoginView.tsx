@@ -242,7 +242,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, externalFe
         for (const authEndpoint of authEndpoints) {
           try {
             const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 3500);
+            const timer = setTimeout(() => controller.abort(), 9000);
             const res = await fetch(authEndpoint, {
               method: 'POST',
               credentials: 'include',
@@ -461,7 +461,9 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, externalFe
         employeeObj.isMasterManager = true;
       }
 
-      // Obtém JWT assinado do backend (best-effort, timeout de 3s) para autenticar ações administrativas como envio de e-mails
+      persistRememberMeChoice(rememberMe);
+
+      // Obtém JWT assinado do backend (best-effort, timeout de 7s) para autenticar ações administrativas como envio de e-mails e Web Push
       try {
         const backendBase = (import.meta.env.VITE_BACKEND_URL || import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
         const authEndpoints = [
@@ -473,7 +475,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, externalFe
           for (const authEndpoint of authEndpoints) {
             try {
               const controller = new AbortController();
-              const timer = setTimeout(() => controller.abort(), 3000);
+              const timer = setTimeout(() => controller.abort(), 7000);
               const res = await fetch(authEndpoint, {
                 method: 'POST',
                 credentials: 'include',

@@ -6,6 +6,7 @@ import {
   sendTestWebPush,
   showPwaNotificationOrFallback,
   subscribeToWebPush,
+  syncExistingWebPushSubscription,
   unsubscribeFromWebPush,
   urlBase64ToUint8Array,
 } from '@/shared/services/webPushService';
@@ -438,5 +439,92 @@ describe('Web Push PWA Service', () => {
       url: '/?open=chat',
       tag: 'pontual-chat-grupo-123',
     });
+  });
+
+  it('sincroniza apenas assinatura Push já existente no navegador sem criar nova inscrição no opt-out', async () => {
+    const subscribeSpy = vi.fn();
+    const fetchNoneMock = vi.fn();
+    vi.stubGlobal('window', { PushManager: function PushManager() {} });
+    vi.stubGlobal('Notification', { permission: 'granted', requestPermission: vi.fn() });
+    vi.stubGlobal('navigator', {
+      userAgent: 'VitestBrowser/1.0',
+      serviceWorker: {
+        getRegistration: vi.fn().mockResolvedValue({
+          pushManager: {
+            getSubscription: vi.fn().mockResolvedValue(null),
+            subscribe: subscribeSpy,
+          },
+        }),
+      },
+    });
+    vi.stubGlobal('fetch', fetchNoneMock);
+
+    const noSubOk = await syncExistingWebPushSubscription();
+    expect(noSubOk).toBe(false);
+    expect(subscribeSpy).not.toHaveBeenCalled();
+    expect(fetchNoneMock).not.toHaveBeenCalled();
+
+    const sampleSubJson = {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/existing-sub-1',
+      keys: {
+        p256dh: 'B'.repeat(80),
+        auth: 'A'.repeat(22),
+      },
+    };
+    const fetchSyncMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, subscribed: true }),
+    });
+    vi.stubGlobal('navigator', {
+      userAgent: 'VitestBrowser/1.0',
+      serviceWorker: {
+        getRegistration: vi.fn().mockResolvedValue({
+          pushManager: {
+            getSubscription: vi.fn().mockResolvedValue({
+              endpoint: sampleSubJson.endpoint,
+              toJSON: () => sampleSubJson,
+            }),
+            subscribe: subscribeSpy,
+          },
+        }),
+      },
+    });
+    vi.stubGlobal('fetch', fetchSyncMock);
+
+    const syncedOk = await syncExistingWebPushSubscription();
+    expect(syncedOk).toBe(true);
+    expect(subscribeSpy).not.toHaveBeenCalled();
+    expect(fetchSyncMock).toHaveBeenCalledTimes(1);
+    expect(fetchSyncMock.mock.calls[0][0]).toBe('/api/push/subscribe');
+    expect(JSON.parse(fetchSyncMock.mock.calls[0][1].body)).toEqual({
+      endpoint: sampleSubJson.endpoint,
+      keys: sampleSubJson.keys,
+      userAgent: 'VitestBrowser/1.0',
+    });
+  });
+
+  it('registra console.warn sem lançar erro quando POST /api/push/send retorna 401', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 401,
+        json: async () => ({ ok: false, error: 'Sessão inválida ou expirada.' }),
+      })
+    );
+
+    const ok = await dispatchWebPushNotification({
+      targetEmployeeId: '11111111-1111-4111-8111-111111111111',
+      title: 'Nova Escala Publicada',
+      body: 'Você foi escalado(a).',
+    });
+
+    expect(ok).toBe(false);
+    expect(warnSpy).toHaveBeenCalledWith(
+      '[Pontual WebPush] Falha ao enviar notificação:',
+      expect.objectContaining({ status: 401 })
+    );
   });
 });

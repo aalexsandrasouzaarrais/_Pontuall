@@ -1,4 +1,5 @@
 import {
+  SESSION_DEFAULT_TTL_SECONDS,
   SESSION_REMEMBER_TTL_SECONDS,
   SESSION_RENEW_THRESHOLD_SECONDS,
   applyCorsHeaders,
@@ -84,6 +85,24 @@ export default async function handler(req, res) {
           setSessionCookie(req, res, refreshedToken, SESSION_REMEMBER_TTL_SECONDS, { persistent: true });
         }
       }
+    } else if (auth.user.authSource === 'cookie') {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const remainingSec =
+        typeof auth.user.exp === 'number'
+          ? Math.max(60, Math.min(SESSION_DEFAULT_TTL_SECONDS, auth.user.exp - nowSec))
+          : SESSION_DEFAULT_TTL_SECONDS;
+      refreshedToken =
+        signHs256Jwt(
+          {
+            sub: usuario.Idf_Colaborador,
+            email: usuario.Eml_Corporativo,
+            perfil: usuario.Tpo_Perfil,
+            isMasterManager: Boolean(usuario.Flg_Gestor_Master),
+            companyId: usuario.Idf_Empresa || null,
+            rememberMe: false,
+          },
+          remainingSec
+        ) || undefined;
     }
 
     return res.status(200).json({

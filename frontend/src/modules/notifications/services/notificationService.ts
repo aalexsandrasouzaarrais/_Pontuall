@@ -139,9 +139,30 @@ export async function createNotificationSupabase(params: {
       .select()
       .single();
 
+    let resolvedRow: any = data;
     if (error) {
-      console.warn('Erro ao inserir em TAB_Notificacao:', error.message);
-      return null;
+      const errMsg = String(error.message || '').toLowerCase();
+      const isRlsSelectBlocked =
+        error.code === '42501' || errMsg.includes('row-level security');
+      const isSingleZeroRows = error.code === 'PGRST116' || errMsg.includes('0 rows');
+
+      if (!isRlsSelectBlocked && !isSingleZeroRows) {
+        console.warn('Erro ao inserir em TAB_Notificacao:', error.message);
+        return null;
+      }
+
+      if (isRlsSelectBlocked) {
+        const { error: plainErr } = await supabase.from('TAB_Notificacao').insert(payload);
+        if (plainErr) {
+          console.warn('Erro ao inserir em TAB_Notificacao:', plainErr.message);
+          return null;
+        }
+      }
+
+      resolvedRow = {
+        ...payload,
+        Idf_Notificacao: `notif-${Date.now()}`,
+      };
     }
 
     void dispatchWebPushNotification({
@@ -149,11 +170,11 @@ export async function createNotificationSupabase(params: {
       title: params.title,
       body: params.message,
       url: '/',
-      tag: `pontual-${params.type || 'system'}-${data?.Idf_Notificacao || Date.now()}`,
+      tag: `pontual-${params.type || 'system'}-${resolvedRow?.Idf_Notificacao || Date.now()}`,
       requireInteraction: Boolean(params.actionRequired),
     });
 
-    return mapRowToNotification(data);
+    return mapRowToNotification(resolvedRow);
   } catch (err: any) {
     console.error('Erro na criação de notificação:', err.message);
     return null;
