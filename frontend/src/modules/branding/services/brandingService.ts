@@ -155,12 +155,13 @@ export async function saveCompanyBrandingSupabase(params: {
     );
 
     if (error) {
+      console.warn('[branding] Falha ao sincronizar com Supabase:', error.message);
       return {
         ok: true,
         persistedToDb: false,
         config: withTimestamp,
         warning:
-          'Personalização aplicada neste navegador. Execute a migração 17_white_label_branding.sql atualizada no Supabase para sincronizar sua conta em outros dispositivos.',
+          'Salvo neste navegador. Para sincronizar em outros dispositivos, rode o SQL 17_white_label_branding.sql atualizado no Supabase.',
       };
     }
 

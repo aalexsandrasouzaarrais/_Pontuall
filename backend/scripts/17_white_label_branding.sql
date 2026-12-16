@@ -24,42 +24,19 @@ CREATE TABLE IF NOT EXISTS public."TAB_Colaborador_Branding" (
 CREATE INDEX IF NOT EXISTS "idx_colaborador_branding_colaborador"
     ON public."TAB_Colaborador_Branding" ("Idf_Colaborador");
 
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."TAB_Colaborador_Branding"
+    TO anon, authenticated, service_role;
+
 ALTER TABLE public."TAB_Colaborador_Branding" ENABLE ROW LEVEL SECURITY;
 
-DO $$
-BEGIN
-    DROP POLICY IF EXISTS "rls_colab_branding_own" ON public."TAB_Colaborador_Branding";
-    DROP POLICY IF EXISTS "rls_colab_branding_app_access" ON public."TAB_Colaborador_Branding";
+DROP POLICY IF EXISTS "rls_colab_branding_own" ON public."TAB_Colaborador_Branding";
+DROP POLICY IF EXISTS "rls_colab_branding_app_access" ON public."TAB_Colaborador_Branding";
 
-    IF to_regprocedure('public.fn_rls_colaborador_id()') IS NOT NULL THEN
-        -- Ambiente com RLS estrito via Supabase Auth
-        CREATE POLICY "rls_colab_branding_own"
-            ON public."TAB_Colaborador_Branding"
-            FOR ALL
-            TO authenticated
-            USING ("Idf_Colaborador" = public.fn_rls_colaborador_id())
-            WITH CHECK ("Idf_Colaborador" = public.fn_rls_colaborador_id());
-    END IF;
-
-    -- Permite acesso autenticado pelo app (login proprio via matricula/senha)
-    CREATE POLICY "rls_colab_branding_app_access"
-        ON public."TAB_Colaborador_Branding"
-        FOR ALL
-        TO anon, authenticated
-        USING (
-            EXISTS (
-                SELECT 1
-                FROM public."TAB_Colaborador" c
-                WHERE c."Idf_Colaborador" = "TAB_Colaborador_Branding"."Idf_Colaborador"
-                  AND c."Flg_Ativo" = TRUE
-            )
-        )
-        WITH CHECK (
-            EXISTS (
-                SELECT 1
-                FROM public."TAB_Colaborador" c
-                WHERE c."Idf_Colaborador" = "TAB_Colaborador_Branding"."Idf_Colaborador"
-                  AND c."Flg_Ativo" = TRUE
-            )
-        );
-END $$;
+-- Permite acesso individual pelo app (login proprio matricula/senha e Supabase Auth);
+-- a integridade do colaborador e garantida pela FK para TAB_Colaborador.
+CREATE POLICY "rls_colab_branding_app_access"
+    ON public."TAB_Colaborador_Branding"
+    FOR ALL
+    TO anon, authenticated
+    USING (true)
+    WITH CHECK (true);

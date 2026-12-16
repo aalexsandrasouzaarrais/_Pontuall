@@ -24,15 +24,140 @@
 html[data-brand-custom="true"],
 html[data-brand-custom="true"] body {
   font-family: var(--brand-font);
-}
-
-html[data-brand-custom="true"].light body {
   background-color: var(--brand-bg);
 }
 
 html[data-brand-custom="true"] ::selection {
   background-color: var(--brand-primary);
   color: var(--brand-on-primary);
+}
+
+/* 1. Fundos principais (Background) — Claro e Escuro */
+html[data-brand-custom="true"].light [class*="bg-[#f8fafc]" i],
+html[data-brand-custom="true"].light [class*="bg-[#fffdf8]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#0b0b0e]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#0b0c10]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#0e0f12]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#0f1117]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#0d0f15]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#0e1017]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#111216]" i] {
+  background-color: var(--brand-bg) !important;
+}
+
+/* 2. Superfícies / Cards / Sidebars (Surface) */
+html[data-brand-custom="true"].dark [class*="bg-[#15161b]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#151822]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#181a24]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#1a1c24]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#1a1d24]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#12131a]" i],
+html[data-brand-custom="true"].dark [class*="bg-[#12141c]" i] {
+  background-color: var(--brand-surface) !important;
+}
+
+html[data-brand-custom="true"].light [class*="bg-white/95"] {
+  background-color: color-mix(in srgb, var(--brand-surface) 95%, transparent) !important;
+}
+
+/* 3. Cor Primária (botões, badges e destaques da marca — sem tocar em emerald/rose/amber) */
+html[data-brand-custom="true"] [class*="bg-[#96183c]" i]:not([class*="/"]),
+html[data-brand-custom="true"] [class*="bg-[#9f243c]" i]:not([class*="/"]),
+html[data-brand-custom="true"] [class*="bg-[#640c1e]" i]:not([class*="/"]) {
+  background-color: var(--brand-primary) !important;
+  color: var(--brand-on-primary) !important;
+}
+
+html[data-brand-custom="true"] [class*="bg-[#96183c]/" i],
+html[data-brand-custom="true"] [class*="bg-[#9f243c]/" i] {
+  background-color: color-mix(in srgb, var(--brand-primary) 18%, transparent) !important;
+}
+
+html[data-brand-custom="true"] [class*="text-[#96183c]" i],
+html[data-brand-custom="true"] [class*="text-[#9f243c]" i],
+html[data-brand-custom="true"] [class*="text-[#640c1e]" i],
+html[data-brand-custom="true"] [class*="text-[#5b0d23]" i] {
+  color: var(--brand-primary) !important;
+}
+
+html[data-brand-custom="true"].dark [class*="text-[#96183c]" i],
+html[data-brand-custom="true"].dark [class*="text-[#9f243c]" i] {
+  color: color-mix(in srgb, var(--brand-primary) 68%, white) !important;
+}
+
+html[data-brand-custom="true"] [class*="border-[#96183c]" i],
+html[data-brand-custom="true"] [class*="border-[#9f243c]" i] {
+  border-color: color-mix(in srgb, var(--brand-primary) 55%, transparent) !important;
+}
+
+html[data-brand-custom="true"] [class*="from-[#96183c]" i],
+html[data-brand-custom="true"] [class*="from-[#9f243c]" i],
+html[data-brand-custom="true"] [class*="from-[#640c1e]" i] {
+  --tw-gradient-from: var(--brand-primary) !important;
+}
+
+html[data-brand-custom="true"] [class*="ring-[#96183c]" i] {
+  --tw-ring-color: var(--brand-primary) !important;
+}
+
+/* 4. Cor de Destaque / Accent (laranja/creme Pontual -> accent do tema escolhido) */
+html[data-brand-custom="true"] [class*="bg-[#f89847]" i]:not([class*="/"]),
+html[data-brand-custom="true"] [class*="bg-[#f59242]" i]:not([class*="/"]) {
+  background-color: var(--brand-accent) !important;
+}
+
+html[data-brand-custom="true"] [class*="bg-[#f89847]/" i],
+html[data-brand-custom="true"] [class*="bg-[#f59242]/" i] {
+  background-color: color-mix(in srgb, var(--brand-accent) 18%, transparent) !important;
+}
+
+html[data-brand-custom="true"] [class*="text-[#f89847]" i],
+html[data-brand-custom="true"] [class*="text-[#f59242]" i],
+html[data-brand-custom="true"] [class*="text-[#f89642]" i],
+html[data-brand-custom="true"] [class*="text-[#f9de97]" i],
+html[data-brand-custom="true"] [class*="text-[#faf0ac]" i] {
+  color: var(--brand-accent) !important;
+}
+
+html[data-brand-custom="true"].light [class*="text-[#f89847]" i],
+html[data-brand-custom="true"].light [class*="text-[#f59242]" i],
+html[data-brand-custom="true"].light [class*="text-[#f89642]" i] {
+  color: var(--brand-primary) !important;
+}
+
+html[data-brand-custom="true"] [class*="border-[#f89847]" i],
+html[data-brand-custom="true"] [class*="border-[#f59242]" i],
+html[data-brand-custom="true"] [class*="border-[#f89642]" i] {
+  border-color: color-mix(in srgb, var(--brand-accent) 55%, transparent) !important;
+}
+
+html[data-brand-custom="true"] [class*="via-[#f89847]" i],
+html[data-brand-custom="true"] [class*="via-[#f89642]" i] {
+  --tw-gradient-via: var(--brand-accent) !important;
+}
+
+html[data-brand-custom="true"] [class*="to-[#f89847]" i],
+html[data-brand-custom="true"] [class*="to-[#f59242]" i],
+html[data-brand-custom="true"] [class*="to-[#faf0ac]" i] {
+  --tw-gradient-to: var(--brand-accent) !important;
+}
+
+html[data-brand-custom="true"] [class*="ring-[#f89847]" i],
+html[data-brand-custom="true"] [class*="ring-[#f59242]" i] {
+  --tw-ring-color: var(--brand-accent) !important;
+}
+
+/* 5. Scrollbars acompanhando a cor primária do tema ativo */
+html[data-brand-custom="true"] * {
+  scrollbar-color: color-mix(in srgb, var(--brand-primary) 50%, transparent) transparent;
+}
+
+html[data-brand-custom="true"] ::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--brand-primary) 40%, transparent);
+}
+
+html[data-brand-custom="true"] ::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--brand-primary) 70%, transparent);
 }
 
 /* Componentes que utilizavam a identidade verde/roxa recebem a nova paleta,
