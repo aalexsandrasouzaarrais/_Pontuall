@@ -5,14 +5,12 @@ import {
   BellOff,
   BellRing,
   CheckCircle2,
-  Send,
   Smartphone,
   Trash2,
 } from 'lucide-react';
 import { NotificationItem } from '@/types';
 import {
   getWebPushEnvironmentState,
-  sendTestWebPush,
   subscribeToWebPush,
   unsubscribeFromWebPush,
   WebPushEnvironmentState,
@@ -39,7 +37,6 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
 }) => {
   const [pushEnv, setPushEnv] = useState<WebPushEnvironmentState | null>(null);
   const [pushBusy, setPushBusy] = useState(false);
-  const [testingMode, setTestingMode] = useState<'now' | 'delay' | null>(null);
   const [pushFeedback, setPushFeedback] = useState<{
     type: 'success' | 'error' | 'info';
     text: string;
@@ -85,7 +82,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
       if (res.ok) {
         setPushFeedback({
           type: 'success',
-          text: 'Web Push ativado! Agora você pode enviar um teste abaixo.',
+          text: 'Web Push ativado! Você receberá alertas mesmo com o app fechado.',
         });
       } else {
         setPushFeedback({
@@ -118,37 +115,6 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
       }
     } finally {
       setPushBusy(false);
-    }
-  };
-
-  const handleTestPush = async (delaySeconds = 0) => {
-    if (pushBusy || testingMode) return;
-    setTestingMode(delaySeconds > 0 ? 'delay' : 'now');
-    setPushFeedback(
-      delaySeconds > 0
-        ? {
-            type: 'info',
-            text: `Disparo agendado para ${delaySeconds}s — minimize ou feche a aba agora para testar em segundo plano!`,
-          }
-        : null
-    );
-
-    try {
-      const res = await sendTestWebPush({ delaySeconds });
-      if (res.ok) {
-        setPushFeedback({
-          type: 'success',
-          text: res.message || 'Notificação Web Push real enviada ao serviço do navegador!',
-        });
-      } else {
-        setPushFeedback({
-          type: 'error',
-          text: res.error || 'Falha ao enviar notificação de teste.',
-        });
-        await refreshPushState();
-      }
-    } finally {
-      setTestingMode(null);
     }
   };
 
@@ -489,50 +455,19 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
 
             <div className="flex flex-wrap items-center gap-2">
               {pushEnv?.hasActiveSubscription ? (
-                <>
-                  <button
-                    type="button"
-                    disabled={pushBusy || testingMode !== null}
-                    onClick={() => void handleTestPush(0)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer transition-colors disabled:opacity-50 ${
-                      isLightTheme
-                        ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                        : 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
-                    }`}
-                  >
-                    <Send className="w-3 h-3" />
-                    <span>{testingMode === 'now' ? 'Enviando...' : 'Testar Push'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={pushBusy || testingMode !== null}
-                    onClick={() => void handleTestPush(5)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer transition-colors disabled:opacity-50 ${
-                      isLightTheme
-                        ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                        : 'border-[#5B321D] bg-[#241910] text-[#F59E45] hover:brightness-110'
-                    }`}
-                    title="Envia um push real após 5 segundos para testar com a aba minimizada ou fechada"
-                  >
-                    <BellRing className="w-3 h-3" />
-                    <span>{testingMode === 'delay' ? 'Enviando em 5s...' : 'Testar em 5s'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={pushBusy || testingMode !== null}
-                    onClick={() => void handleDisablePush()}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50 ${
-                      isLightTheme
-                        ? 'border-slate-200 bg-white text-slate-600 hover:text-rose-600'
-                        : 'border-white/10 bg-white/5 text-slate-400 hover:text-rose-400'
-                    }`}
-                  >
-                    <BellOff className="w-3 h-3" />
-                    <span>Desativar</span>
-                  </button>
-                </>
+                <button
+                  type="button"
+                  disabled={pushBusy}
+                  onClick={() => void handleDisablePush()}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50 ${
+                    isLightTheme
+                      ? 'border-slate-200 bg-white text-slate-600 hover:text-rose-600'
+                      : 'border-white/10 bg-white/5 text-slate-400 hover:text-rose-400'
+                  }`}
+                >
+                  <BellOff className="w-3 h-3" />
+                  <span>Desativar</span>
+                </button>
               ) : (
                 !pushEnv?.iosRequiresInstall &&
                 pushEnv?.supported !== false &&
