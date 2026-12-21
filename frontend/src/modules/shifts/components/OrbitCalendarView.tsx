@@ -23,6 +23,10 @@ import { OrbitShiftModal, ORBIT_COLORS, OrbitTrainingPublishPayload } from './Or
 import { ShiftTemplatesModal } from './ShiftTemplatesModal';
 import { DeleteShiftsModal } from './DeleteShiftsModal';
 import { findShiftOverlapConflict, checkTimeOffConflict } from '@/shared/utils/shiftValidation';
+import {
+  formatTimeOffPeriodBR,
+  getApprovedTimeOffsForDate,
+} from '@/modules/requests/domain/timeOffDomain';
 import { getSchedulableEmployees } from '@/shared/utils/employeeUtils';
 
 interface OrbitCalendarViewProps {
@@ -346,6 +350,39 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
     }
     return map;
   }, [filteredShifts]);
+
+  // Mapa de colaboradores + filtro para exibição de férias/folgas aprovadas no calendário
+  const employeesById = useMemo(() => {
+    const map = new Map<string, Employee>();
+    for (const emp of employees) {
+      map.set(emp.id, emp);
+    }
+    return map;
+  }, [employees]);
+
+  const allowedTimeOffEmployeeIds = useMemo(() => {
+    const allowed = new Set<string>();
+    const q = searchQuery.trim().toLowerCase();
+    for (const emp of employees) {
+      if (selectedCollaboratorId && emp.id !== selectedCollaboratorId) continue;
+      if (selectedDepartment !== 'all' && emp.department !== selectedDepartment) continue;
+      if (q) {
+        const matchEmp =
+          (emp.name || '').toLowerCase().includes(q) ||
+          (emp.role || '').toLowerCase().includes(q) ||
+          (emp.department || '').toLowerCase().includes(q);
+        if (!matchEmp) continue;
+      }
+      allowed.add(emp.id);
+    }
+    return allowed;
+  }, [employees, selectedCollaboratorId, selectedDepartment, searchQuery]);
+
+  const getApprovedTimeOffsForCalendarDate = (dateStr: string) =>
+    getApprovedTimeOffsForDate(dateStr, requests || [], {
+      allowedEmployeeIds: allowedTimeOffEmployeeIds,
+      employeesById,
+    });
 
   // Open Modal for New Shift
   const handleOpenCreateShift = (dateStr?: string, timeStr?: string, initialStatus: 'draft' | 'published' = 'published') => {
@@ -813,6 +850,10 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
                 <span className="w-2.5 h-2.5 rounded-full bg-[#0284c7] inline-block shadow-[0_0_8px_#0284c7]" />
                 <span>Treinamento / Evento</span>
               </div>
+              <div className="flex items-center gap-2">
+                <span className="w-2.5 h-2.5 rounded-full bg-teal-400 inline-block shadow-[0_0_8px_#2dd4bf]" />
+                <span>Férias / Folga Aprovada</span>
+              </div>
             </div>
           )}
         </div>
@@ -1203,6 +1244,7 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
                     const dateStr = formatDate(date);
                     const isSelected = dateStr === formatDate(currentDate);
                     const dayEvents = (eventsByDate[dateStr] || []).slice().sort((a, b) => a.startTime.localeCompare(b.startTime));
+                    const dayTimeOffs = getApprovedTimeOffsForCalendarDate(dateStr);
                     const dayNameShort = DAYS_SHORT[date.getDay()];
                     const formattedDayLabel = `${dayNameShort}, ${date.getDate()} de ${MONTHS_PT[date.getMonth()]}`;
 
@@ -1236,10 +1278,54 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
                         }`}
                         title="Clique no espaço vazio para adicionar escala neste dia"
                       >
-                        {/* Se não houver escalas no dia: totalmente limpo/vazio */}
-                        {dayEvents.length === 0 ? (
+                        {/* Férias / Folgas Aprovadas no dia (Visão Semanal) */}
+                        {dayTimeOffs.length > 0 && (
+                          <div className="flex flex-col gap-1.5">
+                            {dayTimeOffs.map((to) => {
+                              const emp = employeesById.get(to.employeeId);
+                              return (
+                                <div
+                                  key={`to-${to.id}-${dateStr}`}
+                                  onClick={(e) => e.stopPropagation()}
+                                  title={`${to.employeeName} — ${to.categoryLabel} (${formatTimeOffPeriodBR(to.date, to.endDate)})`}
+                                  className={`p-2 rounded-xl border text-left flex items-center gap-2 ${
+                                    isDark
+                                      ? 'bg-teal-950/40 border-teal-500/35 text-teal-200'
+                                      : 'bg-teal-50 border-teal-200 text-teal-900'
+                                  }`}
+                                  style={{ borderLeft: '3.5px solid #14b8a6' }}
+                                >
+                                  {emp?.avatar ? (
+                                    <img
+                                      src={emp.avatar}
+                                      alt={to.employeeName}
+                                      className="w-6 h-6 rounded-full object-cover shrink-0 ring-1 ring-teal-400/40"
+                                    />
+                                  ) : (
+                                    <div className="w-6 h-6 rounded-full bg-teal-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                                      {to.employeeName.charAt(0)}
+                                    </div>
+                                  )}
+                                  <div className="min-w-0 flex-1">
+                                    <p className="text-[11px] font-bold truncate leading-tight">
+                                      {to.employeeName}
+                                    </p>
+                                    <span className={`text-[9px] font-bold uppercase tracking-wider block truncate ${
+                                      isDark ? 'text-teal-300' : 'text-teal-700'
+                                    }`}>
+                                      🏖️ {to.categoryLabel}
+                                    </span>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {/* Se não houver escalas nem férias no dia: totalmente limpo/vazio */}
+                        {dayEvents.length === 0 && dayTimeOffs.length === 0 ? (
                           <div className="flex-1 w-full min-h-[200px]" />
-                        ) : (
+                        ) : dayEvents.length === 0 ? null : (
                           <>
                             {/* Cartões Individuais dos Colaboradores (Compactos e Elegantes) */}
                             <div className="flex flex-col gap-2">
@@ -1608,8 +1694,23 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
                         )}
                       </div>
 
-                      {/* Shift chips */}
+                      {/* Shift & Time-off chips */}
                       <div className="flex flex-col gap-1 mt-1">
+                        {getApprovedTimeOffsForCalendarDate(dateStr).slice(0, 2).map((to) => (
+                          <div
+                            key={`m-to-${to.id}-${dateStr}`}
+                            onClick={(e) => e.stopPropagation()}
+                            title={`${to.employeeName} — ${to.categoryLabel} (${formatTimeOffPeriodBR(to.date, to.endDate)})`}
+                            className={`px-2 py-0.5 rounded-lg text-[10px] font-bold truncate border ${
+                              isDark
+                                ? 'bg-teal-950/50 border-teal-500/35 text-teal-200'
+                                : 'bg-teal-50 border-teal-200 text-teal-800'
+                            }`}
+                            style={{ borderLeft: '3px solid #14b8a6' }}
+                          >
+                            🏖️ {to.employeeName.split(' ')[0]} · {to.categoryLabel}
+                          </div>
+                        ))}
                         {dayEvents.slice(0, 2).map((ev) => {
                           const isDraft = ev.status === 'draft';
                           const mutedStyle = getMutedShiftColor(ev, isDark);
@@ -1740,6 +1841,39 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
               <div className={`orbit-day-panel w-full flex flex-col rounded-3xl border p-5 sm:p-6 ${
                 isDark ? 'bg-[#14151C] border-white/5' : 'bg-white border-slate-200/90 shadow-sm'
               }`}>
+                {(() => {
+                  const dayTimeOffs = getApprovedTimeOffsForCalendarDate(formatDate(currentDate));
+                  if (dayTimeOffs.length === 0) return null;
+                  return (
+                    <div className={`mb-4 p-3.5 rounded-2xl border space-y-2 ${
+                      isDark ? 'bg-teal-950/30 border-teal-500/30' : 'bg-teal-50/80 border-teal-200'
+                    }`}>
+                      <span className={`text-[10px] font-black uppercase tracking-wider block ${
+                        isDark ? 'text-teal-300' : 'text-teal-700'
+                      }`}>
+                        🏖️ Férias / Folgas Aprovadas neste dia ({dayTimeOffs.length})
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        {dayTimeOffs.map((to) => (
+                          <div
+                            key={`d-to-${to.id}`}
+                            className={`px-3 py-1.5 rounded-xl border text-xs flex items-center gap-2 ${
+                              isDark ? 'bg-black/30 border-teal-500/30 text-teal-100' : 'bg-white border-teal-200 text-teal-900'
+                            }`}
+                          >
+                            <span className="font-bold">{to.employeeName}</span>
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-teal-500/20 text-teal-500 font-bold">
+                              {to.categoryLabel}
+                            </span>
+                            <span className="text-[10px] font-mono opacity-80">
+                              {formatTimeOffPeriodBR(to.date, to.endDate)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
                 <div className="flex flex-col gap-2">
                   {hours.map((h) => {
                     const dateStr = formatDate(currentDate);

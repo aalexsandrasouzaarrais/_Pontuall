@@ -110,8 +110,10 @@ import {
   doesPeriodOverlapMonth,
   filterTimeOffRequestsForExport,
   findConflictingShiftsInPeriod,
+  findDepartmentTimeOffConflicts,
   formatTimeOffPeriodBR,
   listCoveredYearMonths,
+  type DepartmentTimeOffConflict,
 } from '@/modules/requests/domain/timeOffDomain';
 
 interface ManagerMatrixGridProps {
@@ -218,6 +220,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
   const [pendingTimeOffApproval, setPendingTimeOffApproval] = useState<{
     request: TimeOffRequest;
     conflictingShifts: Shift[];
+    departmentConflicts: DepartmentTimeOffConflict[];
     feedback?: string;
   } | null>(null);
 
@@ -1130,10 +1133,22 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         targetItem.rawRequest.endDate,
         shifts
       );
-      if (conflicting.length > 0) {
+      const departmentConflicts = findDepartmentTimeOffConflicts(
+        {
+          id: targetItem.rawRequest.id,
+          employeeId: targetItem.rawRequest.employeeId,
+          startDate: targetItem.rawRequest.date,
+          endDate: targetItem.rawRequest.endDate,
+          department: targetItem.employeeDept,
+        },
+        requests,
+        employees
+      );
+      if (conflicting.length > 0 || departmentConflicts.length > 0) {
         setPendingTimeOffApproval({
           request: targetItem.rawRequest,
           conflictingShifts: conflicting,
+          departmentConflicts,
           feedback: customFeedback,
         });
         return;
@@ -4961,6 +4976,48 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                       </div>
                     </div>
 
+                    {/* Aviso preventivo de conflito de férias/folga no mesmo setor */}
+                    {selectedDetailOccurrence.status === 'Pendente' &&
+                      selectedDetailOccurrence.employeeId &&
+                      (() => {
+                        const deptConflicts = findDepartmentTimeOffConflicts(
+                          {
+                            id: selectedDetailOccurrence.id,
+                            employeeId: selectedDetailOccurrence.employeeId,
+                            startDate: selectedDetailOccurrence.date,
+                            endDate: selectedDetailOccurrence.endDate,
+                            department: selectedDetailOccurrence.employeeDept,
+                          },
+                          requests,
+                          employees
+                        );
+                        if (deptConflicts.length === 0) return null;
+                        return (
+                          <div className={`p-3.5 rounded-2xl border space-y-1.5 ${
+                            isDark
+                              ? 'bg-amber-950/35 border-amber-500/35 text-amber-200'
+                              : 'bg-amber-50 border-amber-200 text-amber-900'
+                          }`}>
+                            <div className="flex items-center gap-2 text-xs font-bold">
+                              <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
+                              <span>
+                                Atenção: {deptConflicts.length} colega(s) do setor {deptConflicts[0].department} já estarão de folga/férias neste período
+                              </span>
+                            </div>
+                            <ul className="text-[11px] space-y-0.5 pl-6 list-disc">
+                              {deptConflicts.map((c) => (
+                                <li key={`${c.employeeId}-${c.request.id}`}>
+                                  <strong>{c.employeeName}</strong> ({c.categoryLabel}) — {formatTimeOffPeriodBR(c.overlapStart, c.overlapEnd)}
+                                </li>
+                              ))}
+                            </ul>
+                            <p className="text-[10px] opacity-80 pl-6">
+                              Este aviso é informativo; você ainda pode aprovar ou recusar a solicitação normalmente.
+                            </p>
+                          </div>
+                        );
+                      })()}
+
                     {/* JUSTIFICATIVA OU SITUAÇÃO DO REGISTRO */}
                     <div className="space-y-1.5">
                       <label className="text-[11px] font-bold font-mono tracking-wider uppercase text-[#f89847] flex items-center gap-1.5">
@@ -7998,14 +8055,14 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         }}
       />
 
-      {/* Confirmação de turnos impactados ao aprovar solicitação de folga */}
+      {/* Confirmação de conflitos no setor e/ou turnos impactados ao aprovar solicitação de folga/férias */}
       {pendingTimeOffApproval && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-in fade-in duration-200"
           onClick={() => setPendingTimeOffApproval(null)}
         >
           <div
-            className={`w-full max-w-md rounded-2xl border p-6 shadow-2xl space-y-4 ${
+            className={`w-full max-w-lg rounded-2xl border p-6 shadow-2xl space-y-4 ${
               isDark ? 'bg-[#15161b] border-[#282a33] text-white' : 'bg-white border-slate-200 text-slate-800'
             }`}
             onClick={(e) => e.stopPropagation()}
@@ -8015,24 +8072,58 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                 <AlertCircle className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-sm font-bold">Turnos escalados no período da folga</h3>
+                <h3 className="text-sm font-bold">
+                  {pendingTimeOffApproval.departmentConflicts.length > 0 && pendingTimeOffApproval.conflictingShifts.length > 0
+                    ? 'Conflito no setor e turnos escalados no período'
+                    : pendingTimeOffApproval.departmentConflicts.length > 0
+                    ? 'Outro colaborador do mesmo setor já estará ausente'
+                    : 'Turnos escalados no período da folga'}
+                </h3>
                 <p className={`text-xs mt-1 leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
-                  <strong>{pendingTimeOffApproval.request.employeeName || 'O colaborador'}</strong> possui{' '}
-                  <strong>{pendingTimeOffApproval.conflictingShifts.length}</strong> turno(s) agendados em{' '}
+                  Solicitação de <strong>{pendingTimeOffApproval.request.employeeName || 'colaborador'}</strong> para{' '}
                   <strong>{formatTimeOffPeriodBR(pendingTimeOffApproval.request.date, pendingTimeOffApproval.request.endDate)}</strong>.
+                  Você pode optar por aprovar mesmo assim ou cancelar.
                 </p>
               </div>
             </div>
 
-            <ul className={`p-3 rounded-xl border text-xs space-y-1 max-h-36 overflow-y-auto ${
-              isDark ? 'bg-[#0e0f12] border-[#282a33] text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-700'
-            }`}>
-              {pendingTimeOffApproval.conflictingShifts.map((s) => (
-                <li key={s.id}>
-                  • {formatDateBR(s.date)} ({s.startTime} às {s.endTime}){s.title ? ` — ${s.title}` : ''}
-                </li>
-              ))}
-            </ul>
+            {pendingTimeOffApproval.departmentConflicts.length > 0 && (
+              <div className={`p-3.5 rounded-xl border space-y-1.5 ${
+                isDark
+                  ? 'bg-amber-950/30 border-amber-500/35 text-amber-100'
+                  : 'bg-amber-50 border-amber-200 text-amber-950'
+              }`}>
+                <p className="text-xs font-bold text-amber-500">
+                  Conflito no setor {pendingTimeOffApproval.departmentConflicts[0].department} ({pendingTimeOffApproval.departmentConflicts.length}):
+                </p>
+                <ul className="text-xs space-y-1 max-h-32 overflow-y-auto">
+                  {pendingTimeOffApproval.departmentConflicts.map((c) => (
+                    <li key={`dept-conf-${c.employeeId}-${c.request.id}`}>
+                      • <strong>{c.employeeName}</strong> — {c.categoryLabel} em{' '}
+                      <span className="font-mono font-semibold">{formatTimeOffPeriodBR(c.overlapStart, c.overlapEnd)}</span>
+                      {c.overlapDays > 1 ? ` (${c.overlapDays} dias em comum)` : ' (1 dia em comum)'}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {pendingTimeOffApproval.conflictingShifts.length > 0 && (
+              <div className="space-y-1.5">
+                <p className={`text-xs font-semibold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                  Turnos agendados do solicitante ({pendingTimeOffApproval.conflictingShifts.length}):
+                </p>
+                <ul className={`p-3 rounded-xl border text-xs space-y-1 max-h-32 overflow-y-auto ${
+                  isDark ? 'bg-[#0e0f12] border-[#282a33] text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-700'
+                }`}>
+                  {pendingTimeOffApproval.conflictingShifts.map((s) => (
+                    <li key={s.id}>
+                      • {formatDateBR(s.date)} ({s.startTime} às {s.endTime}){s.title ? ` — ${s.title}` : ''}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
               <button
@@ -8044,34 +8135,52 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
               >
                 Cancelar
               </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  const pending = pendingTimeOffApproval;
-                  setPendingTimeOffApproval(null);
-                  await handleApproveOccurrence(pending.request.id, []);
-                }}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
-                  isDark ? 'border-white/15 text-slate-200 hover:bg-white/10' : 'border-slate-300 text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                Aprovar mantendo turnos
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  const pending = pendingTimeOffApproval;
-                  setPendingTimeOffApproval(null);
-                  await handleApproveOccurrence(
-                    pending.request.id,
-                    pending.conflictingShifts.map((s) => s.id)
-                  );
-                }}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-white cursor-pointer shadow-md"
-                style={{ background: 'linear-gradient(90deg, #059669 0%, #10b981 100%)' }}
-              >
-                Aprovar e Desescalar ({pendingTimeOffApproval.conflictingShifts.length})
-              </button>
+
+              {pendingTimeOffApproval.conflictingShifts.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const pending = pendingTimeOffApproval;
+                    setPendingTimeOffApproval(null);
+                    await handleApproveOccurrence(pending.request.id, []);
+                  }}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-white cursor-pointer shadow-md"
+                  style={{ background: 'linear-gradient(90deg, #059669 0%, #10b981 100%)' }}
+                >
+                  Aprovar mesmo assim
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const pending = pendingTimeOffApproval;
+                      setPendingTimeOffApproval(null);
+                      await handleApproveOccurrence(pending.request.id, []);
+                    }}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
+                      isDark ? 'border-white/15 text-slate-200 hover:bg-white/10' : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    Aprovar mantendo turnos
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const pending = pendingTimeOffApproval;
+                      setPendingTimeOffApproval(null);
+                      await handleApproveOccurrence(
+                        pending.request.id,
+                        pending.conflictingShifts.map((s) => s.id)
+                      );
+                    }}
+                    className="px-4 py-2 rounded-xl text-xs font-bold text-white cursor-pointer shadow-md"
+                    style={{ background: 'linear-gradient(90deg, #059669 0%, #10b981 100%)' }}
+                  >
+                    Aprovar e Desescalar ({pendingTimeOffApproval.conflictingShifts.length})
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
