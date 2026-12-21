@@ -5634,12 +5634,15 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                         isActive
                           ? 'shadow-md'
                           : isDark
-                          ? 'text-slate-300 hover:text-[#F9DE97]'
+                          ? 'text-slate-300 hover:text-white hover:bg-white/5'
                           : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
                       }`}
                       style={
-                        isActive 
-                          ? { background: 'linear-gradient(90deg, #640c1e 0%, #9F243C 100%)', color: '#F9DE97', boxShadow: '0 2px 10px rgba(100, 12, 30, 0.4)' } 
+                        isActive
+                          ? {
+                              backgroundColor: 'var(--brand-primary)',
+                              color: 'var(--brand-on-primary)',
+                            }
                           : undefined
                       }
                     >

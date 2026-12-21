@@ -165,17 +165,25 @@ html[data-brand-custom="true"] [class*="shadow-[#7a1428]" i] {
   --tw-shadow-color: color-mix(in srgb, var(--brand-primary) 35%, transparent) !important;
 }
 
-html[data-brand-custom="true"] [class*="text-[#96183c]" i],
-html[data-brand-custom="true"] [class*="text-[#9f243c]" i],
-html[data-brand-custom="true"] [class*="text-[#640c1e]" i],
-html[data-brand-custom="true"] [class*="text-[#5b0d23]" i],
-html[data-brand-custom="true"] [class*="text-[#c92a49]" i] {
+html[data-brand-custom="true"] [class^="text-[#96183c]" i],
+html[data-brand-custom="true"] [class*=" text-[#96183c]" i],
+html[data-brand-custom="true"] [class^="text-[#9f243c]" i],
+html[data-brand-custom="true"] [class*=" text-[#9f243c]" i],
+html[data-brand-custom="true"] [class^="text-[#640c1e]" i],
+html[data-brand-custom="true"] [class*=" text-[#640c1e]" i],
+html[data-brand-custom="true"] [class^="text-[#5b0d23]" i],
+html[data-brand-custom="true"] [class*=" text-[#5b0d23]" i],
+html[data-brand-custom="true"] [class^="text-[#c92a49]" i],
+html[data-brand-custom="true"] [class*=" text-[#c92a49]" i] {
   color: var(--brand-primary) !important;
 }
 
-html[data-brand-custom="true"].dark [class*="text-[#96183c]" i],
-html[data-brand-custom="true"].dark [class*="text-[#9f243c]" i],
-html[data-brand-custom="true"].dark [class*="text-[#c92a49]" i] {
+html[data-brand-custom="true"].dark [class^="text-[#96183c]" i],
+html[data-brand-custom="true"].dark [class*=" text-[#96183c]" i],
+html[data-brand-custom="true"].dark [class^="text-[#9f243c]" i],
+html[data-brand-custom="true"].dark [class*=" text-[#9f243c]" i],
+html[data-brand-custom="true"].dark [class^="text-[#c92a49]" i],
+html[data-brand-custom="true"].dark [class*=" text-[#c92a49]" i] {
   color: color-mix(in srgb, var(--brand-primary) 68%, white) !important;
 }
 
@@ -209,17 +217,25 @@ html[data-brand-custom="true"] [class*="bg-[#f59242]/" i] {
   background-color: color-mix(in srgb, var(--brand-accent) 18%, transparent) !important;
 }
 
-html[data-brand-custom="true"] [class*="text-[#f89847]" i],
-html[data-brand-custom="true"] [class*="text-[#f59242]" i],
-html[data-brand-custom="true"] [class*="text-[#f89642]" i],
-html[data-brand-custom="true"] [class*="text-[#f9de97]" i],
-html[data-brand-custom="true"] [class*="text-[#faf0ac]" i] {
+html[data-brand-custom="true"] [class^="text-[#f89847]" i],
+html[data-brand-custom="true"] [class*=" text-[#f89847]" i],
+html[data-brand-custom="true"] [class^="text-[#f59242]" i],
+html[data-brand-custom="true"] [class*=" text-[#f59242]" i],
+html[data-brand-custom="true"] [class^="text-[#f89642]" i],
+html[data-brand-custom="true"] [class*=" text-[#f89642]" i],
+html[data-brand-custom="true"] [class^="text-[#f9de97]" i],
+html[data-brand-custom="true"] [class*=" text-[#f9de97]" i],
+html[data-brand-custom="true"] [class^="text-[#faf0ac]" i],
+html[data-brand-custom="true"] [class*=" text-[#faf0ac]" i] {
   color: var(--brand-accent) !important;
 }
 
-html[data-brand-custom="true"].light [class*="text-[#f89847]" i],
-html[data-brand-custom="true"].light [class*="text-[#f59242]" i],
-html[data-brand-custom="true"].light [class*="text-[#f89642]" i] {
+html[data-brand-custom="true"].light [class^="text-[#f89847]" i],
+html[data-brand-custom="true"].light [class*=" text-[#f89847]" i],
+html[data-brand-custom="true"].light [class^="text-[#f59242]" i],
+html[data-brand-custom="true"].light [class*=" text-[#f59242]" i],
+html[data-brand-custom="true"].light [class^="text-[#f89642]" i],
+html[data-brand-custom="true"].light [class*=" text-[#f89642]" i] {
   color: var(--brand-primary) !important;
 }
 
