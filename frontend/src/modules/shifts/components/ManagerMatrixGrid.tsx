@@ -255,6 +255,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     exceedsDailyCltCap?: boolean;
     reason: string;
     date: string;
+    endDate?: string;
     documentName: string;
     documentUrl?: string;
     status: 'Aprovado' | 'Recusado / Falta' | 'Falta Lançada' | 'Pendente';
@@ -4936,11 +4937,26 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                         <span className="text-[10px] font-bold font-mono tracking-wider uppercase text-slate-400 block mb-1">
                           DATA / PERÍODO
                         </span>
-                        <div className="flex items-center gap-1.5">
-                          <Calendar className="w-3.5 h-3.5 text-[#f89847]" />
-                          <span className={`text-xs font-bold font-mono ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                            {formatDateBR(selectedDetailOccurrence.date)}
-                          </span>
+                        <div className="flex items-start gap-2">
+                          <Calendar className="w-3.5 h-3.5 text-[#f89847] shrink-0 mt-0.5" />
+                          <div className="space-y-0.5 min-w-0">
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs font-bold font-mono">
+                              <span className={isDark ? 'text-white' : 'text-slate-900'}>
+                                <span className="text-[10px] font-sans font-semibold text-slate-400 mr-1">Início:</span>
+                                {formatDateBR(selectedDetailOccurrence.date)}
+                              </span>
+                              <span className={isDark ? 'text-white' : 'text-slate-900'}>
+                                <span className="text-[10px] font-sans font-semibold text-slate-400 mr-1">Fim:</span>
+                                {formatDateBR(selectedDetailOccurrence.endDate || selectedDetailOccurrence.date)}
+                              </span>
+                            </div>
+                            {selectedDetailOccurrence.endDate &&
+                              calculateInclusiveDays(selectedDetailOccurrence.date, selectedDetailOccurrence.endDate) > 1 && (
+                                <span className="text-[10px] font-semibold text-[#f89847] block">
+                                  {calculateInclusiveDays(selectedDetailOccurrence.date, selectedDetailOccurrence.endDate)} dias corridos
+                                </span>
+                              )}
+                          </div>
                         </div>
                       </div>
                     </div>
