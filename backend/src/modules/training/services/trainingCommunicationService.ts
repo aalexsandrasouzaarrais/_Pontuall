@@ -109,7 +109,7 @@ export function isRetryableSmtpError(err: any): boolean {
 }
 
 export function getSmtpSender(): string {
-  return cleanSmtpEnv(process.env.EMAIL_USER);
+  return cleanSmtpEnv(process.env.EMAIL_FROM) || cleanSmtpEnv(process.env.EMAIL_USER);
 }
 
 export function getMailTransporter(): Transporter | null {
