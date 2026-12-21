@@ -3810,24 +3810,6 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                     </button>
                   </div>
 
-                  {approvalsSubTab === 'aprovacoes' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingTimeOffRequest(null);
-                        setIsManagerTimeOffModalOpen(true);
-                      }}
-                      className={`px-4 py-2.5 font-bold text-xs rounded-full flex items-center gap-1.5 border transition-all hover:scale-105 active:scale-95 cursor-pointer ${
-                        isDark
-                          ? 'bg-[#1a1b22] border-[#323442] text-white hover:border-[#F59242]'
-                          : 'bg-white border-slate-300 text-slate-800 hover:border-[#9F243C] shadow-xs'
-                      }`}
-                      title="Lançar férias, day off, licença ou folga diretamente para um colaborador"
-                    >
-                      <Plus className="w-4 h-4 text-[#F59242]" /> Lançar Folga / Licença
-                    </button>
-                  )}
-
                   <button
                     type="button"
                     onClick={() =>
