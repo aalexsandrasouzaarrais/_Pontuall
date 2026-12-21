@@ -150,12 +150,19 @@ html[data-brand-custom="true"].light [style*="rgba(192, 84, 26" i] {
 html[data-brand-custom="true"] [class*="bg-[#96183c]/" i],
 html[data-brand-custom="true"] [class*="bg-[#9f243c]/" i],
 html[data-brand-custom="true"] [class*="bg-[#7d1331]/" i],
+html[data-brand-custom="true"] [class*="bg-[#7a1428]/" i],
 html[data-brand-custom="true"] [class*="bg-[#881d32]/" i],
 html[data-brand-custom="true"] [class*="bg-[#801433]/" i],
 html[data-brand-custom="true"] [class*="bg-[#4a0e19]/" i],
 html[data-brand-custom="true"] [style*="rgba(150, 24, 60" i],
 html[data-brand-custom="true"] [style*="rgba(159, 36, 60" i] {
-  background-color: color-mix(in srgb, var(--brand-primary) 18%, transparent) !important;
+  background-color: color-mix(in srgb, var(--brand-primary) 14%, transparent) !important;
+}
+
+html[data-brand-custom="true"] [class*="shadow-[#96183c]" i],
+html[data-brand-custom="true"] [class*="shadow-[#9f243c]" i],
+html[data-brand-custom="true"] [class*="shadow-[#7a1428]" i] {
+  --tw-shadow-color: color-mix(in srgb, var(--brand-primary) 35%, transparent) !important;
 }
 
 html[data-brand-custom="true"] [class*="text-[#96183c]" i],
@@ -174,8 +181,10 @@ html[data-brand-custom="true"].dark [class*="text-[#c92a49]" i] {
 
 html[data-brand-custom="true"] [class*="border-[#96183c]" i],
 html[data-brand-custom="true"] [class*="border-[#9f243c]" i],
-html[data-brand-custom="true"] [class*="border-[#8a202a]" i] {
-  border-color: color-mix(in srgb, var(--brand-primary) 55%, transparent) !important;
+html[data-brand-custom="true"] [class*="border-[#7a1428]" i],
+html[data-brand-custom="true"] [class*="border-[#8a202a]" i],
+html[data-brand-custom="true"] [class*="border-[#e65a37]" i] {
+  border-color: color-mix(in srgb, var(--brand-primary) 45%, transparent) !important;
 }
 
 html[data-brand-custom="true"] [class*="from-[#96183c]" i],
