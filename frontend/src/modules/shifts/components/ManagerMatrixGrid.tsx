@@ -5695,8 +5695,15 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
               </div>
             ) : (
               <div className="reminders-grid grid grid-cols-1 md:grid-cols-2 gap-4 relative z-10">
-                {filteredReminders.map((rem) => {
+                {filteredReminders.map((rem, remIdx) => {
                   const badge = getTypeBadge(rem.type);
+                  const brandAccentPalette = [
+                    'var(--brand-primary)',
+                    'var(--brand-accent)',
+                    'var(--brand-secondary)',
+                    'color-mix(in srgb, var(--brand-primary) 55%, var(--brand-accent))',
+                  ];
+                  const cardBrandColor = brandAccentPalette[remIdx % brandAccentPalette.length];
                   const allocatedPeople = (rem.assignedEmployeeIds || [])
                     .map(id => allAssignablePeople.find(p => p.id === id))
                     .filter(Boolean) as Employee[];
@@ -5712,7 +5719,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                       data-reminder-type={rem.type}
                       style={{ 
                         boxShadow: isDark ? '0 4px 16px rgba(0,0,0,0.35)' : '0 2px 10px rgba(0,0,0,0.04)',
-                        borderLeft: rem.completed ? undefined : `3px solid ${badge.accentColor}`,
+                        borderLeft: rem.completed ? undefined : `3px solid ${cardBrandColor}`,
                       }}
                     >
                       {/* Top Header: Badge, Tag & Actions */}
@@ -5722,14 +5729,14 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                             className="reminder-type-badge inline-flex items-center gap-1.5 text-[10px] font-bold font-mono px-2.5 py-0.5 rounded-full uppercase tracking-wider"
                             data-reminder-type={rem.type}
                             style={{
-                              background: badge.bg,
-                              color: badge.text,
-                              border: `1px solid ${badge.border}`,
+                              background: `color-mix(in srgb, ${cardBrandColor} 14%, transparent)`,
+                              color: isDark ? `color-mix(in srgb, ${cardBrandColor} 78%, white)` : cardBrandColor,
+                              border: `1px solid color-mix(in srgb, ${cardBrandColor} 32%, transparent)`,
                             }}
                           >
                             <span 
                               className="w-1.5 h-1.5 rounded-full" 
-                              style={{ background: badge.dotColor }} 
+                              style={{ background: cardBrandColor }} 
                             />
                             {badge.label}
                           </span>
