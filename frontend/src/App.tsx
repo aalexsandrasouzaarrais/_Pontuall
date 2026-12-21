@@ -2551,14 +2551,14 @@ function AppContent() {
         >
           {!headerLogoError ? (
             <img
-              src={customHeaderLogo || (!isDark ? logoWideDark : logoWideLight)}
-              alt={brandHeaderName}
-              className="h-6 sm:h-7 w-auto max-w-[160px] object-contain select-none"
+              src={!isDark ? logoWideDark : logoWideLight}
+              alt="Pontual"
+              className="h-6 sm:h-7 w-auto object-contain select-none"
               onError={() => setHeaderLogoError(true)}
             />
           ) : (
             <span className={`${!isDark ? 'text-slate-900' : 'text-white'} font-extrabold text-sm tracking-tight`}>
-              {brandHeaderName}
+              Pontual
             </span>
           )}
         </button>

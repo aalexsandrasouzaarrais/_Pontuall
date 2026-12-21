@@ -11,6 +11,7 @@ export interface BrandPalette {
   secondary: string;
   accent: string;
   background: string;
+  darkBackground?: string;
   surface: string;
 }
 

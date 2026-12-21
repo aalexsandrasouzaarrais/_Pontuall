@@ -15,6 +15,7 @@ export const DEFAULT_PONTUAL_PALETTE: BrandPalette = {
   secondary: '#640C1E',
   accent: '#F59242',
   background: '#F8FAFC',
+  darkBackground: '#0B0B0E',
   surface: '#FFFFFF',
 };
 
@@ -281,6 +282,13 @@ export function darkenHex(hex: string, factor = 0.28): string {
   return `#${toHex(r * (1 - factor))}${toHex(g * (1 - factor))}${toHex(b * (1 - factor))}`;
 }
 
+export function lightenHex(hex: string, factor = 0.08): string {
+  const [r, g, b] = hexToRgb(hex);
+  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+  const toHex = (n: number) => clamp(n).toString(16).padStart(2, '0').toUpperCase();
+  return `#${toHex(r + (255 - r) * factor)}${toHex(g + (255 - g) * factor)}${toHex(b + (255 - b) * factor)}`;
+}
+
 export function evaluatePaletteContrast(palette: BrandPalette): ContrastEvaluation {
   const primary = normalizeHexColor(palette.primary, DEFAULT_PONTUAL_PALETTE.primary);
   const surface = normalizeHexColor(palette.surface, DEFAULT_PONTUAL_PALETTE.surface);
@@ -363,6 +371,10 @@ export function sanitizeBrandingConfig(
     secondary: normalizeHexColor(rawPalette.secondary, basePalette.secondary),
     accent: normalizeHexColor(rawPalette.accent, basePalette.accent),
     background: normalizeHexColor(rawPalette.background, basePalette.background),
+    darkBackground: normalizeHexColor(
+      rawPalette.darkBackground,
+      preset?.darkBackground || DEFAULT_PONTUAL_PALETTE.darkBackground || '#0B0B0E'
+    ),
     surface: normalizeHexColor(rawPalette.surface, basePalette.surface),
   };
 
@@ -399,6 +411,8 @@ export function isDefaultPontualBranding(config: CompanyBrandingConfig | null | 
     config.palette.secondary.toUpperCase() === DEFAULT_PONTUAL_PALETTE.secondary &&
     config.palette.accent.toUpperCase() === DEFAULT_PONTUAL_PALETTE.accent &&
     config.palette.background.toUpperCase() === DEFAULT_PONTUAL_PALETTE.background &&
+    (config.palette.darkBackground || '#0B0B0E').toUpperCase() ===
+      (DEFAULT_PONTUAL_PALETTE.darkBackground || '#0B0B0E') &&
     config.palette.surface.toUpperCase() === DEFAULT_PONTUAL_PALETTE.surface
   );
 }
@@ -416,9 +430,16 @@ export function buildBrandingCssVariables(
   const onPrimary = pickReadableTextColor(primary);
 
   const bg =
-    mode === 'dark' ? preset?.darkBackground || '#0B0B0E' : safe.palette.background;
+    mode === 'dark'
+      ? safe.palette.darkBackground || preset?.darkBackground || '#0B0B0E'
+      : safe.palette.background;
   const surface =
-    mode === 'dark' ? preset?.darkSurface || '#15161C' : safe.palette.surface;
+    mode === 'dark'
+      ? preset?.darkSurface &&
+        safe.palette.darkBackground?.toUpperCase() === (preset.darkBackground || '').toUpperCase()
+        ? preset.darkSurface
+        : lightenHex(bg, 0.06)
+      : safe.palette.surface;
   const font = getFontOption(safe.fontFamily);
 
   return {

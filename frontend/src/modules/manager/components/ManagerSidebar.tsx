@@ -71,11 +71,9 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
   const [logoError, setLogoError] = useState(false);
   const { branding } = useTheme();
   const isCustomBrand = Boolean(branding?.isCustom);
-  const brandAppName = branding?.appName?.trim() || 'Pontual';
-  const customLogoExpanded = isLightTheme
-    ? branding?.logoLightUrl || branding?.logoDarkUrl || null
-    : branding?.logoDarkUrl || branding?.logoLightUrl || null;
-  const customLogoCollapsed = branding?.faviconUrl || customLogoExpanded;
+  const brandAppName = 'Pontual';
+  const customLogoExpanded = branding?.faviconUrl || null;
+  const customLogoCollapsed = branding?.faviconUrl || null;
 
   useEffect(() => {
     setLogoError(false);
