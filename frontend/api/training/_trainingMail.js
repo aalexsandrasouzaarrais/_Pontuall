@@ -3,7 +3,7 @@ import {
   cacheMailTransporter,
   escapeHtml,
   getMailTransporter,
-  getSmtpUser,
+  getSmtpSender,
   getSupabaseAdmin,
   isRetryableSmtpError,
   isUuid,
@@ -486,7 +486,7 @@ export function describeSmtpFailure(err) {
 
 export async function sendMailSafe({ to, bcc, subject, text, html }) {
   const transporter = getMailTransporter();
-  const sender = getSmtpUser();
+  const sender = getSmtpSender();
   if (!transporter || !sender) {
     return {
       sent: false,
@@ -501,7 +501,7 @@ export async function sendMailSafe({ to, bcc, subject, text, html }) {
       sent: false,
       simulated: false,
       errorCode: 'INVALID_SMTP_USER',
-      errorMessage: 'Variável EMAIL_USER não contém um endereço de e-mail válido.',
+      errorMessage: 'Variável EMAIL_FROM / EMAIL_USER não contém um endereço de e-mail válido.',
     };
   }
 

@@ -5,7 +5,7 @@ import {
   escapeLikePattern,
   getSupabaseAdmin,
   getMailTransporter,
-  getSmtpUser,
+  getSmtpSender,
   getTrustedAppUrl,
   escapeHtml,
   isValidEmail,
@@ -44,7 +44,7 @@ export default async function handler(req, res) {
   }
 
   const transporter = getMailTransporter();
-  const senderEmail = getSmtpUser();
+  const senderEmail = getSmtpSender();
   if (!transporter || !senderEmail) {
     return res.status(503).json({ success: false, message: 'Serviço de envio de e-mail temporariamente indisponível.' });
   }
