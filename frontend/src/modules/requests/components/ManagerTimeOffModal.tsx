@@ -1,6 +1,6 @@
 import { formatDateBR, getTodayDateString } from '@/shared/utils/dateUtils';
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, Calendar, AlertTriangle, CalendarPlus, ArrowRight } from 'lucide-react';
+import { X, Calendar, AlertTriangle, ArrowRight } from 'lucide-react';
 import { Employee, Shift, TimeOffCategory, TimeOffRequest } from '@/types';
 import {
   TIME_OFF_TYPE_LIST,
@@ -16,7 +16,6 @@ import {
   formatTimeOffPeriodBR,
   isValidTimeOffRange,
 } from '../domain/timeOffDomain';
-import { TimeOffDocumentPicker } from './TimeOffDocumentPicker';
 
 interface ManagerTimeOffModalProps {
   isOpen: boolean;
@@ -231,9 +230,6 @@ export const ManagerTimeOffModal: React.FC<ManagerTimeOffModalProps> = ({
           }`}
         >
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#640C1E] to-[#F59242] flex items-center justify-center text-white">
-              <CalendarPlus className="w-4 h-4" />
-            </div>
             <div>
               <h3 className={`font-bold text-base leading-tight ${isLightTheme ? 'text-slate-900' : 'text-white'}`}>
                 {editingRequest ? 'Editar / Estender Período de Folga' : 'Lançar Folga, Férias ou Licença'}
@@ -490,18 +486,6 @@ export const ManagerTimeOffModal: React.FC<ManagerTimeOffModalProps> = ({
               />
             </div>
           </div>
-
-          <TimeOffDocumentPicker
-            documentName={documentName}
-            documentUrl={documentUrl}
-            recommendsDocument={typeMeta.recommendsDocument}
-            isLightTheme={isLightTheme}
-            onChange={({ documentName: n, documentType: t, documentUrl: u }) => {
-              setDocumentName(n);
-              setDocumentType(t);
-              setDocumentUrl(u);
-            }}
-          />
 
           {errorMsg && (
             <p className={`text-xs font-medium ${isLightTheme ? 'text-rose-600' : 'text-rose-400'}`}>{errorMsg}</p>

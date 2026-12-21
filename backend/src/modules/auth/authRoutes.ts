@@ -31,6 +31,7 @@ import {
 export const authRoutes = Router();
 
 const EMAIL_USER = process.env.EMAIL_USER?.trim() || '';
+const EMAIL_FROM = process.env.EMAIL_FROM?.trim() || EMAIL_USER;
 const EMAIL_PASS = process.env.EMAIL_PASS?.trim() || '';
 const SMTP_HOST = process.env.SMTP_HOST || 'smtp.gmail.com';
 const SMTP_PORT = Number(process.env.SMTP_PORT) || 465;
@@ -870,8 +871,8 @@ authRoutes.post('/send-welcome-email', requireRole('gestor', 'rh', 'admin'), wel
     `;
 
     const info = await transporter.sendMail({
-      from: `"Pontual Gestão de Pessoas" <${EMAIL_USER}>`,
-      replyTo: `"Suporte Pontual" <${EMAIL_USER}>`,
+      from: `"Pontual Gestão de Pessoas" <${EMAIL_FROM}>`,
+      replyTo: `"Suporte Pontual" <${EMAIL_FROM}>`,
       to: cleanEmail,
       subject: `Ativação de Acesso - Pontual Gestão de Pessoas`,
       text: plainText,
@@ -975,8 +976,8 @@ authRoutes.post('/request-password-reset', resetRequestLimiter, async (req: Requ
 
       try {
         await transporter.sendMail({
-          from: `"Pontual Gestão de Pessoas" <${EMAIL_USER}>`,
-          replyTo: `"Suporte Pontual" <${EMAIL_USER}>`,
+          from: `"Pontual Gestão de Pessoas" <${EMAIL_FROM}>`,
+          replyTo: `"Suporte Pontual" <${EMAIL_FROM}>`,
           to: targetEmail,
           subject: 'Redefinição de Senha - Pontual',
           text: plainText,
