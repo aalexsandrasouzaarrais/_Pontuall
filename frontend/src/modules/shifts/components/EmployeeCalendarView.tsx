@@ -18,8 +18,12 @@ import {
   Lock,
   Trash2
 } from 'lucide-react';
-import { Employee, Shift } from '@/types';
+import { Employee, Shift, TimeOffRequest } from '@/types';
 import { calculateShiftDurationHours } from '@/shared/utils/dateUtils';
+import {
+  formatTimeOffPeriodBR,
+  getApprovedTimeOffsForDate,
+} from '@/modules/requests/domain/timeOffDomain';
 import { getMutedShiftColor } from './OrbitCalendarView';
 import {
   PjPrivateScheduleBlock,
@@ -32,6 +36,7 @@ import {
 interface EmployeeCalendarViewProps {
   employee: Employee;
   shifts: Shift[];
+  timeOffRequests?: TimeOffRequest[];
   onShiftClick: (shift: Shift) => void;
   onRequestTimeOff?: () => void;
   onSendJustification?: () => void;
@@ -80,6 +85,7 @@ function getShiftDuration(startTime: string, endTime: string, breakMinutes?: num
 export const EmployeeCalendarView: React.FC<EmployeeCalendarViewProps> = ({
   employee,
   shifts,
+  timeOffRequests = [],
   onShiftClick,
   onRequestTimeOff,
   onSendJustification,
@@ -263,6 +269,16 @@ export const EmployeeCalendarView: React.FC<EmployeeCalendarViewProps> = ({
   const selectedDayShifts = useMemo(() => {
     return empShifts.filter(s => s.date === selectedDateStr);
   }, [selectedDateStr, empShifts]);
+
+  const getEmployeeTimeOffsForDate = (dateIso: string) =>
+    getApprovedTimeOffsForDate(dateIso, timeOffRequests, {
+      employeeId: employee.id,
+    });
+
+  const selectedDayTimeOffs = useMemo(
+    () => getApprovedTimeOffsForDate(selectedDateStr, timeOffRequests, { employeeId: employee.id }),
+    [selectedDateStr, timeOffRequests, employee.id]
+  );
 
   // Formatação amigável do dia selecionado
   const selectedDayLabel = useMemo(() => {
@@ -697,7 +713,43 @@ export const EmployeeCalendarView: React.FC<EmployeeCalendarViewProps> = ({
             </div>
           </div>
 
-          {selectedDayShifts.length === 0 ? (
+          {/* Férias / Folgas Aprovadas (Mobile Semanal/Diário) */}
+          {selectedDayTimeOffs.length > 0 && (
+            <div className="space-y-2 mb-3">
+              {selectedDayTimeOffs.map((to) => (
+                <div
+                  key={`emp-mob-to-${to.id}`}
+                  className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${
+                    isLightTheme
+                      ? 'bg-teal-50 border-teal-200 text-teal-900'
+                      : 'bg-teal-950/40 border-teal-500/35 text-teal-100'
+                  }`}
+                  style={{ borderLeft: '4px solid #14b8a6' }}
+                >
+                  <div className="min-w-0">
+                    <span className={`text-[10px] font-black uppercase tracking-wider block ${
+                      isLightTheme ? 'text-teal-700' : 'text-teal-300'
+                    }`}>
+                      🏖️ {to.categoryLabel} Aprovada
+                    </span>
+                    <p className="text-xs font-bold font-mono mt-0.5">
+                      {formatTimeOffPeriodBR(to.date, to.endDate)}
+                    </p>
+                    {to.reason && (
+                      <p className={`text-[11px] mt-1 line-clamp-2 ${isLightTheme ? 'text-teal-800/80' : 'text-teal-200/80'}`}>
+                        {to.reason}
+                      </p>
+                    )}
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-teal-500/20 text-teal-500 shrink-0">
+                    Aprovado
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {selectedDayShifts.length === 0 && selectedDayTimeOffs.length === 0 ? (
             <div className={`py-10 px-4 rounded-2xl border text-center flex flex-col items-center justify-center ${
               isLightTheme
                 ? 'bg-slate-50 border-slate-200/80 text-slate-600'
@@ -924,8 +976,31 @@ export const EmployeeCalendarView: React.FC<EmployeeCalendarViewProps> = ({
                     ))}
                   </div>
 
-                  {weekDays.map((d) => (
+                  {weekDays.map((d) => {
+                    const dayTimeOffs = getEmployeeTimeOffsForDate(d.dateString);
+                    return (
                     <div key={d.dateString} className="flex flex-col gap-2.5 pt-1 relative z-10 min-h-[460px]">
+                      {dayTimeOffs.map((to) => (
+                        <div
+                          key={`emp-wk-to-${to.id}-${d.dateString}`}
+                          title={`${to.categoryLabel} (${formatTimeOffPeriodBR(to.date, to.endDate)})`}
+                          className={`p-3 rounded-2xl border shadow-sm ${
+                            isLightTheme
+                              ? 'bg-teal-50 border-teal-200 text-teal-900'
+                              : 'bg-teal-950/45 border-teal-500/35 text-teal-100'
+                          }`}
+                          style={{ borderLeft: '3.5px solid #14b8a6' }}
+                        >
+                          <div className="text-[11px] font-extrabold leading-tight truncate">
+                            🏖️ {to.categoryLabel}
+                          </div>
+                          <div className={`text-[10px] font-mono mt-1 opacity-85 ${
+                            isLightTheme ? 'text-teal-700' : 'text-teal-300'
+                          }`}>
+                            Aprovada
+                          </div>
+                        </div>
+                      ))}
                       {d.shifts.map((s) => {
                         const isMeeting = s.type === 'meeting';
                         const mutedStyle = getMutedShiftColor(s, !isLightTheme);
@@ -968,7 +1043,8 @@ export const EmployeeCalendarView: React.FC<EmployeeCalendarViewProps> = ({
                         );
                       })}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -1041,6 +1117,22 @@ export const EmployeeCalendarView: React.FC<EmployeeCalendarViewProps> = ({
                       )}
                     </div>
                     <div className="space-y-1">
+                      {getEmployeeTimeOffsForDate(cell.dateString).map((to) => (
+                        <div
+                          key={`emp-mo-to-${to.id}-${cell.dateString}`}
+                          title={`${to.categoryLabel} (${formatTimeOffPeriodBR(to.date, to.endDate)})`}
+                          className={`px-2 py-1 rounded-xl border text-left ${
+                            isLightTheme
+                              ? 'bg-teal-50 border-teal-200 text-teal-900'
+                              : 'bg-teal-950/50 border-teal-500/35 text-teal-100'
+                          }`}
+                          style={{ borderLeft: '3px solid #14b8a6' }}
+                        >
+                          <div className="text-[10px] font-bold truncate">
+                            🏖️ {to.categoryLabel}
+                          </div>
+                        </div>
+                      ))}
                       {cell.shifts.map((s) => {
                         const mutedStyle = getMutedShiftColor(s, !isLightTheme);
                         return (
@@ -1096,7 +1188,43 @@ export const EmployeeCalendarView: React.FC<EmployeeCalendarViewProps> = ({
             </div>
 
             <div className="space-y-3">
-              {selectedDayShifts.length === 0 ? (
+              {/* Férias / Folgas Aprovadas (Mobile Semanal/Diário) */}
+          {selectedDayTimeOffs.length > 0 && (
+            <div className="space-y-2 mb-3">
+              {selectedDayTimeOffs.map((to) => (
+                <div
+                  key={`emp-mob-to-${to.id}`}
+                  className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${
+                    isLightTheme
+                      ? 'bg-teal-50 border-teal-200 text-teal-900'
+                      : 'bg-teal-950/40 border-teal-500/35 text-teal-100'
+                  }`}
+                  style={{ borderLeft: '4px solid #14b8a6' }}
+                >
+                  <div className="min-w-0">
+                    <span className={`text-[10px] font-black uppercase tracking-wider block ${
+                      isLightTheme ? 'text-teal-700' : 'text-teal-300'
+                    }`}>
+                      🏖️ {to.categoryLabel} Aprovada
+                    </span>
+                    <p className="text-xs font-bold font-mono mt-0.5">
+                      {formatTimeOffPeriodBR(to.date, to.endDate)}
+                    </p>
+                    {to.reason && (
+                      <p className={`text-[11px] mt-1 line-clamp-2 ${isLightTheme ? 'text-teal-800/80' : 'text-teal-200/80'}`}>
+                        {to.reason}
+                      </p>
+                    )}
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-teal-500/20 text-teal-500 shrink-0">
+                    Aprovado
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {selectedDayShifts.length === 0 && selectedDayTimeOffs.length === 0 ? (
                 <div className={`text-center py-12 italic font-mono rounded-2xl border ${
                   isLightTheme 
                     ? 'text-slate-400 bg-slate-50/50 border-slate-200' 

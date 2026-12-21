@@ -2714,6 +2714,7 @@ function AppContent() {
               <EmployeeCalendarView
                 employee={activeEmployee}
                 shifts={shifts}
+                timeOffRequests={requests}
                 onShiftClick={handleOpenShiftDetails}
                 onRequestTimeOff={() => { setEditingRequest(null); setIsSwapModalOpen(true); }}
                 onSendJustification={() => { setEditingJustification(null); setJustificationPrefill(null); setIsJustificationModalOpen(true); }}

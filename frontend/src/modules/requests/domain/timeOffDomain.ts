@@ -201,6 +201,156 @@ export function findOverlappingTimeOff(
   return null;
 }
 
+export interface DepartmentTimeOffConflict {
+  employeeId: string;
+  employeeName: string;
+  department: string;
+  request: TimeOffRequest;
+  category: TimeOffCategory;
+  categoryLabel: string;
+  overlapStart: string;
+  overlapEnd: string;
+  overlapDays: number;
+}
+
+export interface ApprovedTimeOffCalendarItem {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  category: TimeOffCategory;
+  categoryLabel: string;
+  date: string;
+  endDate: string;
+  reason: string;
+  request: TimeOffRequest;
+}
+
+function normalizeDepartmentKey(department?: string | null): string {
+  return String(department || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Identifica outros colaboradores do mesmo setor que já possuem folga/férias aprovada
+ * sobrepondo ao menos 1 dia do período solicitado. Não bloqueia aprovação — usado para aviso.
+ */
+export function findDepartmentTimeOffConflicts(
+  candidate: {
+    id?: string;
+    employeeId: string;
+    startDate: string;
+    endDate?: string | null;
+    department?: string | null;
+  },
+  requests: TimeOffRequest[],
+  employees: Employee[]
+): DepartmentTimeOffConflict[] {
+  const cStart = normalizeIsoDatePart(candidate.startDate);
+  const cEnd = normalizeIsoDatePart(candidate.endDate) || cStart;
+  if (!candidate.employeeId || !isValidTimeOffRange(cStart, cEnd)) return [];
+
+  const empById = new Map<string, Employee>();
+  for (const emp of employees || []) {
+    empById.set(emp.id, emp);
+  }
+
+  const candidateEmp = empById.get(candidate.employeeId);
+  const candidateDeptRaw = candidate.department || candidateEmp?.department || '';
+  const candidateDeptKey = normalizeDepartmentKey(candidateDeptRaw);
+  if (!candidateDeptKey) return [];
+
+  const conflicts: DepartmentTimeOffConflict[] = [];
+
+  for (const r of requests || []) {
+    if (r.type !== 'time_off' || r.status !== 'approved') continue;
+    if (!r.employeeId || r.employeeId === candidate.employeeId) continue;
+    if (candidate.id && r.id === candidate.id) continue;
+
+    const otherEmp = empById.get(r.employeeId);
+    const otherDeptRaw = otherEmp?.department || '';
+    if (normalizeDepartmentKey(otherDeptRaw) !== candidateDeptKey) continue;
+
+    const legacyMeta = parseLegacyTimeOffMetaFromReason(r.reason);
+    const rStart = normalizeIsoDatePart(r.date);
+    const rEnd = normalizeIsoDatePart(r.endDate || legacyMeta.endDate) || rStart;
+    if (!isValidTimeOffRange(rStart, rEnd)) continue;
+
+    if (rStart <= cEnd && rEnd >= cStart) {
+      const overlapStart = rStart > cStart ? rStart : cStart;
+      const overlapEnd = rEnd < cEnd ? rEnd : cEnd;
+      const category = resolveTimeOffCategory(r.timeOffType || legacyMeta.timeOffType);
+      const meta = getTimeOffTypeMeta(category);
+      conflicts.push({
+        employeeId: r.employeeId,
+        employeeName: otherEmp?.name || r.employeeName || 'Colaborador',
+        department: otherDeptRaw || candidateDeptRaw,
+        request: r,
+        category,
+        categoryLabel: meta.label,
+        overlapStart,
+        overlapEnd,
+        overlapDays: calculateInclusiveDays(overlapStart, overlapEnd),
+      });
+    }
+  }
+
+  return conflicts.sort((a, b) => {
+    if (a.overlapStart !== b.overlapStart) return a.overlapStart.localeCompare(b.overlapStart);
+    return a.employeeName.localeCompare(b.employeeName, 'pt-BR');
+  });
+}
+
+/**
+ * Retorna as folgas/férias/licenças aprovadas que cobrem a data informada (YYYY-MM-DD).
+ */
+export function getApprovedTimeOffsForDate(
+  dateIso: string,
+  requests: TimeOffRequest[],
+  options?: {
+    employeeId?: string | null;
+    allowedEmployeeIds?: Set<string> | null;
+    employeesById?: Map<string, Employee>;
+  }
+): ApprovedTimeOffCalendarItem[] {
+  const target = normalizeIsoDatePart(dateIso);
+  if (!target) return [];
+
+  const items: ApprovedTimeOffCalendarItem[] = [];
+
+  for (const r of requests || []) {
+    if (r.type !== 'time_off' || r.status !== 'approved') continue;
+    if (options?.employeeId && r.employeeId !== options.employeeId) continue;
+    if (options?.allowedEmployeeIds && !options.allowedEmployeeIds.has(r.employeeId)) continue;
+
+    const legacyMeta = parseLegacyTimeOffMetaFromReason(r.reason);
+    const start = normalizeIsoDatePart(r.date);
+    const end = normalizeIsoDatePart(r.endDate || legacyMeta.endDate) || start;
+    if (!isValidTimeOffRange(start, end)) continue;
+    if (!isDateWithinTimeOffPeriod(target, start, end)) continue;
+
+    const category = resolveTimeOffCategory(r.timeOffType || legacyMeta.timeOffType);
+    const meta = getTimeOffTypeMeta(category);
+    const emp = options?.employeesById?.get(r.employeeId);
+
+    items.push({
+      id: r.id,
+      employeeId: r.employeeId,
+      employeeName: emp?.name || r.employeeName || 'Colaborador',
+      category,
+      categoryLabel: meta.label,
+      date: start,
+      endDate: end,
+      reason: legacyMeta.cleanReason || r.reason || '',
+      request: r,
+    });
+  }
+
+  return items.sort((a, b) => a.employeeName.localeCompare(b.employeeName, 'pt-BR'));
+}
+
 export function parseLegacyTimeOffMetaFromReason(reason?: string | null): {
   cleanReason: string;
   timeOffType?: TimeOffCategory;
