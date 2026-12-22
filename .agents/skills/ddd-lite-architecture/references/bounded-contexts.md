@@ -17,6 +17,7 @@ Documento de referência vinculado à skill [DDD-Lite Architecture](../SKILL.md)
 | **`chat`** | Mensageria interna e canais de equipe escopados por empresa/usuário | `chat/` (`components`) | Persistência via Supabase + sanitização em `shared/utils/chatUtils.ts` | `TAB_Mensagem_Chat` |
 | **`notifications`** | Avisos operacionais com soft-delete e retenção de 60 dias | `notifications/` (`components`, `services`) | Queries e regras em `notifications/services/` | `TAB_Notificacao` |
 | **`contracts`** | Gestão de contratos PJ | `contracts/` (`components`) | `TAB_Contrato_Pj` | `TAB_Contrato_Pj` |
+| **`audit`** | Trilha de auditoria imutável (append-only) exclusiva do RH para rastrear criação, edição, exclusão, inativação e homologações | `audit/` (`domain`, `services`, `components`, `types`, `__tests__`) | Persistência append-only via Supabase (sem endpoint serverless adicional) | `TAB_Auditoria_Evento` |
 | **`storage`** | Buckets privados e URLs assinadas temporárias para atestados e documentos | `frontend/src/shared/services/storageService.ts` | `backend/src/modules/storage/storageRoutes.ts`, `frontend/api/storage/*.js` | Buckets privados Supabase Storage (`atestados`, `documentos`) |
 | **`shared`** | Shared Kernel (segurança, datas, geolocalização, sanitização XSS/CSV/PostgREST, UI base, PWA) | `frontend/src/shared/` (`components`, `hooks`, `services`, `utils`, `context`) | `backend/src/shared/` (`authSecurity.ts`, `supabase.ts`) | Transversal (sem posse exclusiva de entidades) |
 

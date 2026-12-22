@@ -40,6 +40,7 @@ import {
 } from '@/shared/utils/overtimeUtils';
 import { sanitizeCsvCell } from '@/shared/utils/security';
 import { showPolishedToast } from '@/components/ui/halo-toast';
+import { logAuditEvent } from '@/modules/audit/services/auditService';
 import { ManagerTabId } from './ManagerSidebar';
 import { DashboardFilterBar } from './dashboard/DashboardFilterBar';
 import {
@@ -57,6 +58,7 @@ interface ManagerDashboardViewProps {
   justifications: AbsenceJustification[];
   requests: TimeOffRequest[];
   pjReports: PjDeliverableReport[];
+  activeEmployee?: Employee;
   isDark: boolean;
   isRh?: boolean;
   onNavigateTab: (tab: ManagerTabId) => void;
@@ -83,6 +85,7 @@ export const ManagerDashboardView: React.FC<ManagerDashboardViewProps> = ({
   justifications,
   requests,
   pjReports,
+  activeEmployee,
   isDark,
   onNavigateTab,
 }) => {
@@ -217,6 +220,22 @@ export const ManagerDashboardView: React.FC<ManagerDashboardViewProps> = ({
     link.download = `dashboard-gestao-${filters.startDate}-a-${filters.endDate}-${getTodayDateString()}.csv`;
     link.click();
     URL.revokeObjectURL(link.href);
+
+    void logAuditEvent({
+      actor: activeEmployee,
+      module: 'aprovacoes',
+      action: 'exportar',
+      entityName: 'relatorio_csv',
+      targetName: 'Dashboard Gerencial CSV',
+      summary: `Exportou relatório do Dashboard Gerencial em CSV (${searchedDrilldown.length} linha(s), período ${filters.startDate} a ${filters.endDate}).`,
+      metadata: {
+        periodoInicio: filters.startDate,
+        periodoFim: filters.endDate,
+        filtroDepartamento: filters.department,
+        filtroContrato: filters.contractType,
+        linhasExportadas: searchedDrilldown.length,
+      },
+    });
 
     showPolishedToast({
       id: 'dashboard-csv-export',

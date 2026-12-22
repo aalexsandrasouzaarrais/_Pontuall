@@ -414,6 +414,81 @@ export async function deleteChatMessageFromSupabase(messageId: string): Promise<
   return { error };
 }
 
+export const PUBLIC_CHANNEL_MEMBER_TOKEN = '__PUBLIC__';
+
+const LEGACY_DISCONTINUED_CHANNELS = new Set(['geral', 'escalas', 'gestao']);
+
+/**
+ * Normaliza a lista de membros de um canal vinda do Supabase (array JSONB, string JSON ou nulo).
+ * Retorna `undefined` quando o valor está ausente/inválido e `string[]` quando era um array válido (mesmo vazio).
+ */
+export function normalizeChannelMembers(raw: unknown): string[] | undefined {
+  if (raw == null) return undefined;
+  if (Array.isArray(raw)) {
+    const cleaned = Array.from(
+      new Set(
+        raw
+          .map((item) => (typeof item === 'string' ? item.trim() : String(item ?? '').trim()))
+          .filter(Boolean)
+      )
+    );
+    return cleaned;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        return normalizeChannelMembers(parsed);
+      } catch {
+        return undefined;
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Indica se o canal é um canal público da empresa (visível para todos os colaboradores + RH).
+ * Mantém compatibilidade controlada APENAS para o canal legado `#Treinamentos Ao Vivo` (`grupo_treinamentos`)
+ * caso registros antigos ainda não possuam o campo `members`.
+ */
+export function isPublicCompanyChannel(
+  channel?: { id?: string; members?: unknown; visibility?: 'public' | 'private' } | null
+): boolean {
+  if (!channel) return false;
+  if (channel.visibility === 'public') return true;
+  const normalized = normalizeChannelMembers(channel.members);
+  if (normalized?.includes(PUBLIC_CHANNEL_MEMBER_TOKEN)) return true;
+  if (
+    channel.id &&
+    getDisplayChatChannel(channel.id) === 'grupo_treinamentos' &&
+    (!normalized || normalized.length === 0)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Regra Fail-Closed de acesso a canais/grupos do chat:
+ * - Canais legados descontinuados (`geral`, `escalas`, `gestao`): sempre false.
+ * - Canal público da empresa (`__PUBLIC__` ou legado `grupo_treinamentos` sem `members`): true.
+ * - Qualquer outro grupo (`grupo_*`): true SOMENTE se `userId` estiver explicitamente em `members`.
+ */
+export function canUserAccessGroupChannel(
+  channel: { id?: string; members?: unknown; visibility?: 'public' | 'private' } | null | undefined,
+  userId?: string | null
+): boolean {
+  if (!channel || !channel.id) return false;
+  const rawId = getDisplayChatChannel(channel.id);
+  if (LEGACY_DISCONTINUED_CHANNELS.has(rawId)) return false;
+  if (isPublicCompanyChannel(channel)) return true;
+  if (!userId) return false;
+  const normalized = normalizeChannelMembers(channel.members);
+  return Boolean(normalized && normalized.length > 0 && normalized.includes(userId));
+}
+
 /**
  * Salva ou atualiza o canal/grupo e sua imagem no Supabase:
  * 1. Tenta salvar na tabela `chat_channels` (com ou sem a coluna `avatar`).
@@ -441,6 +516,9 @@ export async function saveChannelMetaToSupabase(params: {
   const rawId = getDisplayChatChannel(params.channel.id);
   const scopedGroupId = getScopedChatChannel(params.companyId, rawId);
   const systemMetaScoped = getScopedChatChannel(params.companyId, 'system_meta');
+  const normalizedMembers = normalizeChannelMembers(params.channel.members);
+  const membersToPersist =
+    normalizedMembers && normalizedMembers.length > 0 ? normalizedMembers : null;
 
   // 1. Tenta upsert com coluna avatar na tabela chat_channels
   try {
@@ -451,7 +529,7 @@ export async function saveChannelMetaToSupabase(params: {
         description: params.channel.desc,
         badge: params.channel.badge,
         created_by: params.sender.name,
-        members: params.channel.members || null,
+        members: membersToPersist,
         avatar: params.channel.avatar || null,
       }
     ]);
@@ -464,7 +542,7 @@ export async function saveChannelMetaToSupabase(params: {
           description: params.channel.desc,
           badge: params.channel.badge,
           created_by: params.sender.name,
-          members: params.channel.members || null,
+          members: membersToPersist,
         }
       ]);
     }
@@ -486,7 +564,7 @@ export async function saveChannelMetaToSupabase(params: {
       name: params.channel.name,
       desc: params.channel.desc,
       badge: params.channel.badge,
-      members: params.channel.members,
+      members: membersToPersist || undefined,
       avatar: params.channel.avatar || undefined,
     });
 
@@ -554,7 +632,7 @@ export function extractGroupMetaFromMessage(msg: { channel?: string; recipient_i
           name: parsed.name,
           desc: parsed.desc,
           badge: parsed.badge,
-          members: Array.isArray(parsed.members) ? parsed.members : undefined,
+          members: normalizeChannelMembers(parsed.members),
           avatar: parsed.avatar || undefined,
         };
       } catch {}
@@ -572,7 +650,7 @@ export function extractGroupMetaFromMessage(msg: { channel?: string; recipient_i
         name: parsed.name,
         desc: parsed.desc,
         badge: parsed.badge,
-        members: Array.isArray(parsed.members) ? parsed.members : undefined,
+        members: normalizeChannelMembers(parsed.members),
         avatar: parsed.avatar || undefined,
       };
     } catch {}
@@ -663,7 +741,8 @@ export function setChatLastReadTimestamp(companyId?: string | null, userId?: str
 export function isMessageRelevantForUser(
   msg: { channel?: string; sender_id?: string; recipient_id?: string; text?: string },
   userId?: string | null,
-  companyId?: string | null
+  companyId?: string | null,
+  allowedGroupIds?: ReadonlySet<string> | null
 ): boolean {
   if (!msg || !userId) return false;
 
@@ -700,7 +779,7 @@ export function isMessageRelevantForUser(
   const rawChan = getDisplayChatChannel(channel);
 
   // Canais padrão antigos (#geral, #escalas, #gestao) foram descontinuados
-  if (rawChan === 'geral' || rawChan === 'escalas' || rawChan === 'gestao') {
+  if (LEGACY_DISCONTINUED_CHANNELS.has(rawChan)) {
     return false;
   }
 
@@ -711,23 +790,33 @@ export function isMessageRelevantForUser(
         const deletedList: string[] = JSON.parse(deletedStr);
         if (deletedList.includes(rawChan) || deletedList.includes(channel)) return false;
       }
+    } catch {}
+
+    if (allowedGroupIds != null) {
+      return allowedGroupIds.has(rawChan) || allowedGroupIds.has(channel);
+    }
+
+    try {
       const savedStr = localStorage.getItem(`pontuall_team_channels_${cleanCompany}`);
       if (savedStr) {
         const savedChannels: any[] = JSON.parse(savedStr);
-        const found = savedChannels.find((c: any) => c.id === rawChan || c.id === channel);
-        if (found && Array.isArray(found.members) && found.members.length > 0 && !found.members.includes(userId)) {
-          return false;
+        const found = savedChannels.find(
+          (c: any) =>
+            c.id === rawChan ||
+            c.id === channel ||
+            getDisplayChatChannel(String(c.id || '')) === rawChan
+        );
+        if (found) {
+          return canUserAccessGroupChannel(found, userId);
         }
       }
     } catch {}
+
+    // Fail-Closed: grupo desconhecido não gera badge de não lida (apenas canal público legado `grupo_treinamentos`)
+    return isPublicCompanyChannel({ id: rawChan });
   }
 
   if (channel.startsWith(expectedPrefix)) {
-    return true;
-  }
-
-  // Mensagens sem prefixo (compatibilidade com histórico legado de grupos da empresa demo)
-  if (cleanCompany === 'demo' && channel.startsWith('grupo_')) {
     return true;
   }
 

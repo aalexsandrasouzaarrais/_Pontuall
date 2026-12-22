@@ -126,7 +126,7 @@ export const ManagerTrainingCommunicationsHub: React.FC<
         onShiftCreated={onShiftCreated}
         onNavigateToCalendar={onNavigateToCalendar}
         onDispatchCreated={handleDispatchCreated}
-        renderDispatchActions={(training, remainingSeats) => {
+        renderDispatchActions={isRh ? undefined : (training, remainingSeats) => {
           const countForTraining = dispatches.filter((d) => d.trainingId === training.id).length;
           return (
             <div className="flex flex-wrap items-center gap-1.5">
@@ -227,19 +227,23 @@ export const ManagerTrainingCommunicationsHub: React.FC<
                 employees={employees}
                 managerLinks={managerLinks}
                 isDark={isDark}
-                onSelectTrainingForDispatch={(trainingId) => {
-                  const found = trainings.find((t) => t.id === trainingId);
-                  if (!found) return;
-                  const occupied = enrollments.filter(
-                    (e) =>
-                      e.trainingId === trainingId &&
-                      ['pendente_lider', 'confirmado', 'presente', 'noshow'].includes(e.status)
-                  ).length;
-                  setDispatchModal({
-                    training: found,
-                    remainingSeats: Math.max(0, found.maxSeats - occupied),
-                  });
-                }}
+                onSelectTrainingForDispatch={
+                  isRh
+                    ? undefined
+                    : (trainingId) => {
+                        const found = trainings.find((t) => t.id === trainingId);
+                        if (!found) return;
+                        const occupied = enrollments.filter(
+                          (e) =>
+                            e.trainingId === trainingId &&
+                            ['pendente_lider', 'confirmado', 'presente', 'noshow'].includes(e.status)
+                        ).length;
+                        setDispatchModal({
+                          training: found,
+                          remainingSeats: Math.max(0, found.maxSeats - occupied),
+                        });
+                      }
+                }
               />
             ) : (
               <ManagerAcknowledgmentTracker
@@ -255,7 +259,7 @@ export const ManagerTrainingCommunicationsHub: React.FC<
       />
 
       {/* Modal Completo de Divulgacao Multicanal & Historico TAB_Treinamento_Disparo */}
-      {dispatchModal && (
+      {!isRh && dispatchModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
           onClick={(e) => {

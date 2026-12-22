@@ -1,6 +1,12 @@
 import { supabase } from '@/shared/services/supabase';
 import { safeStorage } from '@/shared/utils/safeStorage';
-import { sendChatMessageToSupabase, getScopedChatChannel, getScopedDirectChannel } from '@/shared/utils/chatUtils';
+import {
+  PUBLIC_CHANNEL_MEMBER_TOKEN,
+  saveChannelMetaToSupabase,
+  sendChatMessageToSupabase,
+  getScopedChatChannel,
+  getScopedDirectChannel,
+} from '@/shared/utils/chatUtils';
 import { showPwaNotificationOrFallback } from '@/shared/services/webPushService';
 import type { Employee } from '@/types';
 import type {
@@ -428,6 +434,10 @@ export async function dispatchTrainingAnnouncement(params: {
   channels: TrainingDispatchChannel[];
   targetDepartment?: string;
   targetEmployeeIds?: string[];
+  chatAudience?: 'public' | 'selected';
+  chatChannelId?: string;
+  chatChannelName?: string;
+  chatMemberIds?: string[];
   customNote?: string;
   remainingSeatsOverride?: number;
   demoMode?: boolean;
@@ -440,6 +450,10 @@ export async function dispatchTrainingAnnouncement(params: {
     channels,
     targetDepartment,
     targetEmployeeIds,
+    chatAudience,
+    chatChannelId,
+    chatChannelName,
+    chatMemberIds,
     customNote,
     remainingSeatsOverride,
     demoMode,
@@ -519,6 +533,10 @@ export async function dispatchTrainingAnnouncement(params: {
     channels,
     targetDepartment,
     targetEmployeeIds,
+    chatAudience,
+    chatChannelId,
+    chatChannelName,
+    chatMemberIds,
     customNote,
   });
 
@@ -538,7 +556,35 @@ export async function dispatchTrainingAnnouncement(params: {
   const companyKey = training.companyId;
 
   if (channels.includes('chat') && sender) {
-    const scopedGroup = getScopedChatChannel(companyKey, 'grupo_treinamentos');
+    const isRestricted = chatAudience === 'selected';
+    const rawGroup = isRestricted && chatChannelId ? chatChannelId : 'grupo_treinamentos';
+    const resolvedName =
+      isRestricted && chatChannelName ? chatChannelName : 'Treinamentos Ao Vivo';
+    const membersToSave = isRestricted
+      ? Array.from(new Set([...(chatMemberIds || []), sender.id].filter(Boolean)))
+      : [PUBLIC_CHANNEL_MEMBER_TOKEN];
+    const scopedGroup = getScopedChatChannel(companyKey, rawGroup);
+
+    await saveChannelMetaToSupabase({
+      companyId: companyKey,
+      channel: {
+        id: rawGroup,
+        name: resolvedName,
+        desc: isRestricted
+          ? `Grupo restrito do treinamento ${training.title}`
+          : 'Divulgação de turmas de treinamento',
+        badge: 'Treinos',
+        members: membersToSave,
+      },
+      sender: {
+        id: sender.id,
+        name: sender.name,
+        role: sender.role || 'Gestor',
+        avatar: sender.avatar || '',
+      },
+      isNew: isRestricted,
+    });
+
     await sendChatMessageToSupabase({
       sender_id: sender.id,
       sender_name: sender.name,

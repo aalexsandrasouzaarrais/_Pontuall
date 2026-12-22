@@ -641,6 +641,10 @@ export async function insertChatMessageDual({
   senderAvatar,
   recipientId,
   text,
+  channelId,
+  channelName,
+  channelDesc,
+  channelMembers,
 }) {
   let bneOk = false;
 
@@ -664,15 +668,72 @@ export async function insertChatMessageDual({
     const pair = [senderId, recipientId].sort().join('_');
     scopedChannel = `cmp_${cleanCompany}__direct_${pair}`;
   } else {
-    scopedChannel = `cmp_${cleanCompany}__grupo_treinamentos`;
+    const rawGroup =
+      typeof channelId === 'string' && /^grupo_[a-zA-Z0-9_-]{3,64}$/.test(channelId)
+        ? channelId
+        : 'grupo_treinamentos';
+    const resolvedName =
+      typeof channelName === 'string' && channelName.trim()
+        ? channelName.trim().slice(0, 80)
+        : 'Treinamentos Ao Vivo';
+    const resolvedDesc =
+      typeof channelDesc === 'string' && channelDesc.trim()
+        ? channelDesc.trim().slice(0, 140)
+        : 'Divulgação de turmas de treinamento';
+    const resolvedMembers =
+      Array.isArray(channelMembers) && channelMembers.length > 0
+        ? Array.from(new Set(channelMembers.map((id) => String(id || '').trim()).filter(Boolean)))
+        : ['__PUBLIC__'];
+
+    scopedChannel = `cmp_${cleanCompany}__${rawGroup}`;
+    const systemMetaScoped = `cmp_${cleanCompany}__system_meta`;
+
     try {
-      await supabaseAdmin.from('chat_channels').upsert([
+      const { error: chErr } = await supabaseAdmin.from('chat_channels').upsert([
         {
           id: scopedChannel,
-          name: 'Treinamentos Ao Vivo',
-          description: 'Divulgação de turmas de treinamento',
+          name: resolvedName,
+          description: resolvedDesc,
           badge: 'Treinos',
           created_by: senderName || 'RH / Gestão',
+          members: resolvedMembers,
+        },
+      ]);
+      if (chErr) {
+        await supabaseAdmin.from('chat_channels').upsert([
+          {
+            id: scopedChannel,
+            name: resolvedName,
+            description: resolvedDesc,
+            badge: 'Treinos',
+            created_by: senderName || 'RH / Gestão',
+          },
+        ]);
+      }
+    } catch {}
+
+    try {
+      await supabaseAdmin
+        .from('messages')
+        .delete()
+        .eq('channel', systemMetaScoped)
+        .eq('recipient_id', `group_meta_id:${rawGroup}`);
+      await supabaseAdmin.from('messages').insert([
+        {
+          channel: systemMetaScoped,
+          recipient_id: `group_meta_id:${rawGroup}`,
+          attachment: JSON.stringify({
+            id: rawGroup,
+            name: resolvedName,
+            desc: resolvedDesc,
+            badge: 'Treinos',
+            members: resolvedMembers,
+          }),
+          text: '__group_meta__',
+          sender_id: 'system_meta',
+          sender_name: senderName || 'Gestão',
+          sender_role: senderRole || 'Gestor',
+          sender_avatar: senderAvatar || '',
         },
       ]);
     } catch {}

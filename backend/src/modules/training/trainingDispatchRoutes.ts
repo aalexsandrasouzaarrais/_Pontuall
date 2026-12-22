@@ -83,6 +83,15 @@ trainingDispatchRoutes.post(
         return;
       }
 
+      const perfilLower = String(authUser.perfil || '').toLowerCase();
+      if (perfilLower === 'rh' || authUser.isMasterManager === true) {
+        res.status(403).json({
+          ok: false,
+          error: 'Perfil RH possui acesso somente consulta e People Analytics em Treinamentos.',
+        });
+        return;
+      }
+
       const trainingId = String(req.body?.trainingId || '').trim();
       if (!isUuid(trainingId)) {
         res.status(400).json({ ok: false, error: 'Identificador do treinamento inválido.' });
@@ -97,6 +106,20 @@ trainingDispatchRoutes.post(
         : [];
       const customNote =
         typeof req.body?.customNote === 'string' ? req.body.customNote.trim().slice(0, 300) : '';
+      const chatAudience: 'public' | 'selected' =
+        req.body?.chatAudience === 'selected' ? 'selected' : 'public';
+      const rawChatChannelId =
+        typeof req.body?.chatChannelId === 'string' ? req.body.chatChannelId.trim() : '';
+      const safeChatChannelId = /^grupo_[a-zA-Z0-9_-]{3,64}$/.test(rawChatChannelId)
+        ? rawChatChannelId
+        : '';
+      const safeChatChannelName =
+        typeof req.body?.chatChannelName === 'string'
+          ? req.body.chatChannelName.trim().slice(0, 80)
+          : '';
+      const safeChatMemberIds: string[] = Array.isArray(req.body?.chatMemberIds)
+        ? req.body.chatMemberIds.filter((id: unknown): id is string => isUuid(id))
+        : [];
 
       const { data: trainingData, error: trainingErr } = await supabaseAdmin
         .from('TAB_Treinamento')
@@ -215,6 +238,21 @@ trainingDispatchRoutes.post(
       let emailStats: EmailBatchStats | undefined;
 
       if (channels.includes('chat')) {
+        const isRestrictedChat = chatAudience === 'selected';
+        const fallbackGroupId = `grupo_treino_${trainingId.replace(/-/g, '').slice(0, 12)}`;
+        const resolvedChannelId = isRestrictedChat
+          ? safeChatChannelId || fallbackGroupId
+          : 'grupo_treinamentos';
+        const resolvedChannelName = isRestrictedChat
+          ? safeChatChannelName || `Treino: ${String(training.Nme_Titulo || 'Turma')}`.slice(0, 60)
+          : 'Treinamentos Ao Vivo';
+        const resolvedChannelDesc = isRestrictedChat
+          ? `Grupo restrito do treinamento ${String(training.Nme_Titulo || '')}`.trim().slice(0, 140)
+          : 'Divulgação de turmas de treinamento';
+        const resolvedChannelMembers = isRestrictedChat
+          ? Array.from(new Set([...safeChatMemberIds, authUser.sub].filter((id) => isUuid(id))))
+          : ['__PUBLIC__'];
+
         const chatOk = await insertChatMessageDual({
           companyId,
           senderId: authUser.sub,
@@ -223,6 +261,10 @@ trainingDispatchRoutes.post(
           senderAvatar: senderRow?.Des_Avatar_Url || '',
           recipientId: null,
           text: copy.chatCardText,
+          channelId: resolvedChannelId,
+          channelName: resolvedChannelName,
+          channelDesc: resolvedChannelDesc,
+          channelMembers: resolvedChannelMembers,
         });
         if (chatOk) channelsSent.push('chat');
       }

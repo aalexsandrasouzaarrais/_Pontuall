@@ -27,17 +27,20 @@ import { AddUserModal } from '@/modules/auth/components/AddUserModal';
 import { Employee, Shift, AbsenceJustification, TimeOffRequest, PjDeliverableReport, OvertimeDestination, TimeBankMovement, TimeBankMovementType } from '@/types';
 import { useTheme } from '@/shared/context/ThemeContext';
 import { buildEmployeeFilenameSlug } from '@/modules/requests/domain/timeOffDomain';
+import { RhAuditView } from '@/modules/audit/components/RhAuditView';
+import { isRhAuditor } from '@/modules/audit/domain/auditDomain';
+import { logAuditEvent } from '@/modules/audit/services/auditService';
 
 interface ManagerViewProps {
   employees: Employee[];
   shifts: Shift[];
   activeEmployee?: Employee;
   notificationsCount?: number;
-  onAddShift: (shift: Partial<Shift>) => void;
+  onAddShift: (shift: Partial<Shift>, options?: { skipAudit?: boolean }) => void;
   onTrainingShiftCreated?: (shift: Shift) => void;
   onUpdateShift: (shift: Shift, notifyEmployee?: boolean, changeReason?: string) => void;
   onDeleteShift: (id: string) => void;
-  onDeleteShiftsBulk?: (ids: string[]) => void;
+  onDeleteShiftsBulk?: (ids: string[], options?: { skipAudit?: boolean }) => void;
   onAddEmployee: (employee: Employee) => void;
   onUpdateEmployee?: (updated: Employee) => void;
   onDeactivateEmployee?: (id: string) => void;
@@ -311,9 +314,26 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
     link.download = `folha-presencas-${filenameSuffix}${contractSlug}${empSlug ? `-${empSlug}` : ''}.csv`;
     link.click();
     URL.revokeObjectURL(link.href);
+
+    void logAuditEvent({
+      actor: activeEmployee,
+      module: 'aprovacoes',
+      action: 'exportar',
+      entityName: 'relatorio_csv',
+      targetName: 'Folha de Presenças CSV',
+      summary: `Exportou folha de presenças em CSV (${targetShifts.length} linha(s), mês: ${targetMonth || 'todos'}, setor: ${targetDept || 'todos'}).`,
+      metadata: {
+        filtroMes: targetMonth || 'all',
+        filtroDepartamento: targetDept || 'all',
+        filtroContrato: targetContractType || 'all',
+        linhasExportadas: targetShifts.length,
+        ...(selectedEmp ? { colaborador: selectedEmp.name } : {}),
+      },
+    });
   };
 
   const handlePublishTrainingFromOrbit = async (payload: OrbitTrainingPublishPayload) => {
+    if (isRhUser) return;
     const companyId = activeEmployee?.companyId || employees[0]?.companyId || 'default';
     const startIso = new Date(`${payload.date}T${payload.startTime}:00`).toISOString();
     const endIso = new Date(`${payload.date}T${payload.endTime}:00`).toISOString();
@@ -332,6 +352,24 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
       isMandatory: payload.isMandatory,
       mandatoryRoles: payload.mandatoryRoles,
     });
+
+    if (res.ok && res.training) {
+      void logAuditEvent({
+        actor: activeEmployee,
+        companyId,
+        module: 'treinamentos',
+        action: 'criar',
+        entityName: 'treinamento',
+        entityId: res.training.id,
+        targetName: res.training.title,
+        summary: `Criou a turma de treinamento "${res.training.title}" (${res.training.modality === 'presencial' ? 'Presencial' : 'Google Meet'}, ${res.training.maxSeats} vaga(s)) pelo calendário.`,
+        after: {
+          modalidade: res.training.modality,
+          vagas: res.training.maxSeats,
+          data: payload.date,
+        },
+      });
+    }
 
     if (res.ok && res.training && payload.initialEnrolledEmployeeId) {
       const targetEmp = employees.find((e) => e.id === payload.initialEnrolledEmployeeId);
@@ -358,6 +396,8 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
     }
   };
 
+  const isRhUser = isRhAuditor(activeEmployee);
+
   return <>
     <div className={`flex flex-col md:flex-row flex-1 w-full min-h-[calc(100vh-50px)] overflow-hidden transition-colors duration-300 manager-scope ${theme} ${
       isDark ? 'bg-[#0f1117]' : 'bg-[#f8fafc] text-slate-800'
@@ -382,7 +422,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
       <main className={`min-w-0 flex-1 overflow-auto transition-colors duration-300 ${
         activeTab === 'orbit' 
           ? (isDark ? 'bg-[#0F1117] p-0 flex flex-col' : 'bg-[#f8fafc] p-0 flex flex-col') 
-          : (activeTab === 'dashboard' || activeTab === 'treinamentos' || activeTab === 'tarefas' || activeTab === 'aprovacoes' || activeTab === 'pj_entregas' || activeTab === 'relatorios' || activeTab === 'chat' || activeTab === 'colaboradores')
+          : (activeTab === 'dashboard' || activeTab === 'treinamentos' || activeTab === 'tarefas' || activeTab === 'aprovacoes' || activeTab === 'pj_entregas' || activeTab === 'relatorios' || activeTab === 'chat' || activeTab === 'colaboradores' || activeTab === 'auditoria')
           ? (isDark ? 'bg-[#0F1117] p-3 sm:p-6' : 'bg-[#f8fafc] p-3 sm:p-6')
           : (isDark ? 'bg-[#15161b] p-3 sm:p-5' : 'bg-slate-100 p-3 sm:p-5')
       }`}>
@@ -400,7 +440,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
             onPublishTrainingFromShift={handlePublishTrainingFromOrbit}
             theme={theme}
             activeEmployee={activeEmployee}
-            isRh={activeEmployee?.isRh || activeEmployee?.roleType === 'rh' || activeEmployee?.isMasterManager}
+            isRh={isRhUser}
           />
         ) : activeTab === 'treinamentos' ? (
           <ErrorBoundary fallbackTitle="Treinamentos & Meet" fallbackMessage="Ocorreu uma instabilidade ao carregar o módulo de treinamentos.">
@@ -409,7 +449,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
               shifts={shifts}
               activeEmployee={activeEmployee}
               isDark={isDark}
-              isRh={activeEmployee?.isRh || activeEmployee?.roleType === 'rh' || activeEmployee?.isMasterManager}
+              isRh={isRhUser}
               onShiftCreated={onTrainingShiftCreated}
               onNavigateToCalendar={() => setActiveTab('orbit')}
             />
@@ -422,8 +462,9 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
               justifications={justifications || []}
               requests={requests || []}
               pjReports={pjReports}
+              activeEmployee={activeEmployee}
               isDark={isDark}
-              isRh={activeEmployee?.isRh || activeEmployee?.roleType === 'rh' || activeEmployee?.isMasterManager}
+              isRh={isRhUser}
               onNavigateTab={setActiveTab}
             />
           </ErrorBoundary>
@@ -431,11 +472,21 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
           <ManagerPjDeliverablesView
             employees={employees}
             pjReports={pjReports}
+            activeEmployee={activeEmployee}
             onApproveReport={onApprovePjReport}
             onRejectReport={onRejectPjReport}
             isDark={isDark}
-            isRh={activeEmployee?.isRh || activeEmployee?.roleType === 'rh' || activeEmployee?.isMasterManager}
+            isRh={isRhUser}
           />
+        ) : activeTab === 'auditoria' ? (
+          <ErrorBoundary fallbackTitle="Auditoria RH" fallbackMessage="Ocorreu uma instabilidade ao carregar a trilha de auditoria.">
+            <RhAuditView
+              activeEmployee={activeEmployee}
+              employees={employees}
+              isDark={isDark}
+              isRh={isRhUser}
+            />
+          </ErrorBoundary>
         ) : (
           <ErrorBoundary fallbackTitle="Painel de Gestão" fallbackMessage="Ocorreu uma instabilidade na exibição do painel. Clique abaixo para recarregar com segurança.">
             <ManagerMatrixGrid

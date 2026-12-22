@@ -33,6 +33,7 @@ import {
   updatePjTimesheetTaskStatus,
   ExportTimesheetRow 
 } from '@/modules/attendance/services/pjReportService';
+import { logAuditEvent } from '@/modules/audit/services/auditService';
 
 const PT_MONTHS: Record<string, string> = {
   janeiro: '01',
@@ -92,6 +93,7 @@ function formatYearMonthLabel(ym: string): string {
 interface ManagerPjDeliverablesViewProps {
   employees: Employee[];
   pjReports: PjDeliverableReport[];
+  activeEmployee?: Employee;
   onApproveReport?: (id: string) => void;
   onRejectReport?: (id: string, reason?: string) => void;
   isDark?: boolean;
@@ -101,6 +103,7 @@ interface ManagerPjDeliverablesViewProps {
 export const ManagerPjDeliverablesView: React.FC<ManagerPjDeliverablesViewProps> = ({
   employees,
   pjReports = [],
+  activeEmployee,
   onApproveReport,
   onRejectReport,
   isDark = true,
@@ -372,6 +375,7 @@ export const ManagerPjDeliverablesView: React.FC<ManagerPjDeliverablesViewProps>
   );
 
   const handleApprove = (reportId: string) => {
+    if (isRh) return;
     setLocalReports(prev =>
       prev.map(r =>
         r.id === reportId
@@ -390,6 +394,7 @@ export const ManagerPjDeliverablesView: React.FC<ManagerPjDeliverablesViewProps>
     employeeId: string,
     entry: ExportTimesheetRow & { reportId?: string }
   ) => {
+    if (isRh) return;
     // Se for uma linha sintética de relatório sem sub-itens
     if (entry.reportId && String(entry.id).startsWith('rep-row-')) {
       handleApprove(entry.reportId);
@@ -401,6 +406,21 @@ export const ManagerPjDeliverablesView: React.FC<ManagerPjDeliverablesViewProps>
       taskId: entry.id,
       reportId: entry.reportId,
       status: 'approved',
+    });
+
+    const pjEmp = employees.find(e => e.id === employeeId);
+    void logAuditEvent({
+      actor: activeEmployee,
+      module: 'pj',
+      action: 'aprovar',
+      entityName: 'tarefa_pj',
+      entityId: entry.id,
+      targetName: pjEmp?.name || 'Prestador PJ',
+      summary: `Aprovou tarefa PJ${entry.taskCode ? ` ${entry.taskCode}` : ''} ("${entry.taskDescription || 'Atividade'}") de ${pjEmp?.name || 'prestador PJ'}.`,
+      metadata: {
+        ...(entry.taskCode ? { codigoTarefa: entry.taskCode } : {}),
+        ...(entry.durationHours ? { horas: entry.durationHours } : {}),
+      },
     });
 
     if (entry.reportId) {
@@ -423,6 +443,7 @@ export const ManagerPjDeliverablesView: React.FC<ManagerPjDeliverablesViewProps>
   };
 
   const handleConfirmRejection = async () => {
+    if (isRh) return;
     const reason = rejectionFeedback.trim() || 'Ajustes solicitados pelo gestor.';
 
     if (taskRejectionTarget) {
@@ -441,6 +462,21 @@ export const ManagerPjDeliverablesView: React.FC<ManagerPjDeliverablesViewProps>
           reportId,
           status: 'rejected',
           managerFeedback: reason,
+        });
+
+        const pjEmp = employees.find(e => e.id === employeeId);
+        void logAuditEvent({
+          actor: activeEmployee,
+          module: 'pj',
+          action: 'recusar',
+          entityName: 'tarefa_pj',
+          entityId: taskId,
+          targetName: pjEmp?.name || 'Prestador PJ',
+          summary: `Solicitou ajuste em tarefa PJ${taskCode ? ` ${taskCode}` : ''} ("${taskDescription || 'Atividade'}") de ${pjEmp?.name || 'prestador PJ'}. Motivo: "${reason}".`,
+          metadata: {
+            ...(taskCode ? { codigoTarefa: taskCode } : {}),
+            parecer: reason,
+          },
         });
         if (reportId) {
           setLocalReports(prev =>
