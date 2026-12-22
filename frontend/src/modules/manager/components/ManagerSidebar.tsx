@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   CheckCircle2,
   FileText,
@@ -14,6 +14,7 @@ import {
   BarChart3,
   GraduationCap,
 } from 'lucide-react';
+import { useTheme } from '@/shared/context/ThemeContext';
 import logoPainel from '@/assets/logo-painel.png';
 import logoColaboradorLight from '@/assets/logo-colaborador-light.png';
 
@@ -68,6 +69,17 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
 }) => {
   const isLightTheme = theme === 'light';
   const [logoError, setLogoError] = useState(false);
+  const { branding } = useTheme();
+  const isCustomBrand = Boolean(branding?.isCustom);
+  const isPresetBrand = Boolean(branding?.isCustom && branding?.presetId);
+  const isCustomOnlyBrand = Boolean(branding?.isCustom && !branding?.presetId);
+  const brandAppName = 'Pontual';
+  const customLogoExpanded = branding?.faviconUrl || null;
+  const customLogoCollapsed = branding?.faviconUrl || null;
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [customLogoExpanded, customLogoCollapsed, isLightTheme]);
 
   const navItems: SidebarItem[] = [
     {
@@ -177,29 +189,64 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
                 aria-current={isActive ? 'page' : undefined}
                 className={`relative shrink-0 flex items-center justify-center h-10 w-11 sm:w-12 rounded-2xl transition-all duration-200 cursor-pointer ${
                   isActive
-                    ? isLightTheme
+                    ? isCustomBrand
+                      ? 'shadow-xs font-bold'
+                      : isLightTheme
                       ? 'bg-gradient-to-r from-[#96183C]/18 to-[#F89847]/18 text-[#96183C] shadow-xs'
                       : 'bg-gradient-to-r from-[#96183C]/35 to-[#F89847]/20 text-[#F89847] border border-[#F89847]/40 shadow-xs'
                     : isLightTheme
                     ? 'text-slate-500 hover:text-[#96183C] hover:bg-slate-100'
                     : 'text-slate-400 hover:text-white hover:bg-white/5'
                 }`}
+                style={
+                  isActive && isPresetBrand
+                    ? isLightTheme
+                      ? {
+                          background: 'linear-gradient(90deg, color-mix(in srgb, var(--brand-grad-mid) 18%, transparent), color-mix(in srgb, var(--brand-accent-text) 18%, transparent))',
+                          color: 'var(--brand-highlight)',
+                        }
+                      : {
+                          background: 'linear-gradient(90deg, color-mix(in srgb, var(--brand-grad-mid) 34%, transparent), color-mix(in srgb, var(--brand-accent-text) 20%, transparent))',
+                          color: 'var(--brand-accent-text)',
+                          border: '1px solid color-mix(in srgb, var(--brand-accent-text) 42%, transparent)',
+                        }
+                    : isActive && isCustomOnlyBrand
+                    ? { backgroundColor: 'var(--brand-primary)', color: 'var(--brand-on-primary)' }
+                    : undefined
+                }
               >
                 <div className="relative flex items-center justify-center">
                   <span className={`transition-transform duration-200 ${isActive ? 'scale-110' : ''}`}>
                     {item.icon}
                   </span>
                   {item.badge !== undefined && (
-                    <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 bg-[#96183C] text-white rounded-full text-[9px] font-black flex items-center justify-center shadow-xs">
+                    <span
+                      className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-black flex items-center justify-center shadow-xs"
+                      style={
+                        isPresetBrand
+                          ? { backgroundColor: 'var(--brand-primary)', color: 'var(--brand-on-primary)' }
+                          : isActive && isCustomOnlyBrand
+                          ? { backgroundColor: 'rgba(0,0,0,0.28)', color: 'var(--brand-on-primary)' }
+                          : { backgroundColor: 'var(--brand-primary)', color: 'var(--brand-on-primary)' }
+                      }
+                    >
                       {item.badge}
                     </span>
                   )}
                 </div>
-                {isActive && (
+                {isActive && !isCustomBrand && (
                   <span
                     className="absolute bottom-1 left-2.5 right-2.5 h-0.5 rounded-full"
                     style={{
                       background: 'linear-gradient(90deg, #96183C, #F89847)',
+                    }}
+                  />
+                )}
+                {isActive && isPresetBrand && (
+                  <span
+                    className="absolute bottom-1 left-2.5 right-2.5 h-0.5 rounded-full"
+                    style={{
+                      background: 'linear-gradient(90deg, var(--brand-grad-mid), var(--brand-accent-text))',
                     }}
                   />
                 )}
@@ -276,14 +323,16 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
         <div className="w-[60px] min-w-[60px] h-[70px] flex items-center justify-center flex-shrink-0">
           {!logoError ? (
             <img
-              src={isLightTheme ? logoColaboradorLight : logoPainel}
-              alt="Logo Pontual"
-              className={`w-10 h-10 object-contain select-none transition-transform ${isLightTheme ? 'scale-[1.6]' : 'scale-100'}`}
+              src={(isActuallyCollapsed ? customLogoCollapsed : customLogoExpanded) || (isLightTheme ? logoColaboradorLight : logoPainel)}
+              alt={`Logo ${brandAppName}`}
+              className={`w-10 h-10 object-contain select-none transition-transform ${
+                !(isActuallyCollapsed ? customLogoCollapsed : customLogoExpanded) && isLightTheme ? 'scale-[1.6]' : 'scale-100'
+              }`}
               onError={() => setLogoError(true)}
             />
           ) : (
             <div className="w-9 h-9 rounded-[10px] bg-gradient-to-br from-[#96183C] to-[#F89847] flex items-center justify-center text-white font-black text-base select-none">
-              P
+              {brandAppName.slice(0, 1).toUpperCase()}
             </div>
           )}
         </div>
@@ -293,8 +342,8 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
             isActuallyCollapsed ? 'opacity-0 -translate-x-2 pointer-events-none max-w-0' : 'opacity-100 translate-x-0'
           }`}
         >
-          <span className={`font-extrabold text-sm tracking-tight leading-tight ${isLightTheme ? 'text-slate-900' : 'text-white'}`}>
-            Pontual
+          <span className={`font-extrabold text-sm tracking-tight leading-tight truncate ${isLightTheme ? 'text-slate-900' : 'text-white'}`}>
+            {brandAppName}
           </span>
           <span className="text-[9px] font-bold text-[#F89847] uppercase tracking-wider">
             {currentUser?.isRh || currentUser?.roleType === 'rh' ? 'RH & ADMINISTRAÇÃO GERAL' : 'VISÃO DO GESTOR'}
@@ -316,21 +365,53 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
               aria-current={isActive ? 'page' : undefined}
               className={`group relative flex items-center h-12 rounded-xl text-left cursor-pointer transition-all duration-200 outline-none ${
                 isActive
-                  ? isLightTheme
+                  ? isPresetBrand
+                    ? isLightTheme
+                      ? 'font-bold'
+                      : 'text-white font-bold'
+                    : isCustomOnlyBrand
+                    ? 'font-bold shadow-sm'
+                    : isLightTheme
                     ? 'bg-gradient-to-r from-[#96183C]/30 via-[#96183C]/18 to-[#F89847]/22 text-[#96183C] font-bold'
                     : 'bg-gradient-to-r from-[#96183C]/30 via-[#96183C]/15 to-[#F89847]/12 text-white font-bold'
                   : isLightTheme
                   ? 'text-slate-600 hover:text-[#96183C] hover:bg-slate-100 font-semibold'
                   : 'text-slate-400 hover:text-white hover:bg-white/5 font-semibold'
               }`}
+              style={
+                isActive && isPresetBrand
+                  ? isLightTheme
+                    ? {
+                        background:
+                          'linear-gradient(90deg, color-mix(in srgb, var(--brand-grad-mid) 24%, transparent) 0%, color-mix(in srgb, var(--brand-grad-mid) 14%, transparent) 55%, color-mix(in srgb, var(--brand-accent-text) 20%, transparent) 100%)',
+                        color: 'var(--brand-highlight)',
+                      }
+                    : {
+                        background:
+                          'linear-gradient(90deg, color-mix(in srgb, var(--brand-grad-mid) 30%, transparent) 0%, color-mix(in srgb, var(--brand-grad-mid) 15%, transparent) 55%, color-mix(in srgb, var(--brand-accent-text) 16%, transparent) 100%)',
+                        color: '#FFFFFF',
+                      }
+                  : isActive && isCustomOnlyBrand
+                  ? { backgroundColor: 'var(--brand-primary)', color: 'var(--brand-on-primary)' }
+                  : undefined
+              }
             >
-              {/* Active left bar */}
-              {isActive && (
+              {/* Active left bar (tema padrão Pontual e Temas Prontos) */}
+              {isActive && !isCustomBrand && (
                 <span
                   className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full"
                   style={{
                     background: 'linear-gradient(180deg, #96183C, #F89847)',
                     boxShadow: '0 0 10px #F89847aa',
+                  }}
+                />
+              )}
+              {isActive && isPresetBrand && (
+                <span
+                  className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full"
+                  style={{
+                    background: 'linear-gradient(180deg, var(--brand-grad-mid), var(--brand-accent-text))',
+                    boxShadow: '0 0 10px color-mix(in srgb, var(--brand-accent-text) 65%, transparent)',
                   }}
                 />
               )}
@@ -340,11 +421,14 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
                 <span
                   className={`transition-all duration-200 group-hover:scale-110 ${
                     isActive
-                      ? 'text-[#F89847]'
+                      ? isCustomBrand
+                        ? ''
+                        : 'text-[#F89847]'
                       : isLightTheme
                       ? 'text-slate-500 group-hover:text-[#96183C]'
                       : 'text-slate-400 group-hover:text-white'
                   }`}
+                  style={isActive && isPresetBrand ? { color: 'var(--brand-accent-text)' } : undefined}
                 >
                   {item.icon}
                 </span>
@@ -352,9 +436,16 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
                 {/* Badge collapsed */}
                 {isActuallyCollapsed && item.badge !== undefined && (
                   <span
-                    className={`absolute top-2 right-2 min-w-[18px] h-[18px] px-1 bg-[#96183C] text-white rounded-full text-[10px] font-extrabold flex items-center justify-center border-2 shadow-sm ${
+                    className={`absolute top-2 right-2 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold flex items-center justify-center border-2 shadow-sm ${
                       isLightTheme ? 'border-white' : 'border-[#0F1117]'
                     }`}
+                    style={
+                      isPresetBrand
+                        ? { backgroundColor: 'var(--brand-primary)', color: 'var(--brand-on-primary)' }
+                        : isActive && isCustomOnlyBrand
+                        ? { backgroundColor: 'rgba(0,0,0,0.32)', color: 'var(--brand-on-primary)' }
+                        : { backgroundColor: 'var(--brand-primary)', color: 'var(--brand-on-primary)' }
+                    }
                   >
                     {item.badge}
                   </span>
@@ -372,7 +463,16 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
 
               {/* Badge expanded */}
               {!isActuallyCollapsed && item.badge !== undefined && (
-                <span className="mr-3 min-w-[20px] h-5 px-1.5 bg-[#96183C] text-white rounded-full text-[11px] font-extrabold flex items-center justify-center">
+                <span
+                  className="mr-3 min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-extrabold flex items-center justify-center"
+                  style={
+                    isPresetBrand
+                      ? { backgroundColor: 'var(--brand-primary)', color: 'var(--brand-on-primary)' }
+                      : isActive && isCustomOnlyBrand
+                      ? { backgroundColor: 'rgba(0,0,0,0.28)', color: 'var(--brand-on-primary)' }
+                      : { backgroundColor: 'var(--brand-primary)', color: 'var(--brand-on-primary)' }
+                  }
+                >
                   {item.badge}
                 </span>
               )}

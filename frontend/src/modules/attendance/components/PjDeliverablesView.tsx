@@ -663,7 +663,7 @@ export const PjDeliverablesView: React.FC<PjDeliverablesViewProps> = ({
                 <h1 className="text-2xl sm:text-3xl font-black tracking-tight leading-tight">
                   Painel Completo do{' '}
                   <span
-                    className={`inline-block bg-clip-text text-transparent ${
+                    className={`pj-title-gradient inline-block bg-clip-text text-transparent ${
                       isDark
                         ? 'bg-gradient-to-r from-[#F9DE97] via-[#F59242] to-[#9F243C]'
                         : 'bg-gradient-to-r from-[#640C1E] via-[#9F243C] to-[#F59242]'
@@ -906,7 +906,7 @@ export const PjDeliverablesView: React.FC<PjDeliverablesViewProps> = ({
                   isDark ? 'border-white/10' : 'border-slate-100'
                 }`}>
                   <div className="flex items-center gap-3">
-                    <div className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${
+                    <div className={`pj-accent-badge w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${
                       isDark ? 'bg-rose-950/40 text-[#f89847]' : 'bg-rose-50 text-[#96183c]'
                     }`}>
                       <Bell className="w-5 h-5" />
@@ -1384,7 +1384,7 @@ export const PjDeliverablesView: React.FC<PjDeliverablesViewProps> = ({
                 <h1 className="text-2xl sm:text-3xl font-black tracking-tight leading-tight">
                   Timesheet &{' '}
                   <span
-                    className={`inline-block bg-clip-text text-transparent ${
+                    className={`pj-title-gradient inline-block bg-clip-text text-transparent ${
                       isDark
                         ? 'bg-gradient-to-r from-[#F9DE97] via-[#F59242] to-[#9F243C]'
                         : 'bg-gradient-to-r from-[#640C1E] via-[#9F243C] to-[#F59242]'
@@ -1711,7 +1711,7 @@ export const PjDeliverablesView: React.FC<PjDeliverablesViewProps> = ({
           }`}>
             <div className="flex items-center justify-between pb-3 border-b border-white/10 shrink-0">
               <div className="flex items-center gap-2.5">
-                <div className={`w-10 h-10 rounded-2xl flex items-center justify-center ${
+                <div className={`pj-accent-badge w-10 h-10 rounded-2xl flex items-center justify-center ${
                   isDark ? 'bg-rose-950/40 text-[#f89847]' : 'bg-rose-50 text-[#96183c]'
                 }`}>
                   <Bell className="w-5 h-5" />

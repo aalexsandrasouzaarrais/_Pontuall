@@ -33,6 +33,7 @@ import {
   getTodayDateString,
   matchesDateSearchQuery,
 } from '@/shared/utils/dateUtils';
+import { useTheme } from '@/shared/context/ThemeContext';
 import {
   formatOvertimeDestinationLabel,
   formatOvertimeDestinationShort,
@@ -85,6 +86,7 @@ export const ManagerDashboardView: React.FC<ManagerDashboardViewProps> = ({
   isDark,
   onNavigateTab,
 }) => {
+  const { branding } = useTheme();
   const [filters, setFilters] = useState<DashboardFilters>(() => createDefaultFilters());
   const [subView, setSubView] = useState<DashboardSubView>('absences');
   const [drilldownSearch, setDrilldownSearch] = useState('');
@@ -459,7 +461,18 @@ export const ManagerDashboardView: React.FC<ManagerDashboardViewProps> = ({
               </button>
             ),
           },
-        ].map((kpi, idx) => (
+        ].map((kpi, idx) => {
+          const customDotPalette = branding?.isCustom
+            ? [
+                branding.cssVariablesLight['--brand-primary'],
+                branding.cssVariablesLight['--brand-accent'],
+                branding.cssVariablesLight['--brand-secondary'],
+                branding.cssVariablesLight['--brand-primary'],
+                branding.cssVariablesLight['--brand-accent'],
+              ]
+            : null;
+          const resolvedDotColor = customDotPalette?.[idx] || kpi.dotColor;
+          return (
           <div
             key={idx}
             className={`p-4 sm:p-5 rounded-2xl border space-y-2 transition-transform hover:-translate-y-0.5 ${
@@ -479,8 +492,8 @@ export const ManagerDashboardView: React.FC<ManagerDashboardViewProps> = ({
               <span
                 className="w-2.5 h-2.5 rounded-full shrink-0"
                 style={{
-                  backgroundColor: kpi.dotColor,
-                  boxShadow: `0 0 8px ${kpi.dotColor}`,
+                  backgroundColor: resolvedDotColor,
+                  boxShadow: `0 0 8px ${resolvedDotColor}`,
                 }}
               />
             </div>
@@ -496,7 +509,8 @@ export const ManagerDashboardView: React.FC<ManagerDashboardViewProps> = ({
             </div>
             <div className="pt-0.5">{kpi.delta}</div>
           </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Faixa de Alertas Proativos */}

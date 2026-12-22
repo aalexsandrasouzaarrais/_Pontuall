@@ -1098,7 +1098,8 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
 
               {/* Top Header & Days Bar with Employee Calendar Gradient Style */}
               <div
-                className="p-5 sm:p-6 pb-5 rounded-t-[32px] transition-all duration-300"
+                data-calendar-header={!isDark ? 'light-gradient' : undefined}
+                className={`p-5 sm:p-6 pb-5 rounded-t-[32px] transition-all duration-300 ${!isDark ? 'calendar-header-gradient' : ''}`}
                 style={
                   isDark
                     ? { background: '#15181e' }
@@ -1559,7 +1560,8 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
             <div className="flex flex-col">
               {/* Header do Mês com estilo degradê */}
               <div
-                className="p-5 sm:p-6 pb-4 sm:pb-5 transition-all duration-300 rounded-3xl mb-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                data-calendar-header={!isDark ? 'light-gradient' : undefined}
+                className={`p-5 sm:p-6 pb-4 sm:pb-5 transition-all duration-300 rounded-3xl mb-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${!isDark ? 'calendar-header-gradient' : ''}`}
                 style={
                   isDark
                     ? { background: '#15181e' }
@@ -1755,7 +1757,8 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
             <div className="flex flex-col">
               {/* Header do Dia com estilo degradê */}
               <div
-                className="p-5 sm:p-6 pb-4 sm:pb-5 transition-all duration-300 rounded-3xl mb-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                data-calendar-header={!isDark ? 'light-gradient' : undefined}
+                className={`p-5 sm:p-6 pb-4 sm:pb-5 transition-all duration-300 rounded-3xl mb-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${!isDark ? 'calendar-header-gradient' : ''}`}
                 style={
                   isDark
                     ? { background: '#15181e' }

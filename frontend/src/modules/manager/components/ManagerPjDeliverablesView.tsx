@@ -537,7 +537,7 @@ export const ManagerPjDeliverablesView: React.FC<ManagerPjDeliverablesViewProps>
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight leading-tight">
               Timesheet, Entregas &{' '}
               <span
-                className={`bg-clip-text text-transparent ${
+                className={`pj-title-gradient bg-clip-text text-transparent ${
                   isDark
                     ? 'bg-gradient-to-r from-[#F9DE97] via-[#F59242] to-[#9F243C]'
                     : 'bg-gradient-to-r from-[#640C1E] via-[#9F243C] to-[#F59242]'
