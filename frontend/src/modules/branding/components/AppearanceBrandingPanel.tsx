@@ -13,11 +13,14 @@ import {
   Image as ImageIcon,
   Loader2,
   Lock,
+  Users,
+  Building2,
 } from 'lucide-react';
 import { Employee } from '@/types';
 import { useTheme } from '@/shared/context/ThemeContext';
 import {
   BrandFontId,
+  BrandingSource,
   BrandPalette,
   CompanyBrandingConfig,
 } from '@/modules/branding/types/branding';
@@ -27,6 +30,7 @@ import {
   DEFAULT_PONTUAL_BRANDING,
   DEFAULT_PONTUAL_PALETTE,
   canEditCompanyBranding,
+  canEditTeamBranding,
   getFontOption,
   isDefaultPontualBranding,
   isValidHexColor,
@@ -37,13 +41,23 @@ import {
 import {
   processBrandImageUpload,
   saveCompanyBrandingSupabase,
+  saveTeamBrandingSupabase,
 } from '@/modules/branding/services/brandingService';
 
 interface AppearanceBrandingPanelProps {
   currentUser: Employee;
   initialConfig: CompanyBrandingConfig;
+  brandingSource?: BrandingSource;
+  teamBranding?: CompanyBrandingConfig | null;
+  teamMemberCount?: number;
   onPreviewConfig: (config: CompanyBrandingConfig) => void;
   onSavedConfig: (config: CompanyBrandingConfig, warning?: string) => void;
+  onSavedTeamConfig?: (
+    config: CompanyBrandingConfig,
+    options: { overwriteOverrides: boolean; overridesCleared?: number; warning?: string }
+  ) => void;
+  onUseTeamConfig?: () => Promise<void>;
+  onResetTeamConfig?: () => Promise<void>;
   onResetConfig: () => Promise<void>;
 }
 
@@ -82,13 +96,20 @@ function extractHexMap(palette: BrandPalette): Record<EditablePaletteKey, string
 export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = ({
   currentUser,
   initialConfig,
+  brandingSource = 'default',
+  teamBranding = null,
+  teamMemberCount = 0,
   onPreviewConfig,
   onSavedConfig,
+  onSavedTeamConfig,
+  onUseTeamConfig,
+  onResetTeamConfig,
   onResetConfig,
 }) => {
   const { theme, setTheme } = useTheme();
   const isDark = theme === 'dark';
   const canEditBrand = canEditCompanyBranding(currentUser);
+  const canManageTeamBrand = canEditTeamBranding(currentUser);
 
   const [subTab, setSubTab] = useState<'presets' | 'custom'>('presets');
   const [draft, setDraft] = useState<CompanyBrandingConfig>(() =>
@@ -98,8 +119,14 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
     extractHexMap(sanitizeBrandingConfig(initialConfig, currentUser.id).palette)
   );
   const [isSaving, setIsSaving] = useState(false);
+  const [isSavingTeam, setIsSavingTeam] = useState(false);
+  const [isApplyingTeamFallback, setIsApplyingTeamFallback] = useState(false);
+  const [isResettingTeam, setIsResettingTeam] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
+  const [showTeamApplyConfirm, setShowTeamApplyConfirm] = useState(false);
+  const [showTeamResetConfirm, setShowTeamResetConfirm] = useState(false);
+  const [overwriteTeamOverrides, setOverwriteTeamOverrides] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isUploadingIcon, setIsUploadingIcon] = useState(false);
@@ -250,6 +277,73 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
     }
   };
 
+  const handleConfirmApplyToTeam = async () => {
+    if (!canManageTeamBrand) return;
+    setIsSavingTeam(true);
+    setSaveError(null);
+    try {
+      const targetCompanyId = currentUser.companyId || null;
+      const result = await saveTeamBrandingSupabase({
+        companyId: targetCompanyId,
+        updatedByUserId: currentUser.id,
+        overwriteIndividualOverrides: overwriteTeamOverrides,
+        config: {
+          ...draft,
+          appName: 'Pontual',
+          logoLightUrl: null,
+          logoDarkUrl: null,
+        },
+      });
+      if (!result.ok) {
+        setSaveError(result.warning || 'Erro ao aplicar o tema para a equipe.');
+        return;
+      }
+      onSavedTeamConfig?.(result.config, {
+        overwriteOverrides: overwriteTeamOverrides,
+        overridesCleared: result.overridesCleared,
+        warning: result.warning,
+      });
+      setOverwriteTeamOverrides(false);
+      setShowTeamApplyConfirm(false);
+    } finally {
+      setIsSavingTeam(false);
+    }
+  };
+
+  const handleUseTeamBranding = async () => {
+    if (!onUseTeamConfig) return;
+    setIsApplyingTeamFallback(true);
+    setSaveError(null);
+    try {
+      await onUseTeamConfig();
+    } catch {
+      setSaveError('Não foi possível voltar ao tema da empresa agora.');
+    } finally {
+      setIsApplyingTeamFallback(false);
+    }
+  };
+
+  const handleConfirmResetTeam = async () => {
+    if (!onResetTeamConfig) return;
+    setIsResettingTeam(true);
+    setSaveError(null);
+    try {
+      await onResetTeamConfig();
+      setShowTeamResetConfirm(false);
+    } catch {
+      setSaveError('Não foi possível remover o tema da empresa agora.');
+    } finally {
+      setIsResettingTeam(false);
+    }
+  };
+
+  const sourceBadgeLabel =
+    brandingSource === 'individual'
+      ? 'Tema individual'
+      : brandingSource === 'company'
+        ? 'Tema da empresa'
+        : 'Padrão Pontual';
+
   const previewBg = isDark
     ? draft.palette.darkBackground || '#0B0B0E'
     : draft.palette.surface || '#FFFFFF';
@@ -263,7 +357,7 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
         }`}
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Palette className="w-4 h-4" style={{ color: activePrimary }} />
             <span
               className={`text-[11px] font-black uppercase tracking-[0.14em] ${
@@ -272,23 +366,61 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
             >
               APARÊNCIA E TEMA
             </span>
-          </div>
-
-          {canEditBrand && (
-            <button
-              type="button"
-              onClick={() => setShowResetConfirm(true)}
-              disabled={isResetting || isAlreadyDefault}
-              className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                isDark
-                  ? 'text-slate-300 hover:text-white hover:bg-white/10'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/70'
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                brandingSource === 'company'
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-500'
+                  : brandingSource === 'individual'
+                    ? isDark
+                      ? 'border-white/15 bg-white/10 text-slate-200'
+                      : 'border-slate-300 bg-slate-100 text-slate-700'
+                    : isDark
+                      ? 'border-white/10 bg-white/5 text-slate-400'
+                      : 'border-slate-200 bg-slate-50 text-slate-500'
               }`}
             >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Restaurar padrão Pontual</span>
-            </button>
-          )}
+              {brandingSource === 'company' && <Building2 className="w-2.5 h-2.5" />}
+              <span>{sourceBadgeLabel}</span>
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {brandingSource === 'individual' && teamBranding && onUseTeamConfig && (
+              <button
+                type="button"
+                onClick={handleUseTeamBranding}
+                disabled={isApplyingTeamFallback}
+                className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg border transition-all cursor-pointer disabled:opacity-40 ${
+                  isDark
+                    ? 'border-white/10 bg-white/5 text-slate-200 hover:bg-white/10'
+                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                {isApplyingTeamFallback ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Building2 className="w-3.5 h-3.5" />
+                )}
+                <span>Usar tema da empresa</span>
+              </button>
+            )}
+
+            {canEditBrand && (
+              <button
+                type="button"
+                onClick={() => setShowResetConfirm(true)}
+                disabled={isResetting || (isAlreadyDefault && brandingSource === 'default')}
+                className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                  isDark
+                    ? 'text-slate-300 hover:text-white hover:bg-white/10'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/70'
+                }`}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Restaurar padrão Pontual</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Seletor de Modo Claro / Escuro (Segmented Control Pill) */}
@@ -746,29 +878,204 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
               </div>
             )}
 
-            {/* Botão Salvar Personalização */}
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={handleSaveBranding}
-                disabled={isSaving}
-                className="px-4 py-2.5 rounded-xl text-xs font-bold shadow-md inline-flex items-center gap-2 transition-all hover:opacity-95 active:scale-95 disabled:opacity-50 cursor-pointer"
-                style={{
-                  backgroundColor: activePrimary,
-                  color: activeOnPrimary,
-                }}
-              >
-                {isSaving ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Save className="w-4 h-4" />
+            {/* Botões Salvar Personalização (Individual e Equipe para RH) */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+              <div className="flex flex-wrap items-center gap-2">
+                {canManageTeamBrand && teamBranding && onResetTeamConfig && (
+                  <button
+                    type="button"
+                    onClick={() => setShowTeamResetConfirm(true)}
+                    disabled={isResettingTeam}
+                    className={`px-3 py-2 rounded-xl text-[11px] font-bold border inline-flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50 ${
+                      isDark
+                        ? 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                        : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Remover tema da empresa</span>
+                  </button>
                 )}
-                <span>{isSaving ? 'Salvando...' : 'Salvar Personalização'}</span>
-              </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 ml-auto">
+                {canManageTeamBrand && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOverwriteTeamOverrides(false);
+                      setShowTeamApplyConfirm(true);
+                    }}
+                    disabled={isSaving || isSavingTeam}
+                    className={`px-4 py-2.5 rounded-xl text-xs font-bold border inline-flex items-center gap-2 transition-all hover:opacity-95 active:scale-95 disabled:opacity-50 cursor-pointer ${
+                      isDark
+                        ? 'border-white/15 bg-white/10 text-white hover:bg-white/15'
+                        : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Users className="w-4 h-4" />
+                    <span>Aplicar para toda a equipe</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleSaveBranding}
+                  disabled={isSaving || isSavingTeam}
+                  className="px-4 py-2.5 rounded-xl text-xs font-bold shadow-md inline-flex items-center gap-2 transition-all hover:opacity-95 active:scale-95 disabled:opacity-50 cursor-pointer"
+                  style={{
+                    backgroundColor: activePrimary,
+                    color: activeOnPrimary,
+                  }}
+                >
+                  {isSaving ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Save className="w-4 h-4" />
+                  )}
+                  <span>
+                    {isSaving
+                      ? 'Salvando...'
+                      : canManageTeamBrand
+                        ? 'Salvar só para mim'
+                        : 'Salvar Personalização'}
+                  </span>
+                </button>
+              </div>
             </div>
+
+            {canManageTeamBrand && (
+              <p className={`text-[11px] leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                Ao aplicar para toda a equipe, o tema se torna o padrão da sua empresa. Cada colaborador continua livre para personalizar o próprio tema individualmente quando quiser.
+              </p>
+            )}
           </>
         )}
       </div>
+
+      {/* Modal de Confirmação para Aplicar Tema na Equipe Inteira (RH) */}
+      {showTeamApplyConfirm && (
+        <div className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+          <div
+            className={`w-full max-w-md rounded-2xl border p-5 space-y-4 shadow-2xl ${
+              isDark ? 'bg-[#12141c] border-white/15 text-white' : 'bg-white border-slate-200 text-slate-900'
+            }`}
+          >
+            <div className="flex items-start gap-3">
+              <div
+                className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                style={{ backgroundColor: `${activePrimary}22`, color: activePrimary }}
+              >
+                <Users className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h4 className="text-sm font-black">Aplicar tema para toda a equipe?</h4>
+                <p className={`text-xs leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                  Este tema será definido como padrão oficial da sua empresa
+                  {teamMemberCount > 0 ? ` (${teamMemberCount} colaborador(es))` : ''} e aplicado ao seu perfil de RH.
+                  Qualquer pessoa continua livre para escolher o próprio tema individualmente depois.
+                </p>
+              </div>
+            </div>
+
+            <label
+              className={`flex items-start gap-2.5 p-3 rounded-xl border text-xs cursor-pointer ${
+                isDark ? 'border-white/10 bg-white/5 text-slate-200' : 'border-slate-200 bg-slate-50 text-slate-700'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={overwriteTeamOverrides}
+                onChange={(e) => setOverwriteTeamOverrides(e.target.checked)}
+                className="mt-0.5 rounded w-4 h-4 cursor-pointer"
+              />
+              <span>
+                Substituir também o tema individual de quem já personalizou anteriormente
+              </span>
+            </label>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isSavingTeam}
+                onClick={() => setShowTeamApplyConfirm(false)}
+                className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+                  isDark
+                    ? 'bg-white/10 hover:bg-white/15 text-white'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                }`}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isSavingTeam}
+                onClick={handleConfirmApplyToTeam}
+                className="px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                style={{ backgroundColor: activePrimary, color: activeOnPrimary }}
+              >
+                {isSavingTeam ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Users className="w-3.5 h-3.5" />
+                )}
+                <span>{isSavingTeam ? 'Aplicando...' : 'Aplicar para a equipe'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Confirmação para Remover Tema da Empresa (RH) */}
+      {showTeamResetConfirm && (
+        <div className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+          <div
+            className={`w-full max-w-md rounded-2xl border p-5 space-y-4 shadow-2xl ${
+              isDark ? 'bg-[#12141c] border-white/15 text-white' : 'bg-white border-slate-200 text-slate-900'
+            }`}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0">
+                <Building2 className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h4 className="text-sm font-black">Remover tema padrão da empresa?</h4>
+                <p className={`text-xs leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                  Quem estava herdando o tema da empresa voltará ao padrão original da Pontual. Os temas individuais salvos por cada colaborador serão preservados.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isResettingTeam}
+                onClick={() => setShowTeamResetConfirm(false)}
+                className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+                  isDark
+                    ? 'bg-white/10 hover:bg-white/15 text-white'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                }`}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isResettingTeam}
+                onClick={handleConfirmResetTeam}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-[#9F243C] hover:bg-[#821b2f] text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {isResettingTeam ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RotateCcw className="w-3.5 h-3.5" />
+                )}
+                <span>Confirmar remoção</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal de Confirmação para Restaurar Padrão Pontual */}
       {showResetConfirm && (

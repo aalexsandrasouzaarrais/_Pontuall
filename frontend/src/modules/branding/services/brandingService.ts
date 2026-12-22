@@ -1,14 +1,16 @@
 import { supabase } from '@/shared/services/supabase';
 import { safeStorage } from '@/shared/utils/safeStorage';
 import { validateUploadFile, validateUploadMagicBytes } from '@/shared/utils/security';
-import { CompanyBrandingConfig } from '../types/branding';
+import { BrandingSource, CompanyBrandingConfig } from '../types/branding';
 import {
   DEFAULT_PONTUAL_BRANDING,
+  resolveEffectiveBranding,
   sanitizeBrandingConfig,
 } from '../domain/brandingDomain';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BRANDING_TABLE = 'TAB_Colaborador_Branding';
+const TEAM_BRANDING_TABLE = 'TAB_Empresa_Branding';
 const LAST_USER_KEY = 'pontual_last_branding_user';
 
 function isValidUuid(value?: string | null): value is string {
@@ -18,6 +20,46 @@ function isValidUuid(value?: string | null): value is string {
 export function getBrandingStorageKey(userId?: string | null): string {
   const clean = String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_');
   return `pontual_branding_user_${clean}`;
+}
+
+export function getTeamBrandingStorageKey(companyId?: string | null): string {
+  const clean = String(companyId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_');
+  return `pontual_branding_company_${clean}`;
+}
+
+export function loadCachedTeamBranding(companyId?: string | null): CompanyBrandingConfig | null {
+  if (!companyId) return null;
+  try {
+    const raw = safeStorage.getItem(getTeamBrandingStorageKey(companyId));
+    if (!raw) return null;
+    return sanitizeBrandingConfig(JSON.parse(raw), companyId);
+  } catch {
+    return null;
+  }
+}
+
+export function saveCachedTeamBranding(
+  companyId: string | null | undefined,
+  config: CompanyBrandingConfig
+): void {
+  if (!companyId) return;
+  try {
+    safeStorage.setItem(
+      getTeamBrandingStorageKey(companyId),
+      JSON.stringify(sanitizeBrandingConfig(config, companyId))
+    );
+  } catch {
+    // Ignora falhas de quota do storage
+  }
+}
+
+export function clearCachedTeamBranding(companyId?: string | null): void {
+  if (!companyId) return;
+  try {
+    safeStorage.removeItem(getTeamBrandingStorageKey(companyId));
+  } catch {
+    // Ignora falhas de storage
+  }
 }
 
 export function loadCachedCompanyBranding(userId?: string | null): CompanyBrandingConfig | null {
@@ -207,6 +249,197 @@ export async function resetCompanyBrandingSupabase(
   } catch {
     return { ok: true, persistedToDb: false, config: defaultConfig };
   }
+}
+
+export async function fetchTeamBrandingSupabase(
+  companyId?: string | null
+): Promise<CompanyBrandingConfig | null> {
+  const cached = loadCachedTeamBranding(companyId);
+  if (!isValidUuid(companyId)) {
+    return cached;
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from(TEAM_BRANDING_TABLE)
+      .select(
+        'Idf_Empresa, Nme_App_Custom, Cod_Tema_Preset, Des_Paleta_Json, Des_Logo_Claro_Url, Des_Logo_Escuro_Url, Des_Favicon_Url, Nme_Fonte, Dta_Atualizacao'
+      )
+      .eq('Idf_Empresa', companyId)
+      .maybeSingle();
+
+    if (error) {
+      return cached;
+    }
+
+    if (!data) {
+      clearCachedTeamBranding(companyId);
+      return null;
+    }
+
+    const mapped = mapDbRowToBranding(data, companyId);
+    saveCachedTeamBranding(companyId, mapped);
+    return mapped;
+  } catch {
+    return cached;
+  }
+}
+
+export async function saveTeamBrandingSupabase(params: {
+  companyId?: string | null;
+  updatedByUserId?: string | null;
+  config: CompanyBrandingConfig;
+  overwriteIndividualOverrides?: boolean;
+}): Promise<{
+  ok: boolean;
+  persistedToDb: boolean;
+  config: CompanyBrandingConfig;
+  overridesCleared?: number;
+  warning?: string;
+}> {
+  const { companyId, updatedByUserId, overwriteIndividualOverrides = false } = params;
+  const sanitized = sanitizeBrandingConfig(params.config, companyId || undefined);
+  const nowIso = new Date().toISOString();
+  const withTimestamp: CompanyBrandingConfig = { ...sanitized, updatedAt: nowIso };
+
+  saveCachedTeamBranding(companyId, withTimestamp);
+  // Limpa o override local do próprio RH para que ele herde imediatamente o tema da equipe
+  if (updatedByUserId) {
+    clearCachedCompanyBranding(updatedByUserId);
+  }
+
+  if (!isValidUuid(companyId)) {
+    return {
+      ok: true,
+      persistedToDb: false,
+      config: withTimestamp,
+      warning:
+        'Empresa local/demo sem UUID válido. Tema salvo apenas neste navegador para visualização.',
+    };
+  }
+
+  try {
+    const { error } = await supabase.from(TEAM_BRANDING_TABLE).upsert(
+      {
+        Idf_Empresa: companyId,
+        Nme_App_Custom: withTimestamp.appName,
+        Cod_Tema_Preset: withTimestamp.presetId,
+        Des_Paleta_Json: withTimestamp.palette,
+        Des_Logo_Claro_Url: withTimestamp.logoLightUrl,
+        Des_Logo_Escuro_Url: withTimestamp.logoDarkUrl,
+        Des_Favicon_Url: withTimestamp.faviconUrl,
+        Nme_Fonte: withTimestamp.fontFamily,
+        Idf_Atualizado_Por: isValidUuid(updatedByUserId) ? updatedByUserId : null,
+        Dta_Atualizacao: nowIso,
+      },
+      { onConflict: 'Idf_Empresa' }
+    );
+
+    if (error) {
+      console.warn('[branding] Falha ao salvar tema da empresa no Supabase:', error.message);
+      return {
+        ok: true,
+        persistedToDb: false,
+        config: withTimestamp,
+        warning:
+          'Salvo neste navegador. Para aplicar para toda a equipe em todos os dispositivos, execute o SQL 18_empresa_branding.sql no Supabase.',
+      };
+    }
+
+    let overridesCleared = 0;
+
+    if (overwriteIndividualOverrides) {
+      const { data: teamRows, error: teamErr } = await supabase
+        .from('TAB_Colaborador')
+        .select('Idf_Colaborador')
+        .eq('Idf_Empresa', companyId);
+
+      if (!teamErr && Array.isArray(teamRows) && teamRows.length > 0) {
+        const ids = teamRows
+          .map((row: any) => row?.Idf_Colaborador)
+          .filter((id: unknown): id is string => isValidUuid(id as string));
+
+        if (ids.length > 0) {
+          const { error: delErr } = await supabase
+            .from(BRANDING_TABLE)
+            .delete()
+            .in('Idf_Colaborador', ids);
+          if (!delErr) {
+            overridesCleared = ids.length;
+          }
+        }
+      }
+    } else if (isValidUuid(updatedByUserId)) {
+      // Remove apenas o override do próprio RH para que ele já visualize exatamente o tema da equipe
+      await supabase
+        .from(BRANDING_TABLE)
+        .delete()
+        .eq('Idf_Colaborador', updatedByUserId);
+    }
+
+    return {
+      ok: true,
+      persistedToDb: true,
+      config: withTimestamp,
+      overridesCleared,
+    };
+  } catch {
+    return {
+      ok: true,
+      persistedToDb: false,
+      config: withTimestamp,
+      warning: 'Tema da equipe salvo localmente. Não foi possível sincronizar com o banco agora.',
+    };
+  }
+}
+
+export async function resetTeamBrandingSupabase(
+  companyId?: string | null
+): Promise<{ ok: boolean; persistedToDb: boolean }> {
+  clearCachedTeamBranding(companyId);
+
+  if (!isValidUuid(companyId)) {
+    return { ok: true, persistedToDb: false };
+  }
+
+  try {
+    const { error } = await supabase
+      .from(TEAM_BRANDING_TABLE)
+      .delete()
+      .eq('Idf_Empresa', companyId);
+
+    return { ok: true, persistedToDb: !error };
+  } catch {
+    return { ok: true, persistedToDb: false };
+  }
+}
+
+export async function resolveUserBrandingSupabase(params: {
+  userId?: string | null;
+  companyId?: string | null;
+}): Promise<{
+  config: CompanyBrandingConfig;
+  source: BrandingSource;
+  individual: CompanyBrandingConfig | null;
+  company: CompanyBrandingConfig | null;
+}> {
+  const [individual, company] = await Promise.all([
+    fetchCompanyBrandingSupabase(params.userId),
+    params.companyId ? fetchTeamBrandingSupabase(params.companyId) : Promise.resolve(null),
+  ]);
+
+  const effective = resolveEffectiveBranding({
+    individual,
+    company,
+    userId: params.userId || undefined,
+  });
+
+  return {
+    config: effective.config,
+    source: effective.source,
+    individual,
+    company,
+  };
 }
 
 /**
