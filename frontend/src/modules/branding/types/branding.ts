@@ -6,6 +6,8 @@ export type BrandFontId =
   | 'Roboto'
   | 'Merriweather';
 
+export type BrandingSource = 'individual' | 'company' | 'default';
+
 export interface BrandPalette {
   primary: string;
   secondary: string;

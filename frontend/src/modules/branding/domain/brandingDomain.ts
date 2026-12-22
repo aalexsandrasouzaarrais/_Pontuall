@@ -2,6 +2,7 @@ import {
   BrandFontId,
   BrandFontOption,
   BrandPalette,
+  BrandingSource,
   BrandThemePreset,
   CompanyBrandingConfig,
   ContrastEvaluation,
@@ -631,4 +632,46 @@ export function canEditCompanyBranding(
 ): boolean {
   // Personalização visual individual liberada para todos os perfis (RH, Gestor, Colaborador, PJ, etc.)
   return Boolean(user);
+}
+
+/**
+ * Define se o usuário pode aplicar/alterar o tema padrão da equipe inteira da empresa.
+ * Restrito ao perfil RH ou Gestor Master.
+ */
+export function canEditTeamBranding(
+  user?: { id?: string; companyId?: string; isRh?: boolean; roleType?: string; isMasterManager?: boolean } | null
+): boolean {
+  if (!user) return false;
+  return Boolean(user.isRh || user.roleType === 'rh' || user.isMasterManager);
+}
+
+/**
+ * Resolve o tema efetivo do usuário respeitando a precedência:
+ * 1) Preferência individual (TAB_Colaborador_Branding)
+ * 2) Tema da empresa definido pelo RH (TAB_Empresa_Branding)
+ * 3) Tema padrão original da Pontual
+ */
+export function resolveEffectiveBranding(params: {
+  individual?: CompanyBrandingConfig | null;
+  company?: CompanyBrandingConfig | null;
+  userId?: string;
+}): { config: CompanyBrandingConfig; source: BrandingSource } {
+  if (params.individual) {
+    return {
+      config: sanitizeBrandingConfig(params.individual, params.userId),
+      source: 'individual',
+    };
+  }
+
+  if (params.company) {
+    return {
+      config: sanitizeBrandingConfig(params.company, params.userId || params.company.companyId),
+      source: 'company',
+    };
+  }
+
+  return {
+    config: sanitizeBrandingConfig(DEFAULT_PONTUAL_BRANDING, params.userId),
+    source: 'default',
+  };
 }

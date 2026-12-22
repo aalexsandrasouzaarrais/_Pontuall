@@ -159,18 +159,22 @@ import {
 } from 'lucide-react';
 import { ThemeProvider, useTheme, type BrandRuntimeState } from '@/shared/context/ThemeContext';
 import { AppearanceBrandingPanel } from '@/modules/branding/components/AppearanceBrandingPanel';
-import { type CompanyBrandingConfig } from '@/modules/branding/types/branding';
+import { type BrandingSource, type CompanyBrandingConfig } from '@/modules/branding/types/branding';
 import {
   DEFAULT_PONTUAL_BRANDING,
   buildBrandingCssVariables,
   getFontOption,
   isDefaultPontualBranding,
+  resolveEffectiveBranding,
   sanitizeBrandingConfig,
 } from '@/modules/branding/domain/brandingDomain';
 import {
-  fetchCompanyBrandingSupabase,
   loadCachedCompanyBranding,
+  loadCachedTeamBranding,
   resetCompanyBrandingSupabase,
+  resetTeamBrandingSupabase,
+  resolveUserBrandingSupabase,
+  saveCompanyBrandingSupabase,
 } from '@/modules/branding/services/brandingService';
 import { showPolishedToast, PolishedToaster, type RimVariant } from '@/components/ui/halo-toast';
 import { safeStorage } from '@/shared/utils/safeStorage';
@@ -383,39 +387,63 @@ function AppContent() {
     };
   });
   const [shifts, setShifts] = useState<Shift[]>([]);
-  const [companyBranding, setCompanyBranding] = useState<CompanyBrandingConfig>(() =>
-    loadCachedCompanyBranding(activeEmployee?.id) || { ...DEFAULT_PONTUAL_BRANDING }
+  const [companyBranding, setCompanyBranding] = useState<CompanyBrandingConfig>(() => {
+    const effective = resolveEffectiveBranding({
+      individual: loadCachedCompanyBranding(activeEmployee?.id),
+      company: loadCachedTeamBranding(activeEmployee?.companyId),
+      userId: activeEmployee?.id,
+    });
+    return effective.config;
+  });
+  const [teamBranding, setTeamBranding] = useState<CompanyBrandingConfig | null>(() =>
+    loadCachedTeamBranding(activeEmployee?.companyId)
   );
+  const [brandingSource, setBrandingSource] = useState<BrandingSource>(() => {
+    const effective = resolveEffectiveBranding({
+      individual: loadCachedCompanyBranding(activeEmployee?.id),
+      company: loadCachedTeamBranding(activeEmployee?.companyId),
+      userId: activeEmployee?.id,
+    });
+    return effective.source;
+  });
 
-  // Sincronização White Label individual por perfil (cache imediato anti-FOUC + banco de dados)
+  // Sincronização White Label (Individual > Tema da Empresa/RH > Padrão Pontual)
   useEffect(() => {
     if (!isAuthenticated || !activeEmployee?.id) {
       clearBranding();
+      setTeamBranding(null);
+      setBrandingSource('default');
       return;
     }
 
     const userId = activeEmployee.id;
-    const cached = loadCachedCompanyBranding(userId);
-    if (cached) {
-      setCompanyBranding(cached);
-      setBranding(toBrandRuntimeState(cached));
-    } else {
-      const fallback = sanitizeBrandingConfig(DEFAULT_PONTUAL_BRANDING, userId);
-      setCompanyBranding(fallback);
-      setBranding(toBrandRuntimeState(fallback));
-    }
+    const companyId = activeEmployee.companyId || null;
+    const cachedIndividual = loadCachedCompanyBranding(userId);
+    const cachedCompany = companyId ? loadCachedTeamBranding(companyId) : null;
+    const initialEffective = resolveEffectiveBranding({
+      individual: cachedIndividual,
+      company: cachedCompany,
+      userId,
+    });
+
+    setTeamBranding(cachedCompany);
+    setCompanyBranding(initialEffective.config);
+    setBrandingSource(initialEffective.source);
+    setBranding(toBrandRuntimeState(initialEffective.config));
 
     let cancelled = false;
-    fetchCompanyBrandingSupabase(userId).then((remote) => {
-      if (cancelled || !remote) return;
-      setCompanyBranding(remote);
-      setBranding(toBrandRuntimeState(remote));
+    resolveUserBrandingSupabase({ userId, companyId }).then((remote) => {
+      if (cancelled) return;
+      setTeamBranding(remote.company);
+      setCompanyBranding(remote.config);
+      setBrandingSource(remote.source);
+      setBranding(toBrandRuntimeState(remote.config));
     });
 
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated, activeEmployee?.id, setBranding, clearBranding]);
+  }, [isAuthenticated, activeEmployee?.id, activeEmployee?.companyId, setBranding, clearBranding]);
 
   const customHeaderLogo = !isDark
     ? branding?.logoLightUrl || branding?.logoDarkUrl || null
@@ -3595,28 +3623,94 @@ function AppContent() {
           <AppearanceBrandingPanel
             currentUser={activeEmployee}
             initialConfig={companyBranding}
+            brandingSource={brandingSource}
+            teamBranding={teamBranding}
+            teamMemberCount={employees.length}
             onPreviewConfig={(previewCfg) => {
               setBranding(toBrandRuntimeState(previewCfg));
             }}
             onSavedConfig={(savedCfg, warning) => {
               setCompanyBranding(savedCfg);
+              setBrandingSource('individual');
               setBranding(toBrandRuntimeState(savedCfg));
               showPolishedToast({
                 title: 'Personalização salva com sucesso!',
                 description:
                   warning ||
-                  `Identidade visual "${savedCfg.appName || 'Pontual'}" aplicada ao seu perfil.`,
+                  'Identidade visual aplicada somente ao seu perfil individual.',
                 rimVariant: warning ? 'default' : 'success',
+              });
+            }}
+            onSavedTeamConfig={(savedTeamCfg, options) => {
+              setTeamBranding(savedTeamCfg);
+              setCompanyBranding(savedTeamCfg);
+              setBrandingSource('company');
+              setBranding(toBrandRuntimeState(savedTeamCfg));
+              showPolishedToast({
+                title: 'Tema aplicado para toda a equipe!',
+                description:
+                  options.warning ||
+                  (options.overwriteOverrides
+                    ? 'O novo tema substituiu o padrão da empresa e os temas individuais anteriores.'
+                    : 'Definido como padrão da sua empresa. Quem já personalizou individualmente mantém o próprio tema e qualquer pessoa pode trocar quando quiser.'),
+                rimVariant: options.warning ? 'default' : 'success',
+              });
+            }}
+            onUseTeamConfig={async () => {
+              const userId = activeEmployee?.id || 'default';
+              await resetCompanyBrandingSupabase(userId);
+              const effective = resolveEffectiveBranding({
+                individual: null,
+                company: teamBranding,
+                userId,
+              });
+              setCompanyBranding(effective.config);
+              setBrandingSource(effective.source);
+              setBranding(toBrandRuntimeState(effective.config));
+              showPolishedToast({
+                title: 'Tema da empresa aplicado',
+                description: 'Seu perfil voltou a usar a identidade visual definida pelo RH.',
+                rimVariant: 'success',
+              });
+            }}
+            onResetTeamConfig={async () => {
+              const companyId = activeEmployee?.companyId || null;
+              await resetTeamBrandingSupabase(companyId);
+              setTeamBranding(null);
+              if (brandingSource === 'company') {
+                const defaultCfg = sanitizeBrandingConfig(DEFAULT_PONTUAL_BRANDING, activeEmployee?.id);
+                setCompanyBranding(defaultCfg);
+                setBrandingSource('default');
+                setBranding(toBrandRuntimeState(defaultCfg));
+              }
+              showPolishedToast({
+                title: 'Tema da empresa removido',
+                description: 'A equipe que herdava o tema corporativo voltará ao padrão original da Pontual.',
+                rimVariant: 'success',
               });
             }}
             onResetConfig={async () => {
               const userId = activeEmployee?.id || 'default';
-              const resetRes = await resetCompanyBrandingSupabase(userId);
-              setCompanyBranding(resetRes.config);
-              setBranding(toBrandRuntimeState(resetRes.config));
+              if (teamBranding) {
+                // Salva o padrão Pontual como escolha individual para não reverter ao tema da empresa
+                const defaultIndividual = sanitizeBrandingConfig(DEFAULT_PONTUAL_BRANDING, userId);
+                await saveCompanyBrandingSupabase({
+                  companyId: userId,
+                  updatedById: userId,
+                  config: defaultIndividual,
+                });
+                setCompanyBranding(defaultIndividual);
+                setBrandingSource('individual');
+                setBranding(toBrandRuntimeState(defaultIndividual));
+              } else {
+                const resetRes = await resetCompanyBrandingSupabase(userId);
+                setCompanyBranding(resetRes.config);
+                setBrandingSource('default');
+                setBranding(toBrandRuntimeState(resetRes.config));
+              }
               showPolishedToast({
                 title: 'Tema padrão da Pontual restaurado com sucesso',
-                description: 'Cores, logotipo, ícone e tipografia voltaram ao padrão original.',
+                description: 'Cores, ícone e tipografia voltaram ao padrão original no seu perfil.',
                 rimVariant: 'success',
               });
             }}

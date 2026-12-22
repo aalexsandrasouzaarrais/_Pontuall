@@ -7,16 +7,21 @@ import {
   buildBrandingCssVariables,
   calculateContrastRatio,
   canEditCompanyBranding,
+  canEditTeamBranding,
   evaluatePaletteContrast,
   getPresetById,
   isDefaultPontualBranding,
   isValidHexColor,
   normalizeHexColor,
   pickReadableTextColor,
+  resolveEffectiveBranding,
   sanitizeBrandImageUrl,
   sanitizeBrandingConfig,
 } from '@/modules/branding/domain/brandingDomain';
-import { getBrandingStorageKey } from '@/modules/branding/services/brandingService';
+import {
+  getBrandingStorageKey,
+  getTeamBrandingStorageKey,
+} from '@/modules/branding/services/brandingService';
 
 describe('brandingDomain', () => {
   it('exposes exactly 11 valid pre-built theme presets with HEX colors and swatches', () => {
@@ -180,6 +185,70 @@ describe('brandingDomain', () => {
     expect(getBrandingStorageKey('user-A')).toBe('pontual_branding_user_user-A');
     expect(getBrandingStorageKey('user-B')).toBe('pontual_branding_user_user-B');
     expect(getBrandingStorageKey('user-A')).not.toBe(getBrandingStorageKey('user-B'));
+  });
+
+  it('restricts team-wide branding to RH/Master and resolves precedence Individual > Company > Default', () => {
+    expect(canEditTeamBranding({ isRh: true })).toBe(true);
+    expect(canEditTeamBranding({ roleType: 'rh' })).toBe(true);
+    expect(canEditTeamBranding({ isMasterManager: true })).toBe(true);
+    expect(canEditTeamBranding({ roleType: 'gestor', isMasterManager: false })).toBe(false);
+    expect(canEditTeamBranding({ roleType: 'colaborador' })).toBe(false);
+    expect(canEditTeamBranding(null)).toBe(false);
+
+    expect(getTeamBrandingStorageKey('cmp-1')).toBe('pontual_branding_company_cmp-1');
+    expect(getTeamBrandingStorageKey('cmp-2')).toBe('pontual_branding_company_cmp-2');
+
+    const companyCfg = sanitizeBrandingConfig(
+      {
+        ...DEFAULT_PONTUAL_BRANDING,
+        presetId: 'deep-ocean',
+        palette: {
+          primary: '#0077B6',
+          secondary: '#03045E',
+          accent: '#90E0EF',
+          background: '#CAF0F8',
+          surface: '#FFFFFF',
+        },
+      },
+      'cmp-1'
+    );
+    const individualCfg = sanitizeBrandingConfig(
+      {
+        ...DEFAULT_PONTUAL_BRANDING,
+        presetId: 'velvet-berry',
+        palette: {
+          primary: '#89023E',
+          secondary: '#1B2021',
+          accent: '#FFD9DA',
+          background: '#FFF5F6',
+          surface: '#FFFFFF',
+        },
+      },
+      'user-1'
+    );
+
+    // Sem individual nem empresa -> Padrão Pontual
+    expect(
+      resolveEffectiveBranding({ individual: null, company: null, userId: 'user-1' }).source
+    ).toBe('default');
+
+    // Sem individual, com empresa -> herda tema definido pelo RH
+    const inherited = resolveEffectiveBranding({
+      individual: null,
+      company: companyCfg,
+      userId: 'user-1',
+    });
+    expect(inherited.source).toBe('company');
+    expect(inherited.config.palette.primary).toBe('#0077B6');
+
+    // Com individual e empresa -> preferência individual sempre prevalece
+    const overridden = resolveEffectiveBranding({
+      individual: individualCfg,
+      company: companyCfg,
+      userId: 'user-1',
+    });
+    expect(overridden.source).toBe('individual');
+    expect(overridden.config.palette.primary).toBe('#89023E');
   });
 
   it('defines multi-color tokens, micro-tinted backgrounds, Matcha Lime (with legacy aliases), Terracota Latte & Expresso, Coral & Sky, and WCAG-readable gradients for all 11 presets', () => {
