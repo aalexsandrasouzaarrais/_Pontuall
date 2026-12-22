@@ -40,6 +40,10 @@ interface ManagerViewProps {
   onDeleteShiftsBulk?: (ids: string[]) => void;
   onAddEmployee: (employee: Employee) => void;
   onUpdateEmployee?: (updated: Employee) => void;
+  onUpdateEmployeesBatch?: (
+    updates: Employee[],
+    toastInfo?: { title: string; description: string }
+  ) => Promise<void> | void;
   onDeactivateEmployee?: (id: string) => void;
   onOpenRequests: () => void;
   onOpenChat: () => void;
@@ -78,7 +82,7 @@ interface ManagerViewProps {
 
 export const ManagerView: React.FC<ManagerViewProps> = ({
   employees, shifts, activeEmployee, notificationsCount, onAddShift, onTrainingShiftCreated, onUpdateShift, onDeleteShift, onDeleteShiftsBulk, onAddEmployee,
-  onUpdateEmployee, onDeactivateEmployee, onOpenRequests, onOpenChat,
+  onUpdateEmployee, onUpdateEmployeesBatch, onDeactivateEmployee, onOpenRequests, onOpenChat,
   onOpenNotifications, onSwitchToEmployee, pendingRequestsCount, unreadChatCount, onResetUnreadChat, onChatViewActive, onOpenProfile,
   justifications, requests, pjReports = [], timeBankMovements = [], onApproveRequest, onRejectRequest, onCreateDirectTimeOff, onUpdateRequest, onApproveJustification, onRejectJustification,
   onHomologateShiftOvertime, onConfirmTimeBankDebit, onCreateTimeBankMovement,
@@ -458,6 +462,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
               activeEmployee={activeEmployee}
               isRh={activeEmployee?.isRh || activeEmployee?.roleType === 'rh' || activeEmployee?.isMasterManager}
               onUpdateEmployee={onUpdateEmployee}
+              onUpdateEmployeesBatch={onUpdateEmployeesBatch}
               onDeactivateEmployee={onDeactivateEmployee}
               onDeleteShift={onDeleteShift}
               onDeleteShiftsBulk={onDeleteShiftsBulk}
@@ -474,6 +479,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
               onConfirmTimeBankDebit={onConfirmTimeBankDebit}
               onCreateTimeBankMovement={onCreateTimeBankMovement}
               onNavigateToApprovals={() => setActiveTab('aprovacoes')}
+              onNavigateToChat={() => setActiveTab('chat')}
             />
           </ErrorBoundary>
         )}

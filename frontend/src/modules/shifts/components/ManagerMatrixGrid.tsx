@@ -69,6 +69,7 @@ import {
   getDisplayChatChannel
 } from '@/shared/utils/chatUtils';
 import { EmployeesManagementView } from '@/modules/manager/components/EmployeesManagementView';
+import { buildTeamChatChannelSlug } from '@/modules/manager/domain/managerGroupsDomain';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
 import { DeleteShiftsModal } from './DeleteShiftsModal';
 import { addDaysLocal, startOfWeekMonday, toLocalDateString, getTodayDateString, formatDateBR, formatMinutesToHoursString, normalizeDateToISO, isShiftPast24hWithoutPunch, evaluatePunchTolerance, parseDateSortTimestamp, matchesDateSearchQuery } from '@/shared/utils/dateUtils';
@@ -141,6 +142,10 @@ interface ManagerMatrixGridProps {
   activeEmployee?: Employee;
   isRh?: boolean;
   onUpdateEmployee?: (updated: Employee) => void;
+  onUpdateEmployeesBatch?: (
+    updates: Employee[],
+    toastInfo?: { title: string; description: string }
+  ) => Promise<void> | void;
   onDeactivateEmployee?: (employeeId: string) => void;
   onDeleteShift?: (id: string) => void;
   onDeleteShiftsBulk?: (ids: string[]) => void;
@@ -164,6 +169,7 @@ interface ManagerMatrixGridProps {
     destination?: OvertimeDestination;
   }) => void | Promise<void>;
   onNavigateToApprovals?: () => void;
+  onNavigateToChat?: () => void;
 }
 
 export const formatDateToDDMMAAAA = (val?: string): string => {
@@ -190,6 +196,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
   activeEmployee,
   isRh: propsIsRh,
   onUpdateEmployee,
+  onUpdateEmployeesBatch,
   onDeactivateEmployee,
   onDeleteShift,
   onDeleteShiftsBulk,
@@ -206,6 +213,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
   onConfirmTimeBankDebit,
   onCreateTimeBankMovement,
   onNavigateToApprovals,
+  onNavigateToChat,
 }) => {
   // Active top tab state: 'escala' | 'aprovacoes' | 'relatorios' | 'tarefas' | 'chat' | 'colaboradores'
   const [internalActiveTab, setInternalActiveTab] = useState<'escala' | 'aprovacoes' | 'relatorios' | 'tarefas' | 'chat' | 'colaboradores'>(sidebarTab || 'aprovacoes');
@@ -3167,6 +3175,73 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     setSelectedMemberIds([]);
     setActiveChatMode('channel');
     setActiveChatChannel(newChan.id);
+  };
+
+  const handleOpenOrCreateManagerTeamChat = async (manager: Employee, members: Employee[]) => {
+    const channelName = buildTeamChatChannelSlug(manager.name);
+    const memberIds = Array.from(
+      new Set([
+        manager.id,
+        ...members.map(m => m.id),
+        ...(activeEmployee?.id ? [activeEmployee.id] : []),
+      ])
+    );
+
+    const existing = teamChannels.find(c => c.name === channelName);
+    const senderInfo = {
+      id: activeEmployee?.id || 'gestor',
+      name: activeEmployee?.name || 'Gestor',
+      role: activeEmployee?.role || 'Gestor',
+      avatar: activeEmployee?.avatar || '',
+    };
+
+    if (existing) {
+      const mergedMembers = Array.from(new Set([...(existing.members || []), ...memberIds]));
+      const updatedChan: ChatChannelItem = {
+        ...existing,
+        members: mergedMembers,
+      };
+      const updatedList = teamChannels.map(c => (c.id === existing.id ? updatedChan : c));
+      setTeamChannels(updatedList);
+      try { localStorage.setItem(`pontuall_team_channels_${companyKey}`, JSON.stringify(updatedList)); } catch {}
+
+      await saveChannelMetaToSupabase({
+        companyId: activeEmployee?.companyId,
+        channel: updatedChan,
+        sender: senderInfo,
+        isNew: false,
+      });
+
+      setActiveChatMode('channel');
+      setActiveChatChannel(existing.id);
+      onNavigateToChat?.();
+      return;
+    }
+
+    const newChan: ChatChannelItem = {
+      id: `grupo_${Date.now()}`,
+      name: channelName,
+      desc: `Equipe de ${manager.name}${manager.department ? ` • ${manager.department}` : ''}`,
+      badge: manager.department || 'Equipe',
+      unread: 0,
+      members: memberIds,
+      avatar: manager.avatar || undefined,
+    };
+
+    const updatedList = [...teamChannels, newChan];
+    setTeamChannels(updatedList);
+    try { localStorage.setItem(`pontuall_team_channels_${companyKey}`, JSON.stringify(updatedList)); } catch {}
+
+    await saveChannelMetaToSupabase({
+      companyId: activeEmployee?.companyId,
+      channel: newChan,
+      sender: senderInfo,
+      isNew: true,
+    });
+
+    setActiveChatMode('channel');
+    setActiveChatChannel(newChan.id);
+    onNavigateToChat?.();
   };
 
   const handlePromptDeleteGroup = (chan: ChatChannelItem) => {
@@ -7435,9 +7510,14 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
           <EmployeesManagementView
             employees={employees}
             activeEmployee={activeEmployee}
+            requests={requests}
+            justifications={justifications}
             onAddEmployee={onAddEmployee}
             onUpdateEmployee={onUpdateEmployee || (() => {})}
+            onUpdateEmployeesBatch={onUpdateEmployeesBatch}
             onDeactivateEmployee={onDeactivateEmployee || (() => {})}
+            onOpenTeamChat={handleOpenOrCreateManagerTeamChat}
+            onNavigateToApprovals={onNavigateToApprovals}
           />
         </ErrorBoundary>
       )}
