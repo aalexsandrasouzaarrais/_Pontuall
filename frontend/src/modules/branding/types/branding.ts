@@ -6,7 +6,15 @@ export type BrandFontId =
   | 'Roboto'
   | 'Merriweather';
 
-export type BrandingSource = 'individual' | 'company' | 'default';
+export type BrandingSource = 'individual' | 'manager_team' | 'company' | 'default';
+
+export type ManagedBrandingScope = 'company' | 'manager_team' | null;
+
+export interface ManagerLinkCandidate {
+  managerId: string;
+  isPrimary?: boolean | null;
+  linkedAt?: string | null;
+}
 
 export interface BrandPalette {
   primary: string;
@@ -44,6 +52,7 @@ export interface BrandThemePreset {
 
 export interface CompanyBrandingConfig {
   companyId?: string;
+  managerId?: string;
   presetId: string | null;
   appName: string;
   palette: BrandPalette;

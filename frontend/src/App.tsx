@@ -163,15 +163,21 @@ import { type BrandingSource, type CompanyBrandingConfig } from '@/modules/brand
 import {
   DEFAULT_PONTUAL_BRANDING,
   buildBrandingCssVariables,
+  canEditManagerTeamBranding,
+  canEditTeamBranding,
+  getCustomBrandHeaderName,
   getFontOption,
-  isDefaultPontualBranding,
+  hasCustomVisualTheme,
   resolveEffectiveBranding,
   sanitizeBrandingConfig,
 } from '@/modules/branding/domain/brandingDomain';
 import {
   loadCachedCompanyBranding,
+  loadCachedManagerTeamBranding,
   loadCachedTeamBranding,
+  loadCachedUserInheritedManagerBranding,
   resetCompanyBrandingSupabase,
+  resetManagerTeamBrandingSupabase,
   resetTeamBrandingSupabase,
   resolveUserBrandingSupabase,
   saveCompanyBrandingSupabase,
@@ -196,7 +202,7 @@ function toBrandRuntimeState(config: CompanyBrandingConfig): BrandRuntimeState {
     googleFontQuery: font.googleFontQuery,
     cssVariablesLight: buildBrandingCssVariables(safe, 'light'),
     cssVariablesDark: buildBrandingCssVariables(safe, 'dark'),
-    isCustom: !isDefaultPontualBranding(safe),
+    isCustom: hasCustomVisualTheme(safe),
   };
 }
 
@@ -387,30 +393,51 @@ function AppContent() {
     };
   });
   const [shifts, setShifts] = useState<Shift[]>([]);
+  const activeManagerIdsKey = (activeEmployee?.managerIds || []).join(',');
+  const [managerTeamBranding, setManagerTeamBranding] = useState<CompanyBrandingConfig | null>(() => {
+    if (canEditTeamBranding(activeEmployee)) return null;
+    if (canEditManagerTeamBranding(activeEmployee)) {
+      return loadCachedManagerTeamBranding(activeEmployee?.id);
+    }
+    return loadCachedUserInheritedManagerBranding(activeEmployee?.id);
+  });
+  const [teamBranding, setTeamBranding] = useState<CompanyBrandingConfig | null>(() =>
+    loadCachedTeamBranding(activeEmployee?.companyId)
+  );
   const [companyBranding, setCompanyBranding] = useState<CompanyBrandingConfig>(() => {
+    const cachedManagerTeam = canEditTeamBranding(activeEmployee)
+      ? null
+      : canEditManagerTeamBranding(activeEmployee)
+        ? loadCachedManagerTeamBranding(activeEmployee?.id)
+        : loadCachedUserInheritedManagerBranding(activeEmployee?.id);
     const effective = resolveEffectiveBranding({
       individual: loadCachedCompanyBranding(activeEmployee?.id),
+      managerTeam: cachedManagerTeam,
       company: loadCachedTeamBranding(activeEmployee?.companyId),
       userId: activeEmployee?.id,
     });
     return effective.config;
   });
-  const [teamBranding, setTeamBranding] = useState<CompanyBrandingConfig | null>(() =>
-    loadCachedTeamBranding(activeEmployee?.companyId)
-  );
   const [brandingSource, setBrandingSource] = useState<BrandingSource>(() => {
+    const cachedManagerTeam = canEditTeamBranding(activeEmployee)
+      ? null
+      : canEditManagerTeamBranding(activeEmployee)
+        ? loadCachedManagerTeamBranding(activeEmployee?.id)
+        : loadCachedUserInheritedManagerBranding(activeEmployee?.id);
     const effective = resolveEffectiveBranding({
       individual: loadCachedCompanyBranding(activeEmployee?.id),
+      managerTeam: cachedManagerTeam,
       company: loadCachedTeamBranding(activeEmployee?.companyId),
       userId: activeEmployee?.id,
     });
     return effective.source;
   });
 
-  // Sincronização White Label (Individual > Tema da Empresa/RH > Padrão Pontual)
+  // Sincronização White Label Opção C (Individual > Equipe do Gestor > Empresa/RH > Padrão Pontual)
   useEffect(() => {
     if (!isAuthenticated || !activeEmployee?.id) {
       clearBranding();
+      setManagerTeamBranding(null);
       setTeamBranding(null);
       setBrandingSource('default');
       return;
@@ -418,22 +445,38 @@ function AppContent() {
 
     const userId = activeEmployee.id;
     const companyId = activeEmployee.companyId || null;
+    const isRhOrMaster = canEditTeamBranding(activeEmployee);
+    const isSectorManager = canEditManagerTeamBranding(activeEmployee);
     const cachedIndividual = loadCachedCompanyBranding(userId);
+    const cachedManagerTeam = isRhOrMaster
+      ? null
+      : isSectorManager
+        ? loadCachedManagerTeamBranding(userId)
+        : loadCachedUserInheritedManagerBranding(userId);
     const cachedCompany = companyId ? loadCachedTeamBranding(companyId) : null;
     const initialEffective = resolveEffectiveBranding({
       individual: cachedIndividual,
+      managerTeam: cachedManagerTeam,
       company: cachedCompany,
       userId,
     });
 
+    setManagerTeamBranding(cachedManagerTeam);
     setTeamBranding(cachedCompany);
     setCompanyBranding(initialEffective.config);
     setBrandingSource(initialEffective.source);
     setBranding(toBrandRuntimeState(initialEffective.config));
 
     let cancelled = false;
-    resolveUserBrandingSupabase({ userId, companyId }).then((remote) => {
+    resolveUserBrandingSupabase({
+      userId,
+      companyId,
+      isSectorManager,
+      isRhOrMaster,
+      managerIds: activeEmployee.managerIds,
+    }).then((remote) => {
       if (cancelled) return;
+      setManagerTeamBranding(remote.managerTeam);
       setTeamBranding(remote.company);
       setCompanyBranding(remote.config);
       setBrandingSource(remote.source);
@@ -443,12 +486,22 @@ function AppContent() {
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated, activeEmployee?.id, activeEmployee?.companyId, setBranding, clearBranding]);
+  }, [
+    isAuthenticated,
+    activeEmployee?.id,
+    activeEmployee?.companyId,
+    activeEmployee?.roleType,
+    activeEmployee?.isRh,
+    activeEmployee?.isMasterManager,
+    activeManagerIdsKey,
+    setBranding,
+    clearBranding,
+  ]);
 
   const customHeaderLogo = !isDark
     ? branding?.logoLightUrl || branding?.logoDarkUrl || null
     : branding?.logoDarkUrl || branding?.logoLightUrl || null;
-  const brandHeaderName = branding?.appName?.trim() || 'Pontual';
+  const customHeaderBrandName = getCustomBrandHeaderName(branding?.appName);
 
   useEffect(() => {
     setHeaderLogoError(false);
@@ -2561,6 +2614,16 @@ function AppContent() {
     );
   }
 
+  const managedTeamMemberCount = (() => {
+    const directCount = employees.filter(
+      (e) => e.id !== activeEmployee?.id && (e.managerIds || []).includes(activeEmployee?.id)
+    ).length;
+    if (directCount === 0 && canEditManagerTeamBranding(activeEmployee)) {
+      return Math.max(0, employees.length - 1);
+    }
+    return directCount;
+  })();
+
   return (
     <div className={`min-h-screen flex flex-col font-sans transition-colors duration-200 selection:bg-[#BBF7D0] selection:text-[#166534] ${
       isManagerLight ? 'bg-[#f8fafc] text-slate-900' : 'bg-[#0B0B0E] text-slate-100'
@@ -2574,26 +2637,40 @@ function AppContent() {
         <button
           type="button"
           onClick={handleNavigateHome}
-          className="flex items-center gap-3 cursor-pointer hover:opacity-80 active:scale-95 transition-all text-left bg-transparent border-0 p-0 focus:outline-none"
-          title="Ir para o Painel Inicial"
-          aria-label="Ir para o Painel Inicial"
+          className="flex items-center gap-2.5 sm:gap-3 min-w-0 cursor-pointer hover:opacity-80 active:scale-95 transition-all text-left bg-transparent border-0 p-0 focus:outline-none"
+          title={customHeaderBrandName ? `Pontual — ${customHeaderBrandName} (Ir para o Painel Inicial)` : 'Ir para o Painel Inicial'}
+          aria-label={customHeaderBrandName ? `Pontual ${customHeaderBrandName} — Ir para o Painel Inicial` : 'Ir para o Painel Inicial'}
         >
           {!headerLogoError ? (
             <img
               src={!isDark ? logoWideDark : logoWideLight}
               alt="Pontual"
-              className="h-6 sm:h-7 w-auto object-contain select-none"
+              className="h-6 sm:h-7 w-auto object-contain select-none shrink-0"
               onError={() => setHeaderLogoError(true)}
             />
           ) : (
-            <span className={`${!isDark ? 'text-slate-900' : 'text-white'} font-extrabold text-sm tracking-tight`}>
+            <span className={`${!isDark ? 'text-slate-900' : 'text-white'} font-extrabold text-sm tracking-tight shrink-0`}>
               Pontual
             </span>
+          )}
+          {customHeaderBrandName && (
+            <>
+              <span
+                aria-hidden="true"
+                className={`h-5 sm:h-6 w-px shrink-0 ${!isDark ? 'bg-slate-300' : 'bg-white/20'}`}
+              />
+              <span
+                className={`font-extrabold text-sm sm:text-base tracking-tight truncate max-w-[140px] sm:max-w-[260px] md:max-w-[380px] ${!isDark ? 'text-slate-900' : 'text-white'}`}
+                title={customHeaderBrandName}
+              >
+                {customHeaderBrandName}
+              </span>
+            </>
           )}
         </button>
 
         {/* Right: Perfil (mobile) + Tema + Sair (desktop) */}
-        <div className="flex items-center gap-2 sm:gap-2.5 ml-auto">
+        <div className="flex items-center gap-2 sm:gap-2.5 ml-auto shrink-0">
           {/* Foto de Perfil — Apenas no Mobile (no desktop já fica na barra lateral) */}
           <button
             type="button"
@@ -3624,6 +3701,8 @@ function AppContent() {
             currentUser={activeEmployee}
             initialConfig={companyBranding}
             brandingSource={brandingSource}
+            managerTeamBranding={managerTeamBranding}
+            managedTeamMemberCount={managedTeamMemberCount}
             teamBranding={teamBranding}
             teamMemberCount={employees.length}
             onPreviewConfig={(previewCfg) => {
@@ -3641,19 +3720,52 @@ function AppContent() {
                 rimVariant: warning ? 'default' : 'success',
               });
             }}
+            onSavedManagerTeamConfig={(savedManagerTeamCfg, options) => {
+              setManagerTeamBranding(savedManagerTeamCfg);
+              setCompanyBranding(savedManagerTeamCfg);
+              setBrandingSource('manager_team');
+              setBranding(toBrandRuntimeState(savedManagerTeamCfg));
+              showPolishedToast({
+                title: 'Tema aplicado para a sua equipe!',
+                description:
+                  options.warning ||
+                  (options.overwriteOverrides
+                    ? 'O novo tema virou padrão da sua equipe e substituiu os temas individuais dos seus liderados.'
+                    : 'Definido como padrão apenas para os colaboradores vinculados a você. Outros setores e personalizações individuais foram preservados.'),
+                rimVariant: options.warning ? 'default' : 'success',
+              });
+            }}
             onSavedTeamConfig={(savedTeamCfg, options) => {
               setTeamBranding(savedTeamCfg);
               setCompanyBranding(savedTeamCfg);
               setBrandingSource('company');
               setBranding(toBrandRuntimeState(savedTeamCfg));
               showPolishedToast({
-                title: 'Tema aplicado para toda a equipe!',
+                title: 'Tema aplicado para toda a empresa!',
                 description:
                   options.warning ||
                   (options.overwriteOverrides
-                    ? 'O novo tema substituiu o padrão da empresa e os temas individuais anteriores.'
-                    : 'Definido como padrão da sua empresa. Quem já personalizou individualmente mantém o próprio tema e qualquer pessoa pode trocar quando quiser.'),
+                    ? 'O novo tema substituiu o padrão da empresa, temas de equipes e temas individuais anteriores.'
+                    : 'Definido como padrão da sua empresa. Equipes e perfis que já personalizaram mantêm seus próprios temas e qualquer pessoa pode trocar quando quiser.'),
                 rimVariant: options.warning ? 'default' : 'success',
+              });
+            }}
+            onUseManagerTeamConfig={async () => {
+              const userId = activeEmployee?.id || 'default';
+              await resetCompanyBrandingSupabase(userId);
+              const effective = resolveEffectiveBranding({
+                individual: null,
+                managerTeam: managerTeamBranding,
+                company: teamBranding,
+                userId,
+              });
+              setCompanyBranding(effective.config);
+              setBrandingSource(effective.source);
+              setBranding(toBrandRuntimeState(effective.config));
+              showPolishedToast({
+                title: 'Tema da equipe aplicado',
+                description: 'Seu perfil voltou a usar a identidade visual definida pelo gestor da sua equipe.',
+                rimVariant: 'success',
               });
             }}
             onUseTeamConfig={async () => {
@@ -3661,6 +3773,7 @@ function AppContent() {
               await resetCompanyBrandingSupabase(userId);
               const effective = resolveEffectiveBranding({
                 individual: null,
+                managerTeam: managerTeamBranding,
                 company: teamBranding,
                 userId,
               });
@@ -3670,6 +3783,29 @@ function AppContent() {
               showPolishedToast({
                 title: 'Tema da empresa aplicado',
                 description: 'Seu perfil voltou a usar a identidade visual definida pelo RH.',
+                rimVariant: 'success',
+              });
+            }}
+            onResetManagerTeamConfig={async () => {
+              const userId = activeEmployee?.id || 'default';
+              await resetManagerTeamBrandingSupabase(activeEmployee?.id);
+              setManagerTeamBranding(null);
+              if (brandingSource === 'manager_team') {
+                const effective = resolveEffectiveBranding({
+                  individual: null,
+                  managerTeam: null,
+                  company: teamBranding,
+                  userId,
+                });
+                setCompanyBranding(effective.config);
+                setBrandingSource(effective.source);
+                setBranding(toBrandRuntimeState(effective.config));
+              }
+              showPolishedToast({
+                title: 'Tema da equipe removido',
+                description: teamBranding
+                  ? 'Sua equipe voltou a herdar o tema padrão da empresa (definido pelo RH).'
+                  : 'Sua equipe voltou ao padrão original da Pontual.',
                 rimVariant: 'success',
               });
             }}
@@ -3691,8 +3827,8 @@ function AppContent() {
             }}
             onResetConfig={async () => {
               const userId = activeEmployee?.id || 'default';
-              if (teamBranding) {
-                // Salva o padrão Pontual como escolha individual para não reverter ao tema da empresa
+              if (managerTeamBranding || teamBranding) {
+                // Salva o padrão Pontual como escolha individual para não reverter ao tema da equipe ou da empresa
                 const defaultIndividual = sanitizeBrandingConfig(DEFAULT_PONTUAL_BRANDING, userId);
                 await saveCompanyBrandingSupabase({
                   companyId: userId,
@@ -3710,7 +3846,7 @@ function AppContent() {
               }
               showPolishedToast({
                 title: 'Tema padrão da Pontual restaurado com sucesso',
-                description: 'Cores, ícone e tipografia voltaram ao padrão original no seu perfil.',
+                description: 'Nome, cores, ícone e tipografia voltaram ao padrão original no seu perfil.',
                 rimVariant: 'success',
               });
             }}

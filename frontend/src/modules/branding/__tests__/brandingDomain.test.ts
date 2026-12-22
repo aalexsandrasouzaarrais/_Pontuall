@@ -4,22 +4,30 @@ import {
   BRAND_THEME_PRESETS,
   DEFAULT_PONTUAL_BRANDING,
   DEFAULT_PONTUAL_PALETTE,
+  MAX_BRAND_APP_NAME_LENGTH,
   buildBrandingCssVariables,
   calculateContrastRatio,
   canEditCompanyBranding,
+  canEditManagerTeamBranding,
   canEditTeamBranding,
   evaluatePaletteContrast,
+  getCustomBrandHeaderName,
+  getManagedBrandingScope,
   getPresetById,
+  hasCustomVisualTheme,
   isDefaultPontualBranding,
   isValidHexColor,
+  normalizeBrandAppName,
   normalizeHexColor,
   pickReadableTextColor,
   resolveEffectiveBranding,
   sanitizeBrandImageUrl,
   sanitizeBrandingConfig,
+  selectEffectiveManagerTeamBranding,
 } from '@/modules/branding/domain/brandingDomain';
 import {
   getBrandingStorageKey,
+  getManagerTeamBrandingStorageKey,
   getTeamBrandingStorageKey,
 } from '@/modules/branding/services/brandingService';
 
@@ -421,5 +429,211 @@ describe('brandingDomain', () => {
     for (const hex of ['#CA3537', '#DC5C34', '#B57C18', '#558F3E', '#1E7E96']) {
       expect(coralSkyLightVars['--brand-title-gradient']).toContain(hex);
     }
+  });
+
+  it('normalizes custom brand app names, derives header display names, and isolates name/icon-only changes from visual theme overrides', () => {
+    expect(MAX_BRAND_APP_NAME_LENGTH).toBe(40);
+    expect(normalizeBrandAppName('  Minha Empresa  ')).toBe('Minha Empresa');
+    expect(normalizeBrandAppName('Acme\u0000\u001F\u007F Corp')).toBe('Acme Corp');
+    expect(normalizeBrandAppName('A'.repeat(60))).toBe('A'.repeat(40));
+    expect(normalizeBrandAppName('')).toBe('Pontual');
+    expect(normalizeBrandAppName('   ')).toBe('Pontual');
+    expect(normalizeBrandAppName(null)).toBe('Pontual');
+    expect(normalizeBrandAppName(undefined)).toBe('Pontual');
+
+    expect(getCustomBrandHeaderName('Pontual')).toBeNull();
+    expect(getCustomBrandHeaderName('pontual')).toBeNull();
+    expect(getCustomBrandHeaderName('  PONTUAL  ')).toBeNull();
+    expect(getCustomBrandHeaderName('')).toBeNull();
+    expect(getCustomBrandHeaderName(null)).toBeNull();
+    expect(getCustomBrandHeaderName(undefined)).toBeNull();
+    expect(getCustomBrandHeaderName('Minha Empresa')).toBe('Minha Empresa');
+    expect(getCustomBrandHeaderName('Pontual RH')).toBe('Pontual RH');
+
+    expect(hasCustomVisualTheme(null)).toBe(false);
+    expect(hasCustomVisualTheme(DEFAULT_PONTUAL_BRANDING)).toBe(false);
+
+    const nameOnlyConfig = sanitizeBrandingConfig({
+      ...DEFAULT_PONTUAL_BRANDING,
+      appName: 'Minha Empresa',
+    });
+    expect(hasCustomVisualTheme(nameOnlyConfig)).toBe(false);
+    expect(isDefaultPontualBranding(nameOnlyConfig)).toBe(false);
+
+    const faviconOnlyConfig = sanitizeBrandingConfig({
+      ...DEFAULT_PONTUAL_BRANDING,
+      faviconUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    });
+    expect(hasCustomVisualTheme(faviconOnlyConfig)).toBe(false);
+    expect(isDefaultPontualBranding(faviconOnlyConfig)).toBe(false);
+
+    expect(
+      hasCustomVisualTheme({
+        ...DEFAULT_PONTUAL_BRANDING,
+        presetId: 'deep-ocean',
+      })
+    ).toBe(true);
+    expect(
+      hasCustomVisualTheme({
+        ...DEFAULT_PONTUAL_BRANDING,
+        fontFamily: 'Inter',
+      })
+    ).toBe(true);
+    expect(
+      hasCustomVisualTheme({
+        ...DEFAULT_PONTUAL_BRANDING,
+        palette: { ...DEFAULT_PONTUAL_PALETTE, primary: '#0077B6' },
+      })
+    ).toBe(true);
+  });
+
+  it('supports Option C 3-level management scopes, deterministic M:N manager tie-breaking, and 4-level precedence', () => {
+    expect(canEditManagerTeamBranding({ isRh: true, roleType: 'gestor' })).toBe(false);
+    expect(canEditManagerTeamBranding({ isMasterManager: true, roleType: 'gestor' })).toBe(false);
+    expect(canEditManagerTeamBranding({ roleType: 'rh' })).toBe(false);
+    expect(canEditManagerTeamBranding({ roleType: 'gestor', isMasterManager: false, isRh: false })).toBe(true);
+    expect(canEditManagerTeamBranding({ roleType: 'colaborador' })).toBe(false);
+    expect(canEditManagerTeamBranding(null)).toBe(false);
+
+    expect(getManagedBrandingScope({ isRh: true })).toBe('company');
+    expect(getManagedBrandingScope({ isMasterManager: true })).toBe('company');
+    expect(getManagedBrandingScope({ roleType: 'gestor' })).toBe('manager_team');
+    expect(getManagedBrandingScope({ roleType: 'colaborador' })).toBeNull();
+    expect(getManagedBrandingScope(null)).toBeNull();
+
+    expect(getManagerTeamBrandingStorageKey('mgr-1')).toBe('pontual_branding_manager_team_mgr-1');
+    expect(getManagerTeamBrandingStorageKey('mgr-2')).toBe('pontual_branding_manager_team_mgr-2');
+    expect(getManagerTeamBrandingStorageKey('mgr-1')).not.toBe(
+      getManagerTeamBrandingStorageKey('mgr-2')
+    );
+
+    const mgrABranding = sanitizeBrandingConfig({
+      ...DEFAULT_PONTUAL_BRANDING,
+      managerId: 'mgr-a',
+      appName: 'Equipe A',
+      presetId: 'matcha-lime',
+      updatedAt: '2026-01-10T10:00:00.000Z',
+    });
+    const mgrBBranding = sanitizeBrandingConfig({
+      ...DEFAULT_PONTUAL_BRANDING,
+      managerId: 'mgr-b',
+      appName: 'Equipe B',
+      presetId: 'deep-ocean',
+      updatedAt: '2026-01-20T10:00:00.000Z',
+    });
+    const mgrCBrandingSameDate = sanitizeBrandingConfig({
+      ...DEFAULT_PONTUAL_BRANDING,
+      managerId: 'mgr-c',
+      appName: 'Equipe C',
+      presetId: 'ember-frost',
+      updatedAt: '2026-01-20T10:00:00.000Z',
+    });
+
+    // Sem correspondência -> null
+    expect(
+      selectEffectiveManagerTeamBranding({
+        managerLinks: [{ managerId: 'mgr-x', isPrimary: true }],
+        managerBrandings: [mgrABranding],
+      })
+    ).toBeNull();
+
+    // Único gestor com tema dentre vários vínculos
+    expect(
+      selectEffectiveManagerTeamBranding({
+        managerLinks: [
+          { managerId: 'mgr-sem-tema', isPrimary: true },
+          { managerId: 'mgr-a', isPrimary: false },
+        ],
+        managerBrandings: [mgrABranding],
+      })?.managerId
+    ).toBe('mgr-a');
+
+    // Vínculo principal (isPrimary) vence mesmo sendo mais antigo
+    expect(
+      selectEffectiveManagerTeamBranding({
+        managerLinks: [
+          { managerId: 'mgr-a', isPrimary: true, linkedAt: '2026-01-05T00:00:00.000Z' },
+          { managerId: 'mgr-b', isPrimary: false, linkedAt: '2026-01-01T00:00:00.000Z' },
+        ],
+        managerBrandings: [mgrABranding, mgrBBranding],
+      })?.managerId
+    ).toBe('mgr-a');
+
+    // Mesmo status isPrimary -> updatedAt mais recente vence
+    expect(
+      selectEffectiveManagerTeamBranding({
+        managerLinks: [
+          { managerId: 'mgr-a', isPrimary: false, linkedAt: '2026-01-01T00:00:00.000Z' },
+          { managerId: 'mgr-b', isPrimary: false, linkedAt: '2026-01-02T00:00:00.000Z' },
+        ],
+        managerBrandings: [mgrABranding, mgrBBranding],
+      })?.managerId
+    ).toBe('mgr-b');
+
+    // Mesmo isPrimary e updatedAt -> linkedAt mais antigo vence
+    expect(
+      selectEffectiveManagerTeamBranding({
+        managerLinks: [
+          { managerId: 'mgr-b', isPrimary: false, linkedAt: '2026-01-12T00:00:00.000Z' },
+          { managerId: 'mgr-c', isPrimary: false, linkedAt: '2026-01-03T00:00:00.000Z' },
+        ],
+        managerBrandings: [mgrBBranding, mgrCBrandingSameDate],
+      })?.managerId
+    ).toBe('mgr-c');
+
+    // Mesmo isPrimary, updatedAt e linkedAt -> ordem lexicográfica de managerId
+    expect(
+      selectEffectiveManagerTeamBranding({
+        managerLinks: [
+          { managerId: 'mgr-c', isPrimary: false, linkedAt: '2026-01-03T00:00:00.000Z' },
+          { managerId: 'mgr-b', isPrimary: false, linkedAt: '2026-01-03T00:00:00.000Z' },
+        ],
+        managerBrandings: [mgrCBrandingSameDate, mgrBBranding],
+      })?.managerId
+    ).toBe('mgr-b');
+
+    // Precedência em 4 níveis: Individual > Equipe do Gestor > Empresa (RH) > Padrão Pontual
+    const companyCfg = sanitizeBrandingConfig({
+      ...DEFAULT_PONTUAL_BRANDING,
+      appName: 'Empresa RH',
+      presetId: 'violet-dusk',
+    });
+    const individualCfg = sanitizeBrandingConfig({
+      ...DEFAULT_PONTUAL_BRANDING,
+      appName: 'Meu App',
+      presetId: 'velvet-berry',
+    });
+
+    expect(
+      resolveEffectiveBranding({ individual: null, managerTeam: null, company: null, userId: 'u1' })
+        .source
+    ).toBe('default');
+
+    const fromCompany = resolveEffectiveBranding({
+      individual: null,
+      managerTeam: null,
+      company: companyCfg,
+      userId: 'u1',
+    });
+    expect(fromCompany.source).toBe('company');
+    expect(fromCompany.config.appName).toBe('Empresa RH');
+
+    const fromManagerTeam = resolveEffectiveBranding({
+      individual: null,
+      managerTeam: mgrABranding,
+      company: companyCfg,
+      userId: 'u1',
+    });
+    expect(fromManagerTeam.source).toBe('manager_team');
+    expect(fromManagerTeam.config.appName).toBe('Equipe A');
+
+    const fromIndividual = resolveEffectiveBranding({
+      individual: individualCfg,
+      managerTeam: mgrABranding,
+      company: companyCfg,
+      userId: 'u1',
+    });
+    expect(fromIndividual.source).toBe('individual');
+    expect(fromIndividual.config.appName).toBe('Meu App');
   });
 });
