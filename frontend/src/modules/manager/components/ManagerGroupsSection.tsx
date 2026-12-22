@@ -720,10 +720,10 @@ export const ManagerGroupsSection: React.FC<ManagerGroupsSectionProps> = ({
 
                     {contractBreakdown.clt > 0 && (
                       <span
-                        className={`px-2 py-1 rounded-full border ${
+                        className={`px-2.5 py-1 rounded-full border ${
                           isDark
-                            ? 'bg-blue-500/10 border-blue-500/20 text-blue-300'
-                            : 'bg-blue-50 border-blue-200 text-blue-700'
+                            ? 'bg-white/5 border-white/10 text-white'
+                            : 'bg-slate-100 border-slate-200 text-slate-800'
                         }`}
                       >
                         {contractBreakdown.clt} CLT
@@ -731,10 +731,10 @@ export const ManagerGroupsSection: React.FC<ManagerGroupsSectionProps> = ({
                     )}
                     {contractBreakdown.pj > 0 && (
                       <span
-                        className={`px-2 py-1 rounded-full border ${
+                        className={`px-2.5 py-1 rounded-full border ${
                           isDark
-                            ? 'bg-[#9F243C]/20 border-[#F59242]/30 text-[#F9DE97]'
-                            : 'bg-[#96183c]/10 border-[#96183c]/25 text-[#96183c]'
+                            ? 'bg-white/5 border-white/10 text-white'
+                            : 'bg-slate-100 border-slate-200 text-slate-800'
                         }`}
                       >
                         {contractBreakdown.pj} PJ
@@ -742,10 +742,10 @@ export const ManagerGroupsSection: React.FC<ManagerGroupsSectionProps> = ({
                     )}
                     {contractBreakdown.temporario > 0 && (
                       <span
-                        className={`px-2 py-1 rounded-full border ${
+                        className={`px-2.5 py-1 rounded-full border ${
                           isDark
-                            ? 'bg-amber-500/15 border-amber-500/25 text-amber-300'
-                            : 'bg-amber-50 border-amber-200 text-amber-800'
+                            ? 'bg-white/5 border-white/10 text-white'
+                            : 'bg-slate-100 border-slate-200 text-slate-800'
                         }`}
                       >
                         {contractBreakdown.temporario} Temp
@@ -756,8 +756,8 @@ export const ManagerGroupsSection: React.FC<ManagerGroupsSectionProps> = ({
                       <span
                         className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border font-bold ${
                           isDark
-                            ? 'bg-teal-500/15 border-teal-500/30 text-teal-300'
-                            : 'bg-teal-50 border-teal-300 text-teal-800'
+                            ? 'bg-white/5 border-white/10 text-white'
+                            : 'bg-slate-100 border-slate-200 text-slate-800'
                         }`}
                       >
                         <Palmtree className="w-3 h-3" />
@@ -771,8 +771,8 @@ export const ManagerGroupsSection: React.FC<ManagerGroupsSectionProps> = ({
                         onClick={() => onNavigateToApprovals?.()}
                         className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border font-bold transition-colors cursor-pointer ${
                           isDark
-                            ? 'bg-amber-500/20 border-amber-500/35 text-amber-200 hover:bg-amber-500/30'
-                            : 'bg-amber-100 border-amber-300 text-amber-900 hover:bg-amber-200'
+                            ? 'bg-white/5 border-white/10 text-white hover:bg-white/10'
+                            : 'bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200'
                         }`}
                         title="Ir para Aprovações & Faltas"
                       >
