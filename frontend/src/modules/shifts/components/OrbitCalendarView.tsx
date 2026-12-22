@@ -577,14 +577,14 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
             className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-extrabold transition-all border cursor-pointer ${
               selectedCollaboratorId === null
                 ? isDark
-                  ? 'border-[#f89847] text-[#faf0ac] shadow-[0_0_12px_rgba(248,152,71,0.4)]'
+                  ? 'border-[#b93259] text-white shadow-sm'
                   : 'border-[#96183c] text-white shadow-sm'
                 : isDark
                   ? 'border-white/10 text-slate-400 hover:text-white bg-[#1A1C24]'
                   : 'border-slate-200 text-slate-600 hover:text-slate-900 bg-slate-50 hover:bg-slate-100'
             }`}
             style={selectedCollaboratorId === null ? {
-              background: 'linear-gradient(135deg, #96183c, #f89847)',
+              background: '#96183c',
             } : undefined}
           >
             ALL

@@ -1,6 +1,6 @@
 import { supabase } from '@/shared/services/supabase';
 import { dispatchWebPushNotification } from '@/shared/services/webPushService';
-import { validateUploadFile, validateUploadMagicBytes } from '@/shared/utils/security';
+import { sanitizeSafeUrl, validateUploadFile, validateUploadMagicBytes } from '@/shared/utils/security';
 
 export interface ChatAttachment {
   type: 'image' | 'file';
@@ -732,4 +732,73 @@ export function isMessageRelevantForUser(
   }
 
   return false;
+}
+
+export type ChatInlineSegment =
+  | { type: 'text'; value: string }
+  | { type: 'bold'; value: string }
+  | { type: 'link'; value: string; href: string };
+
+const CHAT_INLINE_TOKEN_REGEX = /(https?:\/\/[^\s<>]+|\*([^*\n]+)\*)/g;
+
+/**
+ * Converte texto de mensagem do chat em segmentos estruturados seguros (texto, negrito *...* e links http/https)
+ * preservando quebras de linha e evitando renderização HTML insegura (XSS).
+ */
+export function parseChatFormattedLines(rawText: string): ChatInlineSegment[][] {
+  if (!rawText) return [];
+  const normalized = String(rawText).replace(/\r\n/g, '\n');
+  const lines = normalized.split('\n');
+
+  return lines.map((line, lineIndex) => {
+    const prevLine = lineIndex > 0 ? lines[lineIndex - 1] : '';
+    const isEnrollLinkLine = /inscreva-se no pontuall?:/i.test(prevLine);
+    const segments: ChatInlineSegment[] = [];
+    let lastIndex = 0;
+
+    CHAT_INLINE_TOKEN_REGEX.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = CHAT_INLINE_TOKEN_REGEX.exec(line)) !== null) {
+      if (match.index > lastIndex) {
+        segments.push({ type: 'text', value: line.slice(lastIndex, match.index) });
+      }
+
+      const fullMatch = match[0];
+      const boldContent = match[2];
+
+      if (boldContent !== undefined) {
+        segments.push({ type: 'bold', value: boldContent });
+      } else {
+        let candidateUrl = fullMatch;
+        let trailing = '';
+        const trailMatch = candidateUrl.match(/([.,);:\]]+)$/);
+        if (trailMatch) {
+          trailing = trailMatch[1];
+          candidateUrl = candidateUrl.slice(0, -trailing.length);
+        }
+
+        const safeHref = sanitizeSafeUrl(candidateUrl, { fallback: '' });
+        if (safeHref && /^https?:\/\//i.test(safeHref)) {
+          const isStandaloneLine = line.trim() === fullMatch;
+          const label =
+            isEnrollLinkLine && isStandaloneLine ? 'Acessar plataforma' : candidateUrl;
+          segments.push({ type: 'link', value: label, href: safeHref });
+        } else {
+          segments.push({ type: 'text', value: candidateUrl });
+        }
+
+        if (trailing) {
+          segments.push({ type: 'text', value: trailing });
+        }
+      }
+
+      lastIndex = match.index + fullMatch.length;
+    }
+
+    if (lastIndex < line.length) {
+      segments.push({ type: 'text', value: line.slice(lastIndex) });
+    }
+
+    return segments;
+  });
 }

@@ -25,6 +25,7 @@ import {
   getChatLastReadStorageKey,
   isSystemControlMessage,
   isMessageRelevantForUser,
+  parseChatFormattedLines,
   sendChatMessageToSupabase,
 } from '@/shared/utils/chatUtils';
 
@@ -359,5 +360,42 @@ describe('Fase C — Chat Multi-Tenant Isolation & Helpers', () => {
     });
     expect(optOutRes.error).toBeNull();
     expect(dispatchWebPushMock).not.toHaveBeenCalled();
+  });
+
+  it('parseChatFormattedLines preserva quebras de linha, converte *negrito* e cria links clicáveis seguros', () => {
+    const sample = [
+      '*Novo Treinamento*',
+      '*Segurança Operacional*',
+      '',
+      '*Data:* 21/12/2026 (16:20 às 16:30)',
+      '*Inscreva-se no Pontual:*',
+      'https://pontuall.vercel.app',
+      'Veja também https://example.com/docs.',
+    ].join('\n');
+
+    const parsed = parseChatFormattedLines(sample);
+    expect(parsed[0]).toEqual([{ type: 'bold', value: 'Novo Treinamento' }]);
+    expect(parsed[1]).toEqual([{ type: 'bold', value: 'Segurança Operacional' }]);
+    expect(parsed[2]).toEqual([]);
+    expect(parsed[3]).toEqual([
+      { type: 'bold', value: 'Data:' },
+      { type: 'text', value: ' 21/12/2026 (16:20 às 16:30)' },
+    ]);
+    expect(parsed[5]).toEqual([
+      {
+        type: 'link',
+        value: 'Acessar plataforma',
+        href: 'https://pontuall.vercel.app/',
+      },
+    ]);
+    expect(parsed[6]).toEqual([
+      { type: 'text', value: 'Veja também ' },
+      {
+        type: 'link',
+        value: 'https://example.com/docs',
+        href: 'https://example.com/docs',
+      },
+      { type: 'text', value: '.' },
+    ]);
   });
 });

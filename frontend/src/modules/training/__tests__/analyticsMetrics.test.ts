@@ -154,8 +154,10 @@ describe('Regras de Divulgação Multicanal & Trava do Re-envio (Parte 2)', () =
     expect(copy.chatCardText).not.toContain('MoveOn');
     expect(copy.pushTitle).not.toContain('MoveOn');
     expect(copy.emailSubject).not.toContain('MoveOn');
+    expect(copy.chatCardText).toContain('*Novo Treinamento*');
     expect(copy.chatCardText).toContain('Resta 1 de 2 vagas — sem lista de espera');
     expect(copy.chatCardText).toContain('Google Meet (Ao Vivo)');
+    expect(copy.chatCardText).toContain('Inscreva-se no Pontual:');
     expect(copy.chatCardText).toContain('https://pontual.app');
   });
 

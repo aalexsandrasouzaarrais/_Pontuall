@@ -476,7 +476,7 @@ export async function dispatchTrainingAnnouncement(params: {
   const appUrl =
     typeof window !== 'undefined' && window.location?.origin ? window.location.origin : undefined;
   const copy = buildTrainingDispatchCopy(training, eligibility, appUrl);
-  const fullMessage = customNote ? `${copy.chatCardText}\n💬 ${customNote}` : copy.chatCardText;
+  const fullMessage = customNote ? `${copy.chatCardText}\n\n${customNote}` : copy.chatCardText;
 
   // Modo demonstracao ou IDs sinteticos (antes da migracao SQL da Parte 1)
   if (demoMode || !isUuid(training.id) || !isUuid(training.companyId)) {
