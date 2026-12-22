@@ -1323,6 +1323,28 @@ function AppContent() {
     showToast('Cadastro Atualizado', `Informações de ${updated.name} foram salvas.`, 'success');
   };
 
+  const handleUpdateEmployeesBatch = async (
+    updates: Employee[],
+    toastInfo?: { title: string; description: string }
+  ) => {
+    if (!updates || updates.length === 0) return;
+    const updatesById = new Map(updates.map(u => [u.id, u]));
+    setEmployees(prev => prev.map(e => updatesById.get(e.id) || e));
+    if (activeEmployee?.id && updatesById.has(activeEmployee.id)) {
+      setActiveEmployee(updatesById.get(activeEmployee.id)!);
+    }
+    try {
+      await Promise.all(updates.map(u => updateColaboradorSupabase(u)));
+    } catch (err) {
+      console.warn('Erro ao atualizar colaboradores em lote no Supabase:', err);
+    }
+    if (toastInfo) {
+      showToast(toastInfo.title, toastInfo.description, 'success');
+    } else {
+      showToast('Equipes Atualizadas', `${updates.length} colaborador(es) atualizado(s) com sucesso.`, 'success');
+    }
+  };
+
   const handleDeactivateEmployee = async (employeeId: string) => {
     const target = employees.find(e => e.id === employeeId);
     setEmployees(prev => prev.filter(e => e.id !== employeeId));
@@ -2670,6 +2692,7 @@ function AppContent() {
             onDeleteShiftsBulk={handleDeleteShiftsBulk}
             onAddEmployee={handleAddEmployee}
             onUpdateEmployee={handleUpdateEmployee}
+            onUpdateEmployeesBatch={handleUpdateEmployeesBatch}
             onDeactivateEmployee={handleDeactivateEmployee}
             onOpenRequests={() => setIsManagerRequestsModalOpen(true)}
             onOpenChat={() => setIsChatModalOpen(true)}

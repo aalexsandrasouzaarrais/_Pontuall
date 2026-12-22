@@ -1,4 +1,4 @@
-import { formatDateBR } from '@/shared/utils/dateUtils';
+import { formatDateBR, getTodayDateString } from '@/shared/utils/dateUtils';
 import React, { useState, useMemo } from 'react';
 import { 
   Users, 
@@ -23,29 +23,48 @@ import {
   Clock,
   DollarSign
 } from 'lucide-react';
-import { Employee } from '@/types';
+import { AbsenceJustification, Employee, TimeOffRequest } from '@/types';
 import { useTheme } from '@/shared/context/ThemeContext';
 import { getScopedDepartmentsStorageKey } from '@/shared/services/workplaceService';
 import { savePjContractParamsLocal } from '@/modules/auth/services/colaboradorService';
+import { buildManagerGroups } from '../domain/managerGroupsDomain';
+import { ManagerGroupsSection } from './ManagerGroupsSection';
 
 interface EmployeesManagementViewProps {
   employees: Employee[];
   activeEmployee?: Employee;
+  requests?: TimeOffRequest[];
+  justifications?: AbsenceJustification[];
   onAddEmployee: () => void;
   onUpdateEmployee: (updated: Employee) => void;
+  onUpdateEmployeesBatch?: (
+    updates: Employee[],
+    toastInfo?: { title: string; description: string }
+  ) => Promise<void> | void;
   onDeactivateEmployee: (employeeId: string) => void;
+  onOpenTeamChat?: (manager: Employee, members: Employee[]) => void | Promise<void>;
+  onNavigateToApprovals?: () => void;
 }
 
 export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = ({
   employees,
   activeEmployee,
+  requests = [],
+  justifications = [],
   onAddEmployee,
   onUpdateEmployee,
+  onUpdateEmployeesBatch,
   onDeactivateEmployee,
+  onOpenTeamChat,
+  onNavigateToApprovals,
 }) => {
   const { theme } = useTheme();
   const isDark = theme !== 'light';
+  const isRhUser = Boolean(
+    activeEmployee?.isRh || activeEmployee?.roleType === 'rh' || activeEmployee?.isMasterManager
+  );
 
+  const [activeSubTab, setActiveSubTab] = useState<'colaboradores' | 'grupos'>('colaboradores');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDept, setSelectedDept] = useState('all');
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
@@ -70,21 +89,19 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
     monthlyHoursQuota: '',
   });
 
-  // Lista de gestores únicos e disponíveis para vinculação
-  const gestoresList = useMemo(() => {
-    return (employees || []).filter(e => {
-      if (!e) return false;
-      const role = (e.role || '').toLowerCase();
-      const id = String(e.id || '');
-      return (
-        e.roleType === 'gestor' || 
-        e.isMasterManager || 
-        role.includes('gestor') || 
-        role.includes('gerente') ||
-        id.startsWith('mgr-')
-      );
+  // Agrupamento consolidado por gestor (reaproveitado na lista de líderes, KPIs e sub-aba Grupos)
+  const groupsResult = useMemo(() => {
+    return buildManagerGroups(employees, {
+      requests,
+      justifications,
+      todayIso: getTodayDateString(),
     });
-  }, [employees]);
+  }, [employees, requests, justifications]);
+
+  // Lista de gestores únicos e disponíveis para vinculação (alinhada a isManagerLeader)
+  const gestoresList = useMemo(() => {
+    return groupsResult.groups.map(g => g.manager);
+  }, [groupsResult]);
 
   // Lista de departamentos únicos estritamente isolada por empresa e gestor ativo
   const departments = useMemo(() => {
@@ -259,7 +276,81 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
           </p>
         </div>
 
-        <div className="flex items-center gap-3 relative z-10 shrink-0">
+        <div className="flex flex-wrap items-center gap-3 relative z-10 shrink-0">
+          {isRhUser && (
+            <div
+              className={`inline-flex items-center p-1 rounded-full border ${
+                isDark ? 'bg-[#0b0c10]/90 border-white/10' : 'bg-slate-100 border-slate-200'
+              }`}
+              role="tablist"
+              aria-label="Visualização da gestão de colaboradores"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeSubTab === 'colaboradores'}
+                onClick={() => setActiveSubTab('colaboradores')}
+                className={`px-3.5 py-2 rounded-full text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                  activeSubTab === 'colaboradores'
+                    ? 'shadow-sm'
+                    : isDark
+                      ? 'text-slate-300 hover:text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                }`}
+                style={
+                  activeSubTab === 'colaboradores'
+                    ? {
+                        backgroundColor: 'var(--brand-primary, #96183c)',
+                        color: 'var(--brand-on-primary, #ffffff)',
+                      }
+                    : undefined
+                }
+              >
+                Colaboradores
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeSubTab === 'grupos'}
+                onClick={() => setActiveSubTab('grupos')}
+                className={`px-3.5 py-2 rounded-full text-xs font-bold transition-all cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                  activeSubTab === 'grupos'
+                    ? 'shadow-sm'
+                    : isDark
+                      ? 'text-slate-300 hover:text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                }`}
+                style={
+                  activeSubTab === 'grupos'
+                    ? {
+                        backgroundColor: 'var(--brand-primary, #96183c)',
+                        color: 'var(--brand-on-primary, #ffffff)',
+                      }
+                    : undefined
+                }
+              >
+                <span>Grupos por Gestor</span>
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
+                    activeSubTab === 'grupos'
+                      ? 'bg-black/20 text-current'
+                      : isDark
+                        ? 'bg-white/10 text-slate-200'
+                        : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  {groupsResult.stats.totalGroups}
+                </span>
+                {groupsResult.stats.unassignedCount > 0 && (
+                  <span
+                    className="w-2 h-2 rounded-full bg-amber-400 shrink-0"
+                    title={`${groupsResult.stats.unassignedCount} colaborador(es) sem gestor vinculado`}
+                  />
+                )}
+              </button>
+            </div>
+          )}
+
           <button
             onClick={onAddEmployee}
             className="px-5 py-2.5 font-bold text-xs rounded-full text-white flex items-center gap-2 shadow-lg hover:scale-105 active:scale-95 transition-all cursor-pointer shrink-0"
@@ -330,7 +421,7 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
           <div>
             <span className={`text-xs font-bold block uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Gestores Ativos</span>
             <span className="text-2xl font-black">
-              {employees.filter(e => e && (e.isMasterManager || (e.role || '').toLowerCase().includes('gestor') || (e.role || '').toLowerCase().includes('gerente'))).length || 1}
+              {groupsResult.stats.totalGroups}
             </span>
           </div>
         </div>
@@ -377,35 +468,52 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
           </div>
         </div>
 
-        {/* Modo de Exibição (Grid / Tabela) */}
-        <div className={`flex items-center gap-1 p-1 rounded-xl border ${isDark ? 'bg-[#0b0c10] border-[#252A3A]' : 'bg-slate-100 border-slate-200'}`}>
-          <button
-            onClick={() => setViewMode('grid')}
-            className={`p-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-              viewMode === 'grid' 
-                ? 'bg-gradient-to-r from-[#96183c] to-[#f89642] text-white shadow-md' 
-                : isDark ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
-            }`}
-            title="Visualização em Cards"
-          >
-            <LayoutGrid className="w-4 h-4" />
-          </button>
-          <button
-            onClick={() => setViewMode('table')}
-            className={`p-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-              viewMode === 'table' 
-                ? 'bg-gradient-to-r from-[#96183c] to-[#f89642] text-white shadow-md' 
-                : isDark ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
-            }`}
-            title="Visualização em Tabela"
-          >
-            <List className="w-4 h-4" />
-          </button>
-        </div>
+        {/* Modo de Exibição (Grid / Tabela) - oculto na sub-aba Grupos por Gestor */}
+        {(!isRhUser || activeSubTab === 'colaboradores') && (
+          <div className={`flex items-center gap-1 p-1 rounded-xl border ${isDark ? 'bg-[#0b0c10] border-[#252A3A]' : 'bg-slate-100 border-slate-200'}`}>
+            <button
+              onClick={() => setViewMode('grid')}
+              className={`p-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                viewMode === 'grid' 
+                  ? 'bg-gradient-to-r from-[#96183c] to-[#f89642] text-white shadow-md' 
+                  : isDark ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
+              }`}
+              title="Visualização em Cards"
+            >
+              <LayoutGrid className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => setViewMode('table')}
+              className={`p-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                viewMode === 'table' 
+                  ? 'bg-gradient-to-r from-[#96183c] to-[#f89642] text-white shadow-md' 
+                  : isDark ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
+              }`}
+              title="Visualização em Tabela"
+            >
+              <List className="w-4 h-4" />
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Exibição dos Colaboradores */}
-      {filteredEmployees.length === 0 ? (
+      {/* Exibição: Grupos por Gestor (RH) ou Colaboradores */}
+      {isRhUser && activeSubTab === 'grupos' ? (
+        <ManagerGroupsSection
+          employees={employees}
+          groupsResult={groupsResult}
+          requests={requests}
+          justifications={justifications}
+          searchQuery={searchQuery}
+          selectedDept={selectedDept}
+          isDark={isDark}
+          onEditEmployee={handleOpenEdit}
+          onUpdateEmployee={onUpdateEmployee}
+          onUpdateEmployeesBatch={onUpdateEmployeesBatch}
+          onOpenTeamChat={onOpenTeamChat}
+          onNavigateToApprovals={onNavigateToApprovals}
+        />
+      ) : filteredEmployees.length === 0 ? (
         <div className={`p-12 rounded-3xl border text-center space-y-4 ${
           isDark ? 'bg-[#151822] border-[#252A3A]' : 'bg-white border-slate-200'
         }`}>
