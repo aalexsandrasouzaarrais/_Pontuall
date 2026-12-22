@@ -261,9 +261,18 @@ export function buildTrainingDispatchCopy(
       ? 'Google Meet (Ao Vivo)'
       : `Presencial${training.location ? ` • ${training.location}` : ''}`;
 
+  const startDateLabel = formatDatePtBr(training.startAt);
+  const startTimeLabel = formatTimePtBr(training.startAt);
   const startLabel = formatDateTimePtBr(training.startAt);
   const endTimeLabel = formatTimePtBr(training.endAt);
   const regEndLabel = formatDatePtBr(training.enrollmentEndAt);
+
+  const scheduleLine =
+    startDateLabel !== '—'
+      ? startTimeLabel
+        ? `*Data:* ${startDateLabel} (${startTimeLabel}${endTimeLabel ? ` às ${endTimeLabel}` : ''})`
+        : `*Data:* ${startDateLabel}`
+      : `*Data:* ${startLabel}`;
 
   const seatsSummary =
     eligibility.remainingSeats === 1
@@ -271,32 +280,32 @@ export function buildTrainingDispatchCopy(
       : `Restam ${eligibility.remainingSeats} de ${eligibility.maxSeats} vagas — sem lista de espera`;
 
   const mandatoryLine = training.isMandatory
-    ? `⚠️ Obrigatório${training.mandatoryRoles.length > 0 ? ` para: ${training.mandatoryRoles.join(', ')}` : ''}`
+    ? `*Obrigatório:*${training.mandatoryRoles.length > 0 ? ` ${training.mandatoryRoles.join(', ')}` : ' Sim'}`
     : null;
 
   const cleanAppUrl = appUrl ? appUrl.trim().replace(/\/+$/, '') : '';
-  const enrollLinkLine = cleanAppUrl ? `🔗 Inscreva-se no Pontuall: ${cleanAppUrl}` : null;
 
   const headline = `Treinamento: ${training.title}`;
 
   const lines = [
-    `🎓 *Treinamento*`,
-    `📌 *${training.title}*`,
-    `🗓️ Data/Hora: ${startLabel}${endTimeLabel ? ` às ${endTimeLabel}` : ''}`,
-    `📍 Modalidade: ${modalityLabel}`,
-    `🎟️ Vagas: *${seatsSummary}*`,
-    `⏳ Inscrições abertas até ${regEndLabel} (janela de 15 dias)`,
+    `*Novo Treinamento*`,
+    `*${training.title}*`,
+    ``,
+    scheduleLine,
+    `*Modalidade:* ${modalityLabel}`,
+    `*Vagas:* ${seatsSummary}`,
+    `*Inscrições até:* ${regEndLabel}`,
     ...(mandatoryLine ? [mandatoryLine] : []),
-    ...(training.description ? [`📝 ${training.description}`] : []),
-    ...(enrollLinkLine ? [enrollLinkLine] : []),
+    ...(training.description ? [``, training.description] : []),
+    ...(cleanAppUrl ? [``, `*Inscreva-se no Pontual:*`, cleanAppUrl] : []),
   ];
 
   return {
     headline,
     chatCardText: lines.join('\n'),
-    pushTitle: `🎓 Treinamento: ${training.title}`,
+    pushTitle: `Treinamento: ${training.title}`,
     pushBody: `${startLabel} • ${seatsSummary}. Prazo até ${regEndLabel}.`,
-    emailSubject: `[Pontuall] ${training.title} — ${seatsSummary}`,
+    emailSubject: `[Pontual] ${training.title} — ${seatsSummary}`,
     seatsSummary,
   };
 }

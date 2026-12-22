@@ -28,6 +28,7 @@ import {
   CHAT_COMMON_EMOJIS,
   compressImageFile, 
   parseChatMessage, 
+  parseChatFormattedLines,
   sendChatMessageToSupabase,
   updateChatMessageInSupabase,
   deleteChatMessageFromSupabase,
@@ -1684,7 +1685,47 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                           </div>
                         ) : (
                           parsed.text && (
-                            <p className="leading-relaxed">{parsed.text}</p>
+                            <div className="leading-relaxed whitespace-pre-line break-words">
+                              {parseChatFormattedLines(parsed.text).map((segments, lineIdx, allLines) => (
+                                <React.Fragment key={lineIdx}>
+                                  {segments.length === 0 ? (
+                                    <span className="block h-2" aria-hidden="true" />
+                                  ) : (
+                                    segments.map((seg, segIdx) => {
+                                      if (seg.type === 'bold') {
+                                        return (
+                                          <strong key={segIdx} className="font-extrabold">
+                                            {seg.value}
+                                          </strong>
+                                        );
+                                      }
+                                      if (seg.type === 'link') {
+                                        return (
+                                          <a
+                                            key={segIdx}
+                                            href={seg.href}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            title={seg.href}
+                                            className={`underline font-semibold break-all hover:opacity-80 transition-opacity ${
+                                              isMe
+                                                ? 'text-[#FFE8A3]'
+                                                : isDark
+                                                  ? 'text-[#F59242]'
+                                                  : 'text-[#96183c]'
+                                            }`}
+                                          >
+                                            {seg.value}
+                                          </a>
+                                        );
+                                      }
+                                      return <React.Fragment key={segIdx}>{seg.value}</React.Fragment>;
+                                    })
+                                  )}
+                                  {lineIdx < allLines.length - 1 && segments.length > 0 && <br />}
+                                </React.Fragment>
+                              ))}
+                            </div>
                           )
                         )}
 

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { parseChatFormattedLines } from '@/shared/utils/chatUtils';
 import {
   Bell,
   CheckCircle2,
@@ -419,9 +420,41 @@ export const TrainingDispatchControls: React.FC<TrainingDispatchControlsProps> =
           <summary className="cursor-pointer font-bold select-none">
             Pré-visualização do card que será enviado no Chat / Push / E-mail
           </summary>
-          <pre className="mt-2 whitespace-pre-wrap font-sans text-xs leading-relaxed opacity-85">
-            {previewCopy.chatCardText}
-          </pre>
+          <div className="mt-2 whitespace-pre-line break-words font-sans text-xs leading-relaxed opacity-90">
+            {parseChatFormattedLines(previewCopy.chatCardText).map((segments, lineIdx, allLines) => (
+              <React.Fragment key={lineIdx}>
+                {segments.length === 0 ? (
+                  <span className="block h-2" aria-hidden="true" />
+                ) : (
+                  segments.map((seg, segIdx) => {
+                    if (seg.type === 'bold') {
+                      return (
+                        <strong key={segIdx} className="font-bold">
+                          {seg.value}
+                        </strong>
+                      );
+                    }
+                    if (seg.type === 'link') {
+                      return (
+                        <a
+                          key={segIdx}
+                          href={seg.href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={seg.href}
+                          className="underline font-semibold text-[#F59242] hover:opacity-80"
+                        >
+                          {seg.value}
+                        </a>
+                      );
+                    }
+                    return <React.Fragment key={segIdx}>{seg.value}</React.Fragment>;
+                  })
+                )}
+                {lineIdx < allLines.length - 1 && segments.length > 0 && <br />}
+              </React.Fragment>
+            ))}
+          </div>
         </details>
       </div>
 

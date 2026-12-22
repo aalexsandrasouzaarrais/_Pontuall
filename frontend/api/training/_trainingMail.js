@@ -131,9 +131,18 @@ export function buildDispatchCopy({ training, remainingSeats, appUrl, customNote
       ? 'Google Meet (Ao Vivo)'
       : `Presencial${training.Des_Local ? ` • ${training.Des_Local}` : ''}`;
 
+  const startDateLabel = formatDatePtBr(training.Dta_Inicio);
+  const startTimeLabel = formatTimePtBr(training.Dta_Inicio);
   const startLabel = formatDateTimePtBr(training.Dta_Inicio);
   const endTimeLabel = formatTimePtBr(training.Dta_Fim);
   const regEndLabel = formatDatePtBr(training.Dta_Fim_Inscricao);
+
+  const scheduleLine =
+    startDateLabel !== '—'
+      ? startTimeLabel
+        ? `*Data:* ${startDateLabel} (${startTimeLabel}${endTimeLabel ? ` às ${endTimeLabel}` : ''})`
+        : `*Data:* ${startDateLabel}`
+      : `*Data:* ${startLabel}`;
 
   const seatsSummary =
     remainingSeats === 1
@@ -142,21 +151,22 @@ export function buildDispatchCopy({ training, remainingSeats, appUrl, customNote
 
   const cleanAppUrl = sanitizeHttpUrl(appUrl);
   const lines = [
-    `🎓 *Treinamento*`,
-    `📌 *${training.Nme_Titulo}*`,
-    `🗓️ Data/Hora: ${startLabel}${endTimeLabel ? ` às ${endTimeLabel}` : ''}`,
-    `📍 Modalidade: ${modalityLabel}`,
-    `🎟️ Vagas: *${seatsSummary}*`,
-    `⏳ Inscrições abertas até ${regEndLabel} (janela de 15 dias)`,
+    `*Novo Treinamento*`,
+    `*${training.Nme_Titulo}*`,
+    ``,
+    scheduleLine,
+    `*Modalidade:* ${modalityLabel}`,
+    `*Vagas:* ${seatsSummary}`,
+    `*Inscrições até:* ${regEndLabel}`,
     ...(training.Flg_Obrigatorio
       ? [
-          `⚠️ Obrigatório${
-            mandatoryRoles.length > 0 ? ` para: ${mandatoryRoles.join(', ')}` : ''
+          `*Obrigatório:*${
+            mandatoryRoles.length > 0 ? ` ${mandatoryRoles.join(', ')}` : ' Sim'
           }`,
         ]
       : []),
-    ...(customNote ? [`💬 ${String(customNote).trim().slice(0, 300)}`] : []),
-    ...(cleanAppUrl ? [`🔗 Inscreva-se no Pontuall: ${cleanAppUrl}`] : []),
+    ...(customNote ? [``, String(customNote).trim().slice(0, 300)] : []),
+    ...(cleanAppUrl ? [``, `*Inscreva-se no Pontual:*`, cleanAppUrl] : []),
   ];
 
   return {
@@ -167,7 +177,7 @@ export function buildDispatchCopy({ training, remainingSeats, appUrl, customNote
     regEndLabel,
     mandatoryRoles,
     chatCardText: lines.join('\n'),
-    pushTitle: `🎓 Treinamento: ${training.Nme_Titulo}`,
+    pushTitle: `Treinamento: ${training.Nme_Titulo}`,
     pushBody: `${startLabel} • ${seatsSummary}. Prazo até ${regEndLabel}.`,
     emailSubject: `[Pontuall] ${training.Nme_Titulo} — ${seatsSummary}`,
   };
