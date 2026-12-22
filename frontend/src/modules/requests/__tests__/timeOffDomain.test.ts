@@ -12,8 +12,10 @@ import {
   encodeLegacyTimeOffMeta,
   filterTimeOffRequestsForExport,
   findConflictingShiftsInPeriod,
+  findDepartmentTimeOffConflicts,
   findOverlappingTimeOff,
   formatTimeOffPeriodBR,
+  getApprovedTimeOffsForDate,
   listCoveredYearMonths,
   parseLegacyTimeOffMetaFromReason,
 } from '../domain/timeOffDomain';
@@ -244,5 +246,162 @@ describe('timeOffDomain & catálogo de folgas/licenças', () => {
     expect(buildEmployeeFilenameSlug('João Pedro Ávila / Operações')).toBe('joao-pedro-avila-operacoes');
     expect(buildEmployeeFilenameSlug('  Maria   Souza  ')).toBe('maria-souza');
     expect(buildEmployeeFilenameSlug(null)).toBe('');
+  });
+
+  it('detecta conflitos de férias/folga aprovadas no mesmo setor ignorando acentos, caixa, recusadas e o próprio colaborador', () => {
+    const deptEmployees: Employee[] = [
+      ...sampleEmployees,
+      {
+        id: 'emp-op-2',
+        name: 'Carlos Mendes',
+        role: 'Assistente',
+        department: 'operacoes', // mesma área sem acento e minúsculo
+        email: 'carlos@empresa.com',
+        phone: '(11) 99999-0003',
+        avatar: '',
+        registrationId: 'PNT-003',
+        contractType: 'CLT',
+        standardHoursPerWeek: 44,
+      },
+      {
+        id: 'emp-op-3',
+        name: 'Ana Paula',
+        role: 'Coordenadora',
+        department: 'Operações',
+        email: 'ana@empresa.com',
+        phone: '(11) 99999-0004',
+        avatar: '',
+        registrationId: 'PNT-004',
+        contractType: 'CLT',
+        standardHoursPerWeek: 44,
+      },
+    ];
+
+    const deptRequests: TimeOffRequest[] = [
+      {
+        id: 'req-maria-ferias',
+        employeeId: 'emp-clt',
+        employeeName: 'Maria Silva',
+        employeeAvatar: '',
+        type: 'time_off',
+        timeOffType: 'ferias',
+        date: '2027-01-04',
+        endDate: '2027-01-18',
+        daysCount: 15,
+        reason: 'Férias anuais',
+        status: 'approved',
+        createdAt: '01/12/2026',
+      },
+      {
+        id: 'req-ana-pending',
+        employeeId: 'emp-op-3',
+        employeeName: 'Ana Paula',
+        employeeAvatar: '',
+        type: 'time_off',
+        timeOffType: 'ferias',
+        date: '2027-01-10',
+        endDate: '2027-01-20',
+        daysCount: 11,
+        reason: 'Ainda pendente (não deve gerar conflito)',
+        status: 'pending',
+        createdAt: '02/12/2026',
+      },
+      {
+        id: 'req-joao-other-dept',
+        employeeId: 'emp-pj',
+        employeeName: 'João Costa',
+        employeeAvatar: '',
+        type: 'time_off',
+        timeOffType: 'ferias',
+        date: '2027-01-05',
+        endDate: '2027-01-15',
+        daysCount: 11,
+        reason: 'Outro departamento (Tecnologia)',
+        status: 'approved',
+        createdAt: '02/12/2026',
+      },
+    ];
+
+    const conflicts = findDepartmentTimeOffConflicts(
+      {
+        id: 'req-carlos-candidate',
+        employeeId: 'emp-op-2',
+        startDate: '2027-01-12',
+        endDate: '2027-01-25',
+      },
+      deptRequests,
+      deptEmployees
+    );
+
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0]).toMatchObject({
+      employeeId: 'emp-clt',
+      employeeName: 'Maria Silva',
+      department: 'Operações',
+      category: 'ferias',
+      categoryLabel: 'Férias',
+      overlapStart: '2027-01-12',
+      overlapEnd: '2027-01-18',
+      overlapDays: 7,
+    });
+    expect(conflicts[0].request.id).toBe('req-maria-ferias');
+
+    // Não gera conflito com o próprio colaborador
+    expect(
+      findDepartmentTimeOffConflicts(
+        {
+          id: 'req-maria-other',
+          employeeId: 'emp-clt',
+          startDate: '2027-01-10',
+          endDate: '2027-01-15',
+        },
+        deptRequests,
+        deptEmployees
+      )
+    ).toEqual([]);
+  });
+
+  it('expande férias e folgas aprovadas para exibição no calendário por data, colaborador e metadado legado', () => {
+    const legacyRequest: TimeOffRequest = {
+      id: 'req-legacy-ferias',
+      employeeId: 'emp-pj',
+      employeeName: 'João Costa',
+      employeeAvatar: '',
+      type: 'time_off',
+      date: '2027-02-01',
+      reason: '[TIPO_FOLGA:ferias] [FIM:2027-02-05] Descanso programado',
+      status: 'approved',
+      createdAt: '10/01/2027',
+    };
+
+    const allRequests = [...sampleRequests, legacyRequest];
+
+    // Dia dentro do período legado aprovado do João
+    const onFeb03 = getApprovedTimeOffsForDate('2027-02-03', allRequests, {
+      employeesById: new Map(sampleEmployees.map((emp) => [emp.id, emp])),
+    });
+
+    // Maria (licença maternidade 2026-11-15..2027-03-14) e João (férias legadas 2027-02-01..2027-02-05)
+    expect(onFeb03.map((item) => item.id)).toEqual(['req-legacy-ferias', 'req-mat']);
+    expect(onFeb03[0]).toMatchObject({
+      employeeName: 'João Costa',
+      category: 'ferias',
+      categoryLabel: 'Férias',
+      date: '2027-02-01',
+      endDate: '2027-02-05',
+      reason: 'Descanso programado',
+    });
+
+    // Filtro por colaborador específico retorna apenas o próprio
+    const onlyJoao = getApprovedTimeOffsForDate('2027-02-03', allRequests, {
+      employeeId: 'emp-pj',
+    });
+    expect(onlyJoao.map((item) => item.id)).toEqual(['req-legacy-ferias']);
+
+    // Pedidos pendentes, recusados e trocas (swap) nunca aparecem
+    const onDec20 = getApprovedTimeOffsForDate('2026-12-20', allRequests, {
+      employeeId: 'emp-pj',
+    });
+    expect(onDec20).toEqual([]);
   });
 });

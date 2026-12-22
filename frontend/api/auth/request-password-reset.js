@@ -4,7 +4,7 @@ import {
   escapeLikePattern,
   getSupabaseAdmin,
   getMailTransporter,
-  getSmtpUser,
+  getSmtpSender,
   getTrustedAppUrl,
   escapeHtml,
   isValidEmail,
@@ -45,7 +45,7 @@ export default async function handler(req, res) {
 
     const supabaseAdmin = getSupabaseAdmin();
     const transporter = getMailTransporter();
-    const senderEmail = getSmtpUser();
+    const senderEmail = getSmtpSender();
     const appUrl = getTrustedAppUrl();
 
     if (supabaseAdmin && transporter && senderEmail && appUrl) {
