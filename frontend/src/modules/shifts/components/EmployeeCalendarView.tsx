@@ -430,9 +430,10 @@ export const EmployeeCalendarView: React.FC<EmployeeCalendarViewProps> = ({
         
         {/* Cabeçalho & Barra da Semana Mobile com Degradê no Modo Claro */}
         <div
+          data-calendar-header={isLightTheme ? 'light-gradient' : undefined}
           className={`p-4 sm:p-5 rounded-3xl border mb-3.5 transition-all shadow-lg ${
             isLightTheme
-              ? 'border-rose-950/20 text-white'
+              ? 'calendar-header-gradient border-rose-950/20 text-white'
               : 'bg-[#13161f] border-white/10 text-white'
           }`}
           style={
@@ -812,13 +813,14 @@ export const EmployeeCalendarView: React.FC<EmployeeCalendarViewProps> = ({
           2. EXPERIÊNCIA DESKTOP COMPLETA (≥ 768px)
           ========================================================================= */}
       <div
+        data-calendar-header={isLightTheme && viewMode === 'Mensal' ? 'light-gradient' : undefined}
         className={`hidden md:block rounded-[32px] overflow-hidden min-h-[840px] font-sans transition-all duration-300 relative border ${
           isLightTheme
             ? viewMode === 'Semanal'
               ? 'bg-white text-slate-800 shadow-2xl border-slate-200/90'
               : viewMode === 'Diário'
                 ? 'bg-white text-slate-800 shadow-xl border border-slate-200/80 p-5 sm:p-6'
-                : 'text-slate-800 shadow-2xl border border-rose-950/20 p-5 sm:p-6'
+                : 'calendar-header-gradient text-slate-800 shadow-2xl border border-rose-950/20 p-5 sm:p-6'
             : viewMode === 'Semanal'
               ? 'bg-[#0f1115] text-white border-white/5 shadow-2xl'
               : 'bg-[#0f1115] text-white border border-white/5 shadow-2xl p-5 sm:p-6'
@@ -836,7 +838,8 @@ export const EmployeeCalendarView: React.FC<EmployeeCalendarViewProps> = ({
           <>
             {/* Top Header & Days Bar with Gradient */}
             <div
-              className="p-5 sm:p-6 pb-4 sm:pb-5 transition-all duration-300"
+              data-calendar-header={isLightTheme ? 'light-gradient' : undefined}
+              className={`p-5 sm:p-6 pb-4 sm:pb-5 transition-all duration-300 ${isLightTheme ? 'calendar-header-gradient' : ''}`}
               style={
                 isLightTheme
                   ? {

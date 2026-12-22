@@ -232,7 +232,7 @@ export const EmployeeSidebar: React.FC<EmployeeSidebarProps> = ({
                       className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-black flex items-center justify-center shadow-xs"
                       style={
                         isPresetBrand
-                          ? { background: "var(--brand-gradient-135)", color: "var(--brand-gradient-on)" }
+                          ? { backgroundColor: "var(--brand-primary)", color: "var(--brand-on-primary)" }
                           : isActive && isCustomOnlyBrand
                           ? { backgroundColor: "rgba(0,0,0,0.28)", color: "var(--brand-on-primary)" }
                           : { backgroundColor: "var(--brand-primary)", color: "var(--brand-on-primary)" }
@@ -465,7 +465,7 @@ export const EmployeeSidebar: React.FC<EmployeeSidebarProps> = ({
                     }`}
                     style={
                       isPresetBrand
-                        ? { background: "var(--brand-gradient-135)", color: "var(--brand-gradient-on)" }
+                        ? { backgroundColor: "var(--brand-primary)", color: "var(--brand-on-primary)" }
                         : isActive && isCustomOnlyBrand
                         ? { backgroundColor: "rgba(0,0,0,0.32)", color: "var(--brand-on-primary)" }
                         : { backgroundColor: "var(--brand-primary)", color: "var(--brand-on-primary)" }
@@ -493,7 +493,7 @@ export const EmployeeSidebar: React.FC<EmployeeSidebarProps> = ({
                   className="mr-3 min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-extrabold flex items-center justify-center"
                   style={
                     isPresetBrand
-                      ? { background: "var(--brand-gradient-135)", color: "var(--brand-gradient-on)" }
+                      ? { backgroundColor: "var(--brand-primary)", color: "var(--brand-on-primary)" }
                       : isActive && isCustomOnlyBrand
                       ? { backgroundColor: "rgba(0,0,0,0.28)", color: "var(--brand-on-primary)" }
                       : { backgroundColor: "var(--brand-primary)", color: "var(--brand-on-primary)" }
