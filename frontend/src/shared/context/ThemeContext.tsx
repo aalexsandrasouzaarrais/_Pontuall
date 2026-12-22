@@ -4,6 +4,7 @@ import { safeStorage } from '../utils/safeStorage';
 export type ThemeMode = 'light' | 'dark';
 
 export interface BrandRuntimeState {
+  presetId?: string | null;
   appName: string;
   logoLightUrl: string | null;
   logoDarkUrl: string | null;
@@ -105,6 +106,13 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       appliedCssKeysRef.current = keys;
       root.setAttribute('data-brand-custom', 'true');
+      if (branding.presetId) {
+        root.setAttribute('data-brand-source', 'preset');
+        root.setAttribute('data-brand-preset', branding.presetId);
+      } else {
+        root.setAttribute('data-brand-source', 'custom');
+        root.removeAttribute('data-brand-preset');
+      }
 
       if (branding.googleFontQuery) {
         const fontHref = `https://fonts.googleapis.com/css2?family=${branding.googleFontQuery}&display=swap`;
@@ -139,6 +147,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     } else {
       root.removeAttribute('data-brand-custom');
+      root.removeAttribute('data-brand-source');
+      root.removeAttribute('data-brand-preset');
       if (existingFontLink) {
         existingFontLink.remove();
       }

@@ -68,6 +68,8 @@ export const EmployeeSidebar: React.FC<EmployeeSidebarProps> = ({
   const [logoError, setLogoError] = useState(false);
   const { branding } = useTheme();
   const isCustomBrand = Boolean(branding?.isCustom);
+  const isPresetBrand = Boolean(branding?.isCustom && branding?.presetId);
+  const isCustomOnlyBrand = Boolean(branding?.isCustom && !branding?.presetId);
   const brandAppName = 'Pontual';
   const customLogoExpanded = branding?.faviconUrl || null;
   const customLogoCollapsed = branding?.faviconUrl || null;
@@ -205,7 +207,18 @@ export const EmployeeSidebar: React.FC<EmployeeSidebarProps> = ({
                     : "text-slate-400 hover:text-white hover:bg-white/5"
                 }`}
                 style={
-                  isActive && isCustomBrand
+                  isActive && isPresetBrand
+                    ? isLightTheme
+                      ? {
+                          background: "linear-gradient(90deg, color-mix(in srgb, var(--brand-grad-mid) 18%, transparent), color-mix(in srgb, var(--brand-accent-text) 18%, transparent))",
+                          color: "var(--brand-highlight)",
+                        }
+                      : {
+                          background: "linear-gradient(90deg, color-mix(in srgb, var(--brand-grad-mid) 34%, transparent), color-mix(in srgb, var(--brand-accent-text) 20%, transparent))",
+                          color: "var(--brand-accent-text)",
+                          border: "1px solid color-mix(in srgb, var(--brand-accent-text) 42%, transparent)",
+                        }
+                    : isActive && isCustomOnlyBrand
                     ? { backgroundColor: "var(--brand-primary)", color: "var(--brand-on-primary)" }
                     : undefined
                 }
@@ -218,7 +231,9 @@ export const EmployeeSidebar: React.FC<EmployeeSidebarProps> = ({
                     <span
                       className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-black flex items-center justify-center shadow-xs"
                       style={
-                        isActive && isCustomBrand
+                        isPresetBrand
+                          ? { backgroundColor: "var(--brand-primary)", color: "var(--brand-on-primary)" }
+                          : isActive && isCustomOnlyBrand
                           ? { backgroundColor: "rgba(0,0,0,0.28)", color: "var(--brand-on-primary)" }
                           : { backgroundColor: "var(--brand-primary)", color: "var(--brand-on-primary)" }
                       }
@@ -232,6 +247,14 @@ export const EmployeeSidebar: React.FC<EmployeeSidebarProps> = ({
                     className="absolute bottom-1 left-2.5 right-2.5 h-0.5 rounded-full"
                     style={{
                       background: "linear-gradient(90deg, #96183C, #F89847)",
+                    }}
+                  />
+                )}
+                {isActive && isPresetBrand && (
+                  <span
+                    className="absolute bottom-1 left-2.5 right-2.5 h-0.5 rounded-full"
+                    style={{
+                      background: "linear-gradient(90deg, var(--brand-grad-mid), var(--brand-accent-text))",
                     }}
                   />
                 )}
@@ -364,7 +387,11 @@ export const EmployeeSidebar: React.FC<EmployeeSidebarProps> = ({
               aria-current={isActive ? "page" : undefined}
               className={`group relative flex items-center h-12 rounded-xl text-left cursor-pointer transition-all duration-200 outline-none ${
   isActive
-    ? isCustomBrand
+    ? isPresetBrand
+      ? isLightTheme
+        ? "font-bold"
+        : "text-white font-bold"
+      : isCustomOnlyBrand
       ? "font-bold shadow-sm"
       : isLightTheme
       ? "bg-gradient-to-r from-[#96183C]/30 via-[#96183C]/18 to-[#F89847]/22 text-[#96183C] font-bold"
@@ -374,18 +401,39 @@ export const EmployeeSidebar: React.FC<EmployeeSidebarProps> = ({
     : "text-slate-400 hover:text-white hover:bg-white/5 font-semibold"
 }`}
               style={
-                isActive && isCustomBrand
+                isActive && isPresetBrand
+                  ? isLightTheme
+                    ? {
+                        background:
+                          "linear-gradient(90deg, color-mix(in srgb, var(--brand-grad-mid) 24%, transparent) 0%, color-mix(in srgb, var(--brand-grad-mid) 14%, transparent) 55%, color-mix(in srgb, var(--brand-accent-text) 20%, transparent) 100%)",
+                        color: "var(--brand-highlight)",
+                      }
+                    : {
+                        background:
+                          "linear-gradient(90deg, color-mix(in srgb, var(--brand-grad-mid) 30%, transparent) 0%, color-mix(in srgb, var(--brand-grad-mid) 15%, transparent) 55%, color-mix(in srgb, var(--brand-accent-text) 16%, transparent) 100%)",
+                        color: "#FFFFFF",
+                      }
+                  : isActive && isCustomOnlyBrand
                   ? { backgroundColor: "var(--brand-primary)", color: "var(--brand-on-primary)" }
                   : undefined
               }
             >
-              {/* Active left bar (somente no tema padrão Pontual) */}
+              {/* Active left bar (tema padrão Pontual e Temas Prontos) */}
               {isActive && !isCustomBrand && (
                 <span
                   className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full"
                   style={{
                     background: "linear-gradient(180deg, #96183C, #F89847)",
                     boxShadow: "0 0 10px #F89847aa",
+                  }}
+                />
+              )}
+              {isActive && isPresetBrand && (
+                <span
+                  className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full"
+                  style={{
+                    background: "linear-gradient(180deg, var(--brand-grad-mid), var(--brand-accent-text))",
+                    boxShadow: "0 0 10px color-mix(in srgb, var(--brand-accent-text) 65%, transparent)",
                   }}
                 />
               )}
@@ -402,6 +450,7 @@ export const EmployeeSidebar: React.FC<EmployeeSidebarProps> = ({
                       ? "text-slate-500 group-hover:text-[#96183C]"
                       : "text-slate-400 group-hover:text-white"
                   }`}
+                  style={isActive && isPresetBrand ? { color: "var(--brand-accent-text)" } : undefined}
                 >
                   {item.icon}
                 </span>
@@ -415,7 +464,9 @@ export const EmployeeSidebar: React.FC<EmployeeSidebarProps> = ({
                         : "border-[#0F1117]"
                     }`}
                     style={
-                      isActive && isCustomBrand
+                      isPresetBrand
+                        ? { backgroundColor: "var(--brand-primary)", color: "var(--brand-on-primary)" }
+                        : isActive && isCustomOnlyBrand
                         ? { backgroundColor: "rgba(0,0,0,0.32)", color: "var(--brand-on-primary)" }
                         : { backgroundColor: "var(--brand-primary)", color: "var(--brand-on-primary)" }
                     }
@@ -441,7 +492,9 @@ export const EmployeeSidebar: React.FC<EmployeeSidebarProps> = ({
                 <span
                   className="mr-3 min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-extrabold flex items-center justify-center"
                   style={
-                    isActive && isCustomBrand
+                    isPresetBrand
+                      ? { backgroundColor: "var(--brand-primary)", color: "var(--brand-on-primary)" }
+                      : isActive && isCustomOnlyBrand
                       ? { backgroundColor: "rgba(0,0,0,0.28)", color: "var(--brand-on-primary)" }
                       : { backgroundColor: "var(--brand-primary)", color: "var(--brand-on-primary)" }
                   }

@@ -582,7 +582,7 @@ export const PjTimesheetTracker: React.FC<PjTimesheetTrackerProps> = ({
           {!isRunning ? (
             <button
               onClick={handleStartTimer}
-              className="col-span-2 py-2.5 px-3 rounded-xl font-bold text-xs text-white shadow-lg flex items-center justify-center gap-2 cursor-pointer transition-all hover:scale-[1.01] hover:brightness-110"
+              className="pj-timer-action col-span-2 py-2.5 px-3 rounded-xl font-bold text-xs text-white shadow-lg flex items-center justify-center gap-2 cursor-pointer transition-all hover:scale-[1.01] hover:brightness-110"
               style={{ background: '#670D20' }}
             >
               <Play className="w-4 h-4 fill-white" />
@@ -601,7 +601,7 @@ export const PjTimesheetTracker: React.FC<PjTimesheetTrackerProps> = ({
               ) : (
                 <button
                   onClick={handlePauseTimer}
-                  className="py-2 px-3 rounded-xl font-bold text-xs text-white shadow-md flex items-center justify-center gap-1.5 cursor-pointer hover:brightness-110 transition-all"
+                  className="pj-timer-action py-2 px-3 rounded-xl font-bold text-xs text-white shadow-md flex items-center justify-center gap-1.5 cursor-pointer hover:brightness-110 transition-all"
                   style={{ background: '#670D20' }}
                 >
                   <Pause className="w-3.5 h-3.5 fill-current" />
@@ -799,7 +799,7 @@ export const PjTimesheetTracker: React.FC<PjTimesheetTrackerProps> = ({
             <div className="flex items-center gap-2 w-full">
               <button
                 onClick={handleStartTimer}
-                className="flex-1 px-5 py-3 rounded-2xl font-black text-xs sm:text-sm text-white shadow-xl hover:scale-[1.02] active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                className="pj-timer-action flex-1 px-5 py-3 rounded-2xl font-black text-xs sm:text-sm text-white shadow-xl hover:scale-[1.02] active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer"
                 style={{ background: '#670D20' }}
               >
                 <Play className="w-4 h-4 fill-white" />
@@ -830,7 +830,7 @@ export const PjTimesheetTracker: React.FC<PjTimesheetTrackerProps> = ({
               ) : (
                 <button
                   onClick={handlePauseTimer}
-                  className="px-4 py-2.5 rounded-xl font-bold text-xs text-white shadow-lg transition-all flex items-center gap-1.5 cursor-pointer hover:brightness-110"
+                  className="pj-timer-action px-4 py-2.5 rounded-xl font-bold text-xs text-white shadow-lg transition-all flex items-center gap-1.5 cursor-pointer hover:brightness-110"
                   style={{ background: '#670D20' }}
                   title="Pausa para almoço, descanso ou interrupção"
                 >

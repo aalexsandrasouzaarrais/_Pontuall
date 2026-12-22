@@ -402,6 +402,362 @@ html[data-brand-custom="true"] ::-webkit-scrollbar-thumb:hover {
   background: color-mix(in srgb, var(--brand-primary) 70%, transparent);
 }
 
+/* 10. Ajustes exclusivos dos Temas Prontos (não afeta Versão Padrão nem Minha Marca) */
+/* Balões de mensagens enviadas em todos os chats: fundo neutro e texto legível (preto no modo claro, branco no modo escuro) */
+/* Especificidade (0, 7, 1) supera as regras genéricas de gradiente inline (0, 6, 3) sem modificar Minha Marca */
+html[data-brand-custom="true"][data-brand-source="preset"].light .chat-workspace .chat-bubble-own[data-chat-bubble="own"][style] {
+  background: #f1f5f9 !important;
+  background-color: #f1f5f9 !important;
+  background-image: none !important;
+  -webkit-background-clip: border-box !important;
+  background-clip: border-box !important;
+  color: #0f172a !important;
+  -webkit-text-fill-color: currentColor !important;
+  border: 1px solid #cbd5e1 !important;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08) !important;
+}
+
+html[data-brand-custom="true"][data-brand-source="preset"].dark .chat-workspace .chat-bubble-own[data-chat-bubble="own"][style] {
+  background: #272a35 !important;
+  background-color: #272a35 !important;
+  background-image: none !important;
+  -webkit-background-clip: border-box !important;
+  background-clip: border-box !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: currentColor !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28) !important;
+}
+
+html[data-brand-custom="true"][data-brand-source="preset"].light .chat-workspace .chat-bubble-own[data-chat-bubble="own"] .chat-bubble-own-reply {
+  background-color: #e2e8f0 !important;
+  border-color: #64748b !important;
+  color: #1e293b !important;
+  -webkit-text-fill-color: currentColor !important;
+}
+
+html[data-brand-custom="true"][data-brand-source="preset"].dark .chat-workspace .chat-bubble-own[data-chat-bubble="own"] .chat-bubble-own-reply {
+  background-color: rgba(0, 0, 0, 0.3) !important;
+  border-color: rgba(255, 255, 255, 0.35) !important;
+  color: #e2e8f0 !important;
+  -webkit-text-fill-color: currentColor !important;
+}
+
+html[data-brand-custom="true"][data-brand-source="preset"].light .chat-workspace .chat-bubble-own[data-chat-bubble="own"] .chat-bubble-edit-cancel {
+  background-color: #e2e8f0 !important;
+  color: #0f172a !important;
+}
+
+/* 10A. Fundos e superfícies neutras dos Temas Prontos (Opção A: padrão Pontual + Sweet Sorbet preservado) */
+html[data-brand-custom="true"][data-brand-source="preset"].light,
+html[data-brand-custom="true"][data-brand-source="preset"].light body,
+html[data-brand-custom="true"][data-brand-source="preset"].light .orbit-calendar,
+html[data-brand-custom="true"][data-brand-source="preset"].light [class*="bg-[#f8fafc]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].light [class*="bg-[#fffdf8]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].light [class*="bg-[#f4f5f8]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].light [class*="bg-[#fff5f2]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].light [class*="bg-[#fff9f3]" i] {
+  background-color: var(--brand-preset-bg) !important;
+}
+
+html[data-brand-custom="true"][data-brand-source="preset"].light [class*="bg-white/95"] {
+  background-color: color-mix(in srgb, var(--brand-preset-surface) 95%, transparent) !important;
+}
+
+html[data-brand-custom="true"][data-brand-source="preset"].dark,
+html[data-brand-custom="true"][data-brand-source="preset"].dark body,
+html[data-brand-custom="true"][data-brand-source="preset"].dark .orbit-calendar,
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#0b0b0e]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#0b0c10]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#0b0d13]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#0d0e12]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#0c0d10]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#0f1016]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#0a0b0e]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#0c0e13]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#0e0f12]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#0f1115]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#0f1117]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#0d0f15]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#0e1017]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#101115]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#10121a]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#111216]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#121318]" i] {
+  background-color: var(--brand-preset-bg) !important;
+}
+
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#12131a]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#12141c]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#14151c]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#14161f]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#15161b]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#15161c]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#151822]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#161720]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#171820]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="from-[#171820]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#181920]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#181922]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#181a22]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#181a24]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#1a1b22]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#1a1c24]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#1a1d24]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#1a1d26]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#1a1d27]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#1b1d28]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#1c1d26]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#1c1f2b]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#1e202b]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#1f202b]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#1f222c]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#202430]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="bg-[#252834]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [style*="rgb(17, 18, 22)" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [style*="rgb(20, 22, 31)" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [style*="rgb(21, 24, 30)" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [style*="rgb(25, 10, 18)" i] {
+  background: var(--brand-preset-surface) !important;
+  background-color: var(--brand-preset-surface) !important;
+  background-image: none !important;
+}
+
+/* 10B. Botões, badges e destaques sólidos primários dos Temas Prontos em cor sólida (herdam Seção 3: --brand-primary / --brand-on-primary) */
+/* Mantém contraste de textos internos .text-white em temas com primária clara (ex.: Sweet Sorbet) */
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="bg-[#96183c]" i]:not([class*="bg-[#96183c]/" i]) :is(.text-white, [class*="text-white/"]),
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" bg-[#96183c]" i]:not([class*="bg-[#96183c]/" i]) :is(.text-white, [class*="text-white/"]),
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="bg-[#9f243c]" i]:not([class*="bg-[#9f243c]/" i]) :is(.text-white, [class*="text-white/"]),
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" bg-[#9f243c]" i]:not([class*="bg-[#9f243c]/" i]) :is(.text-white, [class*="text-white/"]),
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="bg-[#4a0e19]" i]:not([class*="bg-[#4a0e19]/" i]) :is(.text-white, [class*="text-white/"]),
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" bg-[#4a0e19]" i]:not([class*="bg-[#4a0e19]/" i]) :is(.text-white, [class*="text-white/"]) {
+  color: var(--brand-on-primary) !important;
+}
+
+/* Botão "Hoje" sobre o cabeçalho em degradê do calendário no modo claro: cor sólida mais escura do tema para contraste nítido */
+html[data-brand-custom="true"][data-brand-source="preset"].light [class^="bg-[#5b0d23]" i]:not([class*="bg-[#5b0d23]/" i]),
+html[data-brand-custom="true"][data-brand-source="preset"].light [class*=" bg-[#5b0d23]" i]:not([class*="bg-[#5b0d23]/" i]),
+html[data-brand-custom="true"][data-brand-source="preset"].light [class^="bg-[#4a091b]" i]:not([class*="bg-[#4a091b]/" i]),
+html[data-brand-custom="true"][data-brand-source="preset"].light [class*=" bg-[#4a091b]" i]:not([class*="bg-[#4a091b]/" i]) {
+  background-color: var(--brand-primary-dark) !important;
+  background-image: none !important;
+  color: #ffffff !important;
+}
+
+/* 10C. Cabeçalho do calendário no modo claro preserva degradê do tema pronto (botões inline herdam a Seção 5 em cor sólida) */
+/* Especificidade (0, 7, 1) supera a Seção 5 (0, 6, 3) exclusivamente no cabeçalho claro dos Temas Prontos */
+html[data-brand-custom="true"][data-brand-source="preset"].light .calendar-header-gradient[data-calendar-header="light-gradient"][style*="linear-gradient" i][style] {
+  background: var(--brand-gradient) !important;
+  background-color: var(--brand-grad-mid) !important;
+  -webkit-background-clip: border-box !important;
+  background-clip: border-box !important;
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--brand-grad-mid) 26%, transparent) !important;
+}
+
+/* 10D. Controles do cronômetro PJ (#670D20) em cor sólida primária e badges decorativos PJ */
+html[data-brand-custom="true"][data-brand-source="preset"] [style*="rgb(103, 13, 32)" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [style*="#670d20" i],
+html[data-brand-custom="true"][data-brand-source="preset"] .pj-timer-action {
+  background: var(--brand-primary) !important;
+  background-color: var(--brand-primary) !important;
+  background-image: none !important;
+  color: var(--brand-on-primary) !important;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--brand-primary) 32%, transparent) !important;
+}
+
+html[data-brand-custom="true"][data-brand-source="preset"] .pj-accent-badge {
+  background-color: color-mix(in srgb, var(--brand-primary) 15%, transparent) !important;
+  color: var(--brand-highlight) !important;
+}
+
+/* 10E. Botões, badges e destaques com classes Tailwind bg-gradient-to-* em cor sólida primária (preserva .bg-clip-text e filetes decorativos) */
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="bg-gradient-to-"][class*="from-[#96183c]" i]:not([class*="from-[#96183c]/" i]):not(.bg-clip-text):not([class*="h-1.5"]):not([class*="h-[2px]"]):not([class*="h-[3px]"]),
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="bg-gradient-to-"][class*="from-[#9f243c]" i]:not([class*="from-[#9f243c]/" i]):not(.bg-clip-text):not([class*="h-1.5"]):not([class*="h-[2px]"]):not([class*="h-[3px]"]),
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="bg-gradient-to-"][class*="from-[#640c1e]" i]:not([class*="from-[#640c1e]/" i]):not(.bg-clip-text):not([class*="h-1.5"]):not([class*="h-[2px]"]):not([class*="h-[3px]"]),
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="bg-gradient-to-"][class*="from-[#f89847]" i]:not([class*="from-[#f89847]/" i]):not(.bg-clip-text):not([class*="h-1.5"]):not([class*="h-[2px]"]):not([class*="h-[3px]"]),
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="bg-gradient-to-"][class*="from-[#a40e3a]" i]:not(.bg-clip-text):not([class*="h-1.5"]):not([class*="h-[2px]"]):not([class*="h-[3px]"]),
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="bg-gradient-to-"][class*="from-[#990d36]" i]:not(.bg-clip-text):not([class*="h-1.5"]):not([class*="h-[2px]"]):not([class*="h-[3px]"]),
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="bg-gradient-to-"][class*="from-[#e3483f]" i]:not(.bg-clip-text):not([class*="h-1.5"]):not([class*="h-[2px]"]):not([class*="h-[3px]"]),
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="bg-gradient-to-"][class*="to-[#b32047]" i]:not(.bg-clip-text):not([class*="h-1.5"]):not([class*="h-[2px]"]):not([class*="h-[3px]"]) {
+  background-color: var(--brand-primary) !important;
+  background-image: none !important;
+  color: var(--brand-on-primary) !important;
+}
+
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="from-[#96183c]/" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="from-[#faf0ac]/" i] {
+  --tw-gradient-from: color-mix(in srgb, var(--brand-grad-mid) 22%, transparent) !important;
+}
+
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="to-[#f89847]/" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="to-[#f59242]/" i] {
+  --tw-gradient-to: color-mix(in srgb, var(--brand-grad-end) 14%, transparent) !important;
+}
+
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="via-[#9f243c]" i]:not([class*="via-[#9f243c]/" i]),
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="via-[#f59242]" i]:not([class*="via-[#f59242]/" i]),
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="via-[#b32047]" i]:not([class*="via-[#b32047]/" i]),
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="via-[#801433]" i]:not([class*="via-[#801433]/" i]) {
+  --tw-gradient-via: var(--brand-grad-mid) !important;
+}
+
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="to-[#9f243c]" i]:not([class*="to-[#9f243c]/" i]),
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="to-[#96183c]" i]:not([class*="to-[#96183c]/" i]),
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="to-[#640c1e]" i]:not([class*="to-[#640c1e]/" i]),
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="to-[#b32047]" i]:not([class*="to-[#b32047]/" i]),
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="to-[#f89642]" i]:not([class*="to-[#f89642]/" i]),
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="to-[#fceabb]" i]:not([class*="to-[#fceabb]/" i]) {
+  --tw-gradient-to: var(--brand-grad-end) !important;
+}
+
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="shadow-[#96183c]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="shadow-[#9f243c]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="shadow-[#7a1428]" i] {
+  --tw-shadow-color: color-mix(in srgb, var(--brand-primary) 35%, transparent) !important;
+}
+
+/* Filetes decorativos tricolores (topo de modais h-1.5 / h-1, linhas conectoras h-[2px] / h-[3px] e barras dos eyebrows h-0.5) */
+/* Especificidade (0, 7, 2+) nos filetes inline supera a Seção 5 (0, 6, 3) */
+html[data-brand-custom="true"][data-brand-source="preset"] body [class*="h-1.5"][class*="bg-gradient-to-"],
+html[data-brand-custom="true"][data-brand-source="preset"] body [class*="h-[2px]"][class*="bg-gradient-to-"],
+html[data-brand-custom="true"][data-brand-source="preset"] body [class*="h-[3px]"][class*="bg-gradient-to-"],
+html[data-brand-custom="true"][data-brand-source="preset"] body [class*="h-0.5"][class*="rounded-full"][style*="linear-gradient" i][style][class]:not(nav *),
+html[data-brand-custom="true"][data-brand-source="preset"] body [class*="h-1 "][class*="w-full"][style*="linear-gradient" i][style][class] {
+  background: var(--brand-decor-gradient) !important;
+  background-image: var(--brand-decor-gradient) !important;
+  box-shadow: none !important;
+}
+
+/* Faixa de pré-visualização do degradê nos Temas Prontos (não afeta Minha Marca nem Versão Padrão) */
+html[data-brand-custom="true"][data-brand-source="preset"] body .h-2\.5.w-full.rounded-full[style*="linear-gradient" i][style] {
+  background-image: var(--brand-decor-gradient) !important;
+}
+
+/* 10F. Separação real entre Cor Primária (--brand-highlight) e Cor Accent (--brand-accent-text) */
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="text-[#96183c]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" text-[#96183c]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="text-[#9f243c]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" text-[#9f243c]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="text-[#640c1e]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" text-[#640c1e]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="text-[#5b0d23]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" text-[#5b0d23]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="text-[#c92a49]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" text-[#c92a49]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class^="text-[#96183c]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*=" text-[#96183c]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class^="text-[#9f243c]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*=" text-[#9f243c]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class^="text-[#c92a49]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*=" text-[#c92a49]" i] {
+  color: var(--brand-highlight) !important;
+}
+
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="text-[#f89847]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" text-[#f89847]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="text-[#f59242]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" text-[#f59242]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="text-[#f89642]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" text-[#f89642]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="text-[#f9de97]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" text-[#f9de97]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="text-[#faf0ac]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" text-[#faf0ac]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="text-[#f59e45]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" text-[#f59e45]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="text-[#f47b3b]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" text-[#f47b3b]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="text-[#f59e0b]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" text-[#f59e0b]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].light [class^="text-[#f89847]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].light [class*=" text-[#f89847]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].light [class^="text-[#f59242]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].light [class*=" text-[#f59242]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].light [class^="text-[#f89642]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].light [class*=" text-[#f89642]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].light [class^="text-[#f59e45]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].light [class*=" text-[#f59e45]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].light [class^="text-[#f47b3b]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].light [class*=" text-[#f47b3b]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].light [class^="text-[#f59e0b]" i],
+html[data-brand-custom="true"][data-brand-source="preset"].light [class*=" text-[#f59e0b]" i] {
+  color: var(--brand-accent-text) !important;
+}
+
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="ring-[#96183c]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" ring-[#96183c]" i] {
+  --tw-ring-color: var(--brand-highlight) !important;
+}
+
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="ring-[#f89847]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" ring-[#f89847]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="ring-[#f59242]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" ring-[#f59242]" i] {
+  --tw-ring-color: var(--brand-accent-text) !important;
+}
+
+/* 10G. Corrige bordas hover:border-[#...] e focus:border-[#...] e separa Primária vs Accent */
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="border-[#96183c]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" border-[#96183c]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="border-[#9f243c]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" border-[#9f243c]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="border-[#7a1428]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" border-[#7a1428]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="border-[#8a202a]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" border-[#8a202a]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="border-[#e65a37]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" border-[#e65a37]" i] {
+  border-color: color-mix(in srgb, var(--brand-highlight) 48%, transparent) !important;
+}
+
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="border-[#f89847]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" border-[#f89847]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="border-[#f59242]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" border-[#f59242]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class^="border-[#f89642]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*=" border-[#f89642]" i] {
+  border-color: color-mix(in srgb, var(--brand-accent-text) 52%, transparent) !important;
+}
+
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="hover:border-[#" i]:not([class^="border-[#96183c" i]):not([class*=" border-[#96183c" i]):not([class^="border-[#9f243c" i]):not([class*=" border-[#9f243c" i]):not([class^="border-[#f59242" i]):not([class*=" border-[#f59242" i]):not([class^="border-[#f89847" i]):not([class*=" border-[#f89847" i]):not([class^="border-[#f89642" i]):not([class*=" border-[#f89642" i]),
+html[data-brand-custom="true"][data-brand-source="preset"].dark [class*="focus:border-[#" i]:not([class^="border-[#96183c" i]):not([class*=" border-[#96183c" i]):not([class^="border-[#9f243c" i]):not([class*=" border-[#9f243c" i]):not([class^="border-[#f59242" i]):not([class*=" border-[#f59242" i]):not([class^="border-[#f89847" i]):not([class*=" border-[#f89847" i]):not([class^="border-[#f89642" i]):not([class*=" border-[#f89642" i]) {
+  border-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+html[data-brand-custom="true"][data-brand-source="preset"].light [class*="hover:border-[#" i]:not([class^="border-[#96183c" i]):not([class*=" border-[#96183c" i]):not([class^="border-[#9f243c" i]):not([class*=" border-[#9f243c" i]):not([class^="border-[#f59242" i]):not([class*=" border-[#f59242" i]):not([class^="border-[#f89847" i]):not([class*=" border-[#f89847" i]):not([class^="border-[#f89642" i]):not([class*=" border-[#f89642" i]),
+html[data-brand-custom="true"][data-brand-source="preset"].light [class*="focus:border-[#" i]:not([class^="border-[#96183c" i]):not([class*=" border-[#96183c" i]):not([class^="border-[#9f243c" i]):not([class*=" border-[#9f243c" i]):not([class^="border-[#f59242" i]):not([class*=" border-[#f59242" i]):not([class^="border-[#f89847" i]):not([class*=" border-[#f89847" i]):not([class^="border-[#f89642" i]):not([class*=" border-[#f89642" i]) {
+  border-color: #cbd5e1 !important;
+}
+
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="hover:border-[#96183c" i]:hover,
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="hover:border-[#9f243c" i]:hover,
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="focus:border-[#96183c" i]:focus,
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="focus:border-[#9f243c" i]:focus {
+  border-color: var(--brand-highlight) !important;
+}
+
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="hover:border-[#f59242" i]:hover,
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="hover:border-[#f89847" i]:hover,
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="hover:border-[#f89642" i]:hover,
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="focus:border-[#f59242" i]:focus,
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="focus:border-[#f89847" i]:focus,
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="focus:border-[#f89642" i]:focus {
+  border-color: var(--brand-accent-text) !important;
+}
+
+/* 10H. Glow radial duplo nos Hero Banners (Primária + Accent, estilo Pontual original) */
+html[data-brand-custom="true"][data-brand-source="preset"] [style*="radial-gradient" i][style*="100, 12, 30" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [style*="radial-gradient" i][style*="150, 24, 60" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [style*="radial-gradient" i][style*="159, 36, 60" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [style*="radial-gradient" i][style*="245, 146, 66" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [style*="radial-gradient" i][style*="248, 152, 71" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [style*="radial-gradient" i][style*="#96183c" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [style*="radial-gradient" i][style*="#f89847" i] {
+  background:
+    radial-gradient(circle at 86% 20%, color-mix(in srgb, var(--brand-accent-text) 20%, transparent) 0%, transparent 48%),
+    radial-gradient(circle at 58% 45%, color-mix(in srgb, var(--brand-grad-mid) 22%, transparent) 0%, transparent 62%) !important;
+}
+
 /* Componentes que utilizavam a identidade verde/roxa recebem a nova paleta,
    sem alterar os tons neutros ou as cores de status do sistema. */
 [class*="bg-[#166534]"],
@@ -784,5 +1140,48 @@ input::-ms-clear {
   display: none !important;
   width: 0 !important;
   height: 0 !important;
+}
+
+/* 10I. Títulos em gradiente de todos os Hero Banners nos Temas Prontos (supera .manager-scope.light) */
+html[data-brand-custom="true"][data-brand-source="preset"] :where(h1, h2) span[style*="linear-gradient" i],
+html[data-brand-custom="true"][data-brand-source="preset"] :where(h1, h2) .bg-clip-text,
+html[data-brand-custom="true"][data-brand-source="preset"] .pj-title-gradient,
+html[data-brand-custom="true"][data-brand-source="preset"] .manager-scope .approvals-title-highlight,
+html[data-brand-custom="true"][data-brand-source="preset"] .manager-scope .attendance-title-highlight,
+html[data-brand-custom="true"][data-brand-source="preset"] .manager-scope .reminders-title-highlight,
+html[data-brand-custom="true"][data-brand-source="preset"] .approvals-title-highlight,
+html[data-brand-custom="true"][data-brand-source="preset"] .attendance-title-highlight,
+html[data-brand-custom="true"][data-brand-source="preset"] .reminders-title-highlight,
+html[data-brand-custom="true"][data-brand-source="preset"] .bg-clip-text[style*="linear-gradient" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="from-[#f4f4f5]" i][class*="to-[#f97316]" i],
+html[data-brand-custom="true"][data-brand-source="preset"] [class*="from-[#96183c]" i][class*="to-[#c98200]" i] {
+  background-color: transparent !important;
+  background-image: var(--brand-title-gradient) !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
+  color: transparent !important;
+  box-shadow: none !important;
+}
+
+/* 10J. Fundo do modo claro em .manager-scope nos Temas Prontos (preserva Sweet Sorbet #FAF8F2) */
+html[data-brand-custom="true"][data-brand-source="preset"].light .manager-scope {
+  background-color: var(--brand-preset-bg) !important;
+}
+
+/* 10K. Scrollbars acompanhando a paleta dos Temas Prontos (supera .custom-scrollbar e html.light *) */
+html[data-brand-custom="true"][data-brand-source="preset"] *,
+html[data-brand-custom="true"][data-brand-source="preset"] .custom-scrollbar {
+  scrollbar-color: color-mix(in srgb, var(--brand-accent-text) 52%, transparent) transparent !important;
+}
+
+html[data-brand-custom="true"][data-brand-source="preset"] ::-webkit-scrollbar-thumb,
+html[data-brand-custom="true"][data-brand-source="preset"] .custom-scrollbar::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--brand-accent-text) 42%, transparent) !important;
+}
+
+html[data-brand-custom="true"][data-brand-source="preset"] ::-webkit-scrollbar-thumb:hover,
+html[data-brand-custom="true"][data-brand-source="preset"] .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--brand-accent-text) 72%, transparent) !important;
 }
 

@@ -359,6 +359,10 @@ export function getSmtpUser() {
   return cleanSmtpEnv(process.env.EMAIL_USER);
 }
 
+export function getSmtpSender() {
+  return cleanSmtpEnv(process.env.EMAIL_FROM) || cleanSmtpEnv(process.env.EMAIL_USER);
+}
+
 export function getMailTransporter() {
   const cfg = resolveSmtpConfig();
   if (!cfg.user || !cfg.pass) return null;

@@ -187,6 +187,7 @@ function toBrandRuntimeState(config: CompanyBrandingConfig): BrandRuntimeState {
   const safe = sanitizeBrandingConfig(config);
   const font = getFontOption(safe.fontFamily);
   return {
+    presetId: safe.presetId,
     appName: safe.appName,
     logoLightUrl: safe.logoLightUrl,
     logoDarkUrl: safe.logoDarkUrl,
@@ -2814,6 +2815,7 @@ function AppContent() {
               <EmployeeCalendarView
                 employee={activeEmployee}
                 shifts={shifts}
+                timeOffRequests={requests}
                 onShiftClick={handleOpenShiftDetails}
                 onRequestTimeOff={() => { setEditingRequest(null); setIsSwapModalOpen(true); }}
                 onSendJustification={() => { setEditingJustification(null); setJustificationPrefill(null); setIsJustificationModalOpen(true); }}

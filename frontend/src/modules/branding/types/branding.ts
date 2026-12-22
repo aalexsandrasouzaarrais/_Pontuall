@@ -17,6 +17,13 @@ export interface BrandPalette {
   surface: string;
 }
 
+export interface BrandThemeGradient {
+  start: string;
+  mid: string;
+  end: string;
+  stops?: string[];
+}
+
 export interface BrandThemePreset {
   id: string;
   name: string;
@@ -25,6 +32,14 @@ export interface BrandThemePreset {
   palette: BrandPalette;
   darkSurface?: string;
   darkBackground?: string;
+  gradient?: BrandThemeGradient;
+  titleGradientLight?: string[];
+  titleGradientDark?: string[];
+  decorGradientStops?: string[];
+  highlightLight?: string;
+  highlightDark?: string;
+  accentTextLight?: string;
+  accentTextDark?: string;
 }
 
 export interface CompanyBrandingConfig {
