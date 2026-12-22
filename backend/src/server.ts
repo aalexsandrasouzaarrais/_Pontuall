@@ -61,6 +61,7 @@ function buildAllowedOrigins(): Set<string> {
 }
 
 const allowedOrigins = buildAllowedOrigins();
+const DEV_LOCAL_ORIGIN_REGEX = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
 // Middlewares
 app.use(cors({
@@ -70,7 +71,10 @@ app.use(cors({
       return;
     }
     const normalized = origin.trim().replace(/\/+$/, '');
-    if (allowedOrigins.has(normalized)) {
+    if (
+      allowedOrigins.has(normalized) ||
+      (process.env.NODE_ENV !== 'production' && DEV_LOCAL_ORIGIN_REGEX.test(normalized))
+    ) {
       callback(null, true);
       return;
     }

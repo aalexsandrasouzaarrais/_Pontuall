@@ -577,14 +577,14 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
             className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-extrabold transition-all border cursor-pointer ${
               selectedCollaboratorId === null
                 ? isDark
-                  ? 'border-[#f89847] text-[#faf0ac] shadow-[0_0_12px_rgba(248,152,71,0.4)]'
+                  ? 'border-[#b93259] text-white shadow-sm'
                   : 'border-[#96183c] text-white shadow-sm'
                 : isDark
                   ? 'border-white/10 text-slate-400 hover:text-white bg-[#1A1C24]'
                   : 'border-slate-200 text-slate-600 hover:text-slate-900 bg-slate-50 hover:bg-slate-100'
             }`}
             style={selectedCollaboratorId === null ? {
-              background: 'linear-gradient(135deg, #96183c, #f89847)',
+              background: '#96183c',
             } : undefined}
           >
             ALL
@@ -1098,7 +1098,8 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
 
               {/* Top Header & Days Bar with Employee Calendar Gradient Style */}
               <div
-                className="p-5 sm:p-6 pb-5 rounded-t-[32px] transition-all duration-300"
+                data-calendar-header={!isDark ? 'light-gradient' : undefined}
+                className={`p-5 sm:p-6 pb-5 rounded-t-[32px] transition-all duration-300 ${!isDark ? 'calendar-header-gradient' : ''}`}
                 style={
                   isDark
                     ? { background: '#15181e' }
@@ -1559,7 +1560,8 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
             <div className="flex flex-col">
               {/* Header do Mês com estilo degradê */}
               <div
-                className="p-5 sm:p-6 pb-4 sm:pb-5 transition-all duration-300 rounded-3xl mb-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                data-calendar-header={!isDark ? 'light-gradient' : undefined}
+                className={`p-5 sm:p-6 pb-4 sm:pb-5 transition-all duration-300 rounded-3xl mb-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${!isDark ? 'calendar-header-gradient' : ''}`}
                 style={
                   isDark
                     ? { background: '#15181e' }
@@ -1755,7 +1757,8 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
             <div className="flex flex-col">
               {/* Header do Dia com estilo degradê */}
               <div
-                className="p-5 sm:p-6 pb-4 sm:pb-5 transition-all duration-300 rounded-3xl mb-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                data-calendar-header={!isDark ? 'light-gradient' : undefined}
+                className={`p-5 sm:p-6 pb-4 sm:pb-5 transition-all duration-300 rounded-3xl mb-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${!isDark ? 'calendar-header-gradient' : ''}`}
                 style={
                   isDark
                     ? { background: '#15181e' }

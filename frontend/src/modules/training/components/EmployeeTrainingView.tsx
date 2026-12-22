@@ -224,17 +224,13 @@ export const EmployeeTrainingView: React.FC<EmployeeTrainingViewProps> = ({
       if (!res.ok) {
         setFeedback({ type: 'error', text: res.error || 'Não foi possível concluir a solicitação.' });
       } else {
-        const notifRes = await notifyEnrollmentRequested({
+        await notifyEnrollmentRequested({
           training,
           employee: activeEmployee,
         });
-        const emailSkippedNote =
-          notifRes?.emailStats && notifRes.emailStats.sent === 0 && notifRes.emailStats.reason
-            ? ` (Aviso: notificação enviada no sistema, mas o e-mail não disparou — ${notifRes.emailStats.reason})`
-            : '';
         setFeedback({
           type: 'success',
-          text: `Inscrição solicitada para "${training.title}". Aguardando aprovação do seu líder.${emailSkippedNote}`,
+          text: `Inscrição solicitada para "${training.title}". Aguardando aprovação do seu líder.`,
         });
         await loadWorkspace();
       }
