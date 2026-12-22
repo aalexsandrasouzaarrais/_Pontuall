@@ -29,11 +29,15 @@ import {
   BRAND_THEME_PRESETS,
   DEFAULT_PONTUAL_BRANDING,
   DEFAULT_PONTUAL_PALETTE,
+  MAX_BRAND_APP_NAME_LENGTH,
   canEditCompanyBranding,
+  canEditManagerTeamBranding,
   canEditTeamBranding,
+  getCustomBrandHeaderName,
   getFontOption,
   isDefaultPontualBranding,
   isValidHexColor,
+  normalizeBrandAppName,
   normalizeHexColor,
   pickReadableTextColor,
   sanitizeBrandingConfig,
@@ -41,6 +45,7 @@ import {
 import {
   processBrandImageUpload,
   saveCompanyBrandingSupabase,
+  saveManagerTeamBrandingSupabase,
   saveTeamBrandingSupabase,
 } from '@/modules/branding/services/brandingService';
 
@@ -48,15 +53,23 @@ interface AppearanceBrandingPanelProps {
   currentUser: Employee;
   initialConfig: CompanyBrandingConfig;
   brandingSource?: BrandingSource;
+  managerTeamBranding?: CompanyBrandingConfig | null;
+  managedTeamMemberCount?: number;
   teamBranding?: CompanyBrandingConfig | null;
   teamMemberCount?: number;
   onPreviewConfig: (config: CompanyBrandingConfig) => void;
   onSavedConfig: (config: CompanyBrandingConfig, warning?: string) => void;
+  onSavedManagerTeamConfig?: (
+    config: CompanyBrandingConfig,
+    options: { overwriteOverrides: boolean; overridesCleared?: number; warning?: string }
+  ) => void;
   onSavedTeamConfig?: (
     config: CompanyBrandingConfig,
     options: { overwriteOverrides: boolean; overridesCleared?: number; warning?: string }
   ) => void;
+  onUseManagerTeamConfig?: () => Promise<void>;
   onUseTeamConfig?: () => Promise<void>;
+  onResetManagerTeamConfig?: () => Promise<void>;
   onResetTeamConfig?: () => Promise<void>;
   onResetConfig: () => Promise<void>;
 }
@@ -97,36 +110,50 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
   currentUser,
   initialConfig,
   brandingSource = 'default',
+  managerTeamBranding = null,
+  managedTeamMemberCount = 0,
   teamBranding = null,
   teamMemberCount = 0,
   onPreviewConfig,
   onSavedConfig,
+  onSavedManagerTeamConfig,
   onSavedTeamConfig,
+  onUseManagerTeamConfig,
   onUseTeamConfig,
+  onResetManagerTeamConfig,
   onResetTeamConfig,
   onResetConfig,
 }) => {
   const { theme, setTheme } = useTheme();
   const isDark = theme === 'dark';
   const canEditBrand = canEditCompanyBranding(currentUser);
-  const canManageTeamBrand = canEditTeamBranding(currentUser);
+  const canManageCompanyBrand = canEditTeamBranding(currentUser);
+  const canManageSectorTeamBrand = canEditManagerTeamBranding(currentUser);
 
   const [subTab, setSubTab] = useState<'presets' | 'custom'>('presets');
   const [draft, setDraft] = useState<CompanyBrandingConfig>(() =>
     sanitizeBrandingConfig(initialConfig, currentUser.id)
+  );
+  const [appNameInput, setAppNameInput] = useState<string>(
+    () => sanitizeBrandingConfig(initialConfig, currentUser.id).appName
   );
   const [hexInputs, setHexInputs] = useState<Record<EditablePaletteKey, string>>(() =>
     extractHexMap(sanitizeBrandingConfig(initialConfig, currentUser.id).palette)
   );
   const [isSaving, setIsSaving] = useState(false);
   const [isSavingTeam, setIsSavingTeam] = useState(false);
+  const [isSavingManagerTeam, setIsSavingManagerTeam] = useState(false);
   const [isApplyingTeamFallback, setIsApplyingTeamFallback] = useState(false);
   const [isResettingTeam, setIsResettingTeam] = useState(false);
+  const [isResettingManagerTeam, setIsResettingManagerTeam] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [showTeamApplyConfirm, setShowTeamApplyConfirm] = useState(false);
   const [showTeamResetConfirm, setShowTeamResetConfirm] = useState(false);
+  const [showManagerTeamApplyConfirm, setShowManagerTeamApplyConfirm] = useState(false);
+  const [showManagerTeamResetConfirm, setShowManagerTeamResetConfirm] = useState(false);
   const [overwriteTeamOverrides, setOverwriteTeamOverrides] = useState(false);
+  const [overwriteManagerTeamOverrides, setOverwriteManagerTeamOverrides] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isUploadingIcon, setIsUploadingIcon] = useState(false);
@@ -136,18 +163,49 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
   useEffect(() => {
     const clean = sanitizeBrandingConfig(initialConfig, currentUser.id);
     setDraft(clean);
+    setAppNameInput(clean.appName);
     setHexInputs(extractHexMap(clean.palette));
   }, [initialConfig, currentUser.id]);
 
   const activePrimary = draft.palette.primary || DEFAULT_PONTUAL_PALETTE.primary;
   const activeOnPrimary = pickReadableTextColor(activePrimary);
   const activeFont = getFontOption(draft.fontFamily);
+  const previewBrandName = normalizeBrandAppName(draft.appName);
+  const previewHeaderCustomName = getCustomBrandHeaderName(draft.appName);
   const isAlreadyDefault = useMemo(() => isDefaultPontualBranding(draft), [draft]);
 
   const updateDraft = (next: CompanyBrandingConfig) => {
     setDraft(next);
     setSaveError(null);
     onPreviewConfig(next);
+  };
+
+  const handleAppNameChange = (raw: string) => {
+    const cleaned = raw.replace(/[\u0000-\u001F\u007F]/g, '').slice(0, MAX_BRAND_APP_NAME_LENGTH);
+    setAppNameInput(cleaned);
+    updateDraft({
+      ...draft,
+      appName: normalizeBrandAppName(cleaned),
+    });
+  };
+
+  const handleAppNameBlur = () => {
+    const normalized = normalizeBrandAppName(appNameInput);
+    setAppNameInput(normalized);
+    if (draft.appName !== normalized) {
+      updateDraft({
+        ...draft,
+        appName: normalized,
+      });
+    }
+  };
+
+  const handleResetAppName = () => {
+    setAppNameInput('Pontual');
+    updateDraft({
+      ...draft,
+      appName: 'Pontual',
+    });
   };
 
   const handleSelectPreset = (presetId: string) => {
@@ -244,7 +302,7 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
         companyId: currentUser.id || null,
         config: {
           ...draft,
-          appName: 'Pontual',
+          appName: normalizeBrandAppName(appNameInput),
           logoLightUrl: null,
           logoDarkUrl: null,
         },
@@ -268,6 +326,7 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
       await onResetConfig();
       const resetState = sanitizeBrandingConfig(DEFAULT_PONTUAL_BRANDING, currentUser.id);
       setDraft(resetState);
+      setAppNameInput(resetState.appName);
       setHexInputs(extractHexMap(resetState.palette));
       setShowResetConfirm(false);
     } catch {
@@ -278,7 +337,7 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
   };
 
   const handleConfirmApplyToTeam = async () => {
-    if (!canManageTeamBrand) return;
+    if (!canManageCompanyBrand) return;
     setIsSavingTeam(true);
     setSaveError(null);
     try {
@@ -289,13 +348,13 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
         overwriteIndividualOverrides: overwriteTeamOverrides,
         config: {
           ...draft,
-          appName: 'Pontual',
+          appName: normalizeBrandAppName(appNameInput),
           logoLightUrl: null,
           logoDarkUrl: null,
         },
       });
       if (!result.ok) {
-        setSaveError(result.warning || 'Erro ao aplicar o tema para a equipe.');
+        setSaveError(result.warning || 'Erro ao aplicar o tema para a empresa.');
         return;
       }
       onSavedTeamConfig?.(result.config, {
@@ -310,6 +369,51 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
     }
   };
 
+  const handleConfirmApplyToManagerTeam = async () => {
+    if (!canManageSectorTeamBrand) return;
+    setIsSavingManagerTeam(true);
+    setSaveError(null);
+    try {
+      const result = await saveManagerTeamBrandingSupabase({
+        managerId: currentUser.id || null,
+        companyId: currentUser.companyId || null,
+        overwriteIndividualOverrides: overwriteManagerTeamOverrides,
+        config: {
+          ...draft,
+          appName: normalizeBrandAppName(appNameInput),
+          logoLightUrl: null,
+          logoDarkUrl: null,
+        },
+      });
+      if (!result.ok) {
+        setSaveError(result.warning || 'Erro ao aplicar o tema para a sua equipe.');
+        return;
+      }
+      onSavedManagerTeamConfig?.(result.config, {
+        overwriteOverrides: overwriteManagerTeamOverrides,
+        overridesCleared: result.overridesCleared,
+        warning: result.warning,
+      });
+      setOverwriteManagerTeamOverrides(false);
+      setShowManagerTeamApplyConfirm(false);
+    } finally {
+      setIsSavingManagerTeam(false);
+    }
+  };
+
+  const handleUseManagerTeamBranding = async () => {
+    if (!onUseManagerTeamConfig) return;
+    setIsApplyingTeamFallback(true);
+    setSaveError(null);
+    try {
+      await onUseManagerTeamConfig();
+    } catch {
+      setSaveError('Não foi possível voltar ao tema da equipe agora.');
+    } finally {
+      setIsApplyingTeamFallback(false);
+    }
+  };
+
   const handleUseTeamBranding = async () => {
     if (!onUseTeamConfig) return;
     setIsApplyingTeamFallback(true);
@@ -320,6 +424,20 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
       setSaveError('Não foi possível voltar ao tema da empresa agora.');
     } finally {
       setIsApplyingTeamFallback(false);
+    }
+  };
+
+  const handleConfirmResetManagerTeam = async () => {
+    if (!onResetManagerTeamConfig) return;
+    setIsResettingManagerTeam(true);
+    setSaveError(null);
+    try {
+      await onResetManagerTeamConfig();
+      setShowManagerTeamResetConfirm(false);
+    } catch {
+      setSaveError('Não foi possível remover o tema da sua equipe agora.');
+    } finally {
+      setIsResettingManagerTeam(false);
     }
   };
 
@@ -340,9 +458,11 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
   const sourceBadgeLabel =
     brandingSource === 'individual'
       ? 'Tema individual'
-      : brandingSource === 'company'
-        ? 'Tema da empresa'
-        : 'Padrão Pontual';
+      : brandingSource === 'manager_team'
+        ? 'Tema da equipe'
+        : brandingSource === 'company'
+          ? 'Tema da empresa'
+          : 'Padrão Pontual';
 
   const previewBg = isDark
     ? draft.palette.darkBackground || '#0B0B0E'
@@ -370,22 +490,43 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
               className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
                 brandingSource === 'company'
                   ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-500'
-                  : brandingSource === 'individual'
-                    ? isDark
-                      ? 'border-white/15 bg-white/10 text-slate-200'
-                      : 'border-slate-300 bg-slate-100 text-slate-700'
-                    : isDark
-                      ? 'border-white/10 bg-white/5 text-slate-400'
-                      : 'border-slate-200 bg-slate-50 text-slate-500'
+                  : brandingSource === 'manager_team'
+                    ? 'border-sky-500/30 bg-sky-500/10 text-sky-500'
+                    : brandingSource === 'individual'
+                      ? isDark
+                        ? 'border-white/15 bg-white/10 text-slate-200'
+                        : 'border-slate-300 bg-slate-100 text-slate-700'
+                      : isDark
+                        ? 'border-white/10 bg-white/5 text-slate-400'
+                        : 'border-slate-200 bg-slate-50 text-slate-500'
               }`}
             >
               {brandingSource === 'company' && <Building2 className="w-2.5 h-2.5" />}
+              {brandingSource === 'manager_team' && <Users className="w-2.5 h-2.5" />}
               <span>{sourceBadgeLabel}</span>
             </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {brandingSource === 'individual' && teamBranding && onUseTeamConfig && (
+            {brandingSource === 'individual' && managerTeamBranding && onUseManagerTeamConfig ? (
+              <button
+                type="button"
+                onClick={handleUseManagerTeamBranding}
+                disabled={isApplyingTeamFallback}
+                className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg border transition-all cursor-pointer disabled:opacity-40 ${
+                  isDark
+                    ? 'border-white/10 bg-white/5 text-slate-200 hover:bg-white/10'
+                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                {isApplyingTeamFallback ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Users className="w-3.5 h-3.5" />
+                )}
+                <span>Usar tema da equipe</span>
+              </button>
+            ) : brandingSource === 'individual' && teamBranding && onUseTeamConfig ? (
               <button
                 type="button"
                 onClick={handleUseTeamBranding}
@@ -403,7 +544,7 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
                 )}
                 <span>Usar tema da empresa</span>
               </button>
-            )}
+            ) : null}
 
             {canEditBrand && (
               <button
@@ -476,7 +617,7 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
                 Personalização visual
               </p>
               <p className={`text-[11px] leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                Faça login para personalizar as cores e o ícone do seu perfil.
+                Faça login para personalizar o nome, as cores e o ícone do seu perfil.
               </p>
             </div>
           </div>
@@ -598,9 +739,66 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
               </div>
             )}
 
-            {/* ABA 2: MINHA MARCA (PALETA CUSTOM + ÍCONE + TIPOGRAFIA) */}
+            {/* ABA 2: MINHA MARCA (NOME + PALETA CUSTOM + ÍCONE + TIPOGRAFIA) */}
             {subTab === 'custom' && (
               <div className="space-y-5">
+                {/* Nome da Marca */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="brand-app-name-input"
+                      className={`text-xs font-black uppercase tracking-wider ${isDark ? 'text-slate-300' : 'text-slate-700'}`}
+                    >
+                      Nome da Marca
+                    </label>
+                    <span className={`text-[11px] font-mono ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                      {appNameInput.length}/{MAX_BRAND_APP_NAME_LENGTH}
+                    </span>
+                  </div>
+
+                  <div
+                    className={`p-3.5 rounded-xl border space-y-2 ${
+                      isDark ? 'bg-black/20 border-white/10' : 'bg-white border-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="brand-app-name-input"
+                        type="text"
+                        value={appNameInput}
+                        maxLength={MAX_BRAND_APP_NAME_LENGTH}
+                        onChange={(e) => handleAppNameChange(e.target.value)}
+                        onBlur={handleAppNameBlur}
+                        placeholder="Pontual"
+                        aria-label="Nome exibido da marca"
+                        className={`flex-1 min-w-0 px-3 py-2 rounded-xl text-xs font-semibold border outline-none transition-colors ${
+                          isDark
+                            ? 'bg-[#151722] border-white/10 text-white placeholder:text-slate-500 focus:border-white/30'
+                            : 'bg-slate-50 border-slate-200 text-slate-900 placeholder:text-slate-400 focus:border-slate-400'
+                        }`}
+                      />
+                      {appNameInput.trim().toLowerCase() !== 'pontual' && (
+                        <button
+                          type="button"
+                          onClick={handleResetAppName}
+                          title='Voltar para "Pontual"'
+                          className={`inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-[11px] font-bold border shrink-0 transition-all cursor-pointer ${
+                            isDark
+                              ? 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                              : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                          }`}
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Padrão</span>
+                        </button>
+                      )}
+                    </div>
+                    <p className={`text-[10px] leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                      Substitui "Pontual" no menu lateral e aparece no topo ao lado da logo Pontual. Deixe vazio para manter "Pontual".
+                    </p>
+                  </div>
+                </div>
+
                 {/* Minha Paleta de Cores (2x3 simétrico, incluindo Fundo Claro e Fundo Escuro) */}
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
@@ -799,6 +997,40 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
                   fontFamily: activeFont.stack,
                 }}
               >
+                {/* Faixa de pré-visualização do cabeçalho superior */}
+                <div
+                  className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${
+                    isDark ? 'bg-black/25 border-white/10' : 'bg-slate-50 border-slate-200'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="text-xs font-black tracking-tight shrink-0"
+                      style={{ color: isDark ? '#F8FAFC' : '#0F172A' }}
+                    >
+                      Pontual
+                    </span>
+                    {previewHeaderCustomName && (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className={`h-3.5 w-px shrink-0 ${isDark ? 'bg-white/20' : 'bg-slate-300'}`}
+                        />
+                        <span
+                          className="text-xs font-extrabold tracking-tight truncate"
+                          style={{ color: isDark ? '#F8FAFC' : '#0F172A' }}
+                          title={previewHeaderCustomName}
+                        >
+                          {previewHeaderCustomName}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  <span className={`text-[10px] shrink-0 ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>
+                    Topo
+                  </span>
+                </div>
+
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
                     {draft.faviconUrl ? (
@@ -812,15 +1044,16 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
                         className="w-8 h-8 rounded-lg flex items-center justify-center text-xs font-black shrink-0"
                         style={{ backgroundColor: activePrimary, color: activeOnPrimary }}
                       >
-                        P
+                        {previewBrandName.slice(0, 1).toUpperCase()}
                       </span>
                     )}
                     <div className="min-w-0">
                       <p
                         className="text-sm font-black truncate"
                         style={{ color: isDark ? '#F8FAFC' : pickReadableTextColor(previewBg) }}
+                        title={previewBrandName}
                       >
-                        Pontual
+                        {previewBrandName}
                       </p>
                       <p className={`text-[11px] truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
                         Gestão de Escalas & Ponto
@@ -878,10 +1111,10 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
               </div>
             )}
 
-            {/* Botões Salvar Personalização (Individual e Equipe para RH) */}
+            {/* Botões Salvar Personalização (Individual, Equipe do Gestor e Empresa para RH) */}
             <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
               <div className="flex flex-wrap items-center gap-2">
-                {canManageTeamBrand && teamBranding && onResetTeamConfig && (
+                {canManageCompanyBrand && teamBranding && onResetTeamConfig ? (
                   <button
                     type="button"
                     onClick={() => setShowTeamResetConfirm(true)}
@@ -895,11 +1128,25 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>Remover tema da empresa</span>
                   </button>
-                )}
+                ) : canManageSectorTeamBrand && managerTeamBranding && onResetManagerTeamConfig ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowManagerTeamResetConfirm(true)}
+                    disabled={isResettingManagerTeam}
+                    className={`px-3 py-2 rounded-xl text-[11px] font-bold border inline-flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50 ${
+                      isDark
+                        ? 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                        : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Remover tema da minha equipe</span>
+                  </button>
+                ) : null}
               </div>
 
               <div className="flex flex-wrap items-center justify-end gap-2 ml-auto">
-                {canManageTeamBrand && (
+                {canManageCompanyBrand ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -913,15 +1160,32 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
                         : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
                     }`}
                   >
-                    <Users className="w-4 h-4" />
-                    <span>Aplicar para toda a equipe</span>
+                    <Building2 className="w-4 h-4" />
+                    <span>Aplicar para toda a empresa</span>
                   </button>
-                )}
+                ) : canManageSectorTeamBrand ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOverwriteManagerTeamOverrides(false);
+                      setShowManagerTeamApplyConfirm(true);
+                    }}
+                    disabled={isSaving || isSavingManagerTeam}
+                    className={`px-4 py-2.5 rounded-xl text-xs font-bold border inline-flex items-center gap-2 transition-all hover:opacity-95 active:scale-95 disabled:opacity-50 cursor-pointer ${
+                      isDark
+                        ? 'border-white/15 bg-white/10 text-white hover:bg-white/15'
+                        : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Users className="w-4 h-4" />
+                    <span>Aplicar para minha equipe</span>
+                  </button>
+                ) : null}
 
                 <button
                   type="button"
                   onClick={handleSaveBranding}
-                  disabled={isSaving || isSavingTeam}
+                  disabled={isSaving || isSavingTeam || isSavingManagerTeam}
                   className="px-4 py-2.5 rounded-xl text-xs font-bold shadow-md inline-flex items-center gap-2 transition-all hover:opacity-95 active:scale-95 disabled:opacity-50 cursor-pointer"
                   style={{
                     backgroundColor: activePrimary,
@@ -936,7 +1200,7 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
                   <span>
                     {isSaving
                       ? 'Salvando...'
-                      : canManageTeamBrand
+                      : canManageCompanyBrand || canManageSectorTeamBrand
                         ? 'Salvar só para mim'
                         : 'Salvar Personalização'}
                   </span>
@@ -944,16 +1208,22 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
               </div>
             </div>
 
-            {canManageTeamBrand && (
+            {canManageCompanyBrand && (
               <p className={`text-[11px] leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                Ao aplicar para toda a equipe, o tema se torna o padrão da sua empresa. Cada colaborador continua livre para personalizar o próprio tema individualmente quando quiser.
+                Ao aplicar para toda a empresa, o tema se torna o padrão corporativo. Gestores podem personalizar o tema da própria equipe e cada colaborador continua livre para personalizar o próprio perfil.
+              </p>
+            )}
+
+            {canManageSectorTeamBrand && (
+              <p className={`text-[11px] leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                Ao aplicar para minha equipe, o tema se torna o padrão apenas dos colaboradores vinculados a você (sem alterar outros setores). Cada colaborador continua livre para personalizar o próprio tema individualmente.
               </p>
             )}
           </>
         )}
       </div>
 
-      {/* Modal de Confirmação para Aplicar Tema na Equipe Inteira (RH) */}
+      {/* Modal de Confirmação para Aplicar Tema na Empresa Inteira (RH) */}
       {showTeamApplyConfirm && (
         <div className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
           <div
@@ -966,14 +1236,14 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
                 className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
                 style={{ backgroundColor: `${activePrimary}22`, color: activePrimary }}
               >
-                <Users className="w-5 h-5" />
+                <Building2 className="w-5 h-5" />
               </div>
               <div className="space-y-1">
-                <h4 className="text-sm font-black">Aplicar tema para toda a equipe?</h4>
+                <h4 className="text-sm font-black">Aplicar tema para toda a empresa?</h4>
                 <p className={`text-xs leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
                   Este tema será definido como padrão oficial da sua empresa
                   {teamMemberCount > 0 ? ` (${teamMemberCount} colaborador(es))` : ''} e aplicado ao seu perfil de RH.
-                  Qualquer pessoa continua livre para escolher o próprio tema individualmente depois.
+                  Gestores podem definir o tema da própria equipe e qualquer pessoa continua livre para escolher o próprio tema individualmente depois.
                 </p>
               </div>
             </div>
@@ -990,7 +1260,7 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
                 className="mt-0.5 rounded w-4 h-4 cursor-pointer"
               />
               <span>
-                Substituir também o tema individual de quem já personalizou anteriormente
+                Substituir também temas de equipes e temas individuais personalizados anteriormente
               </span>
             </label>
 
@@ -1017,9 +1287,132 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
                 {isSavingTeam ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
+                  <Building2 className="w-3.5 h-3.5" />
+                )}
+                <span>{isSavingTeam ? 'Aplicando...' : 'Aplicar para a empresa'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Confirmação para Aplicar Tema na Equipe do Gestor */}
+      {showManagerTeamApplyConfirm && (
+        <div className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+          <div
+            className={`w-full max-w-md rounded-2xl border p-5 space-y-4 shadow-2xl ${
+              isDark ? 'bg-[#12141c] border-white/15 text-white' : 'bg-white border-slate-200 text-slate-900'
+            }`}
+          >
+            <div className="flex items-start gap-3">
+              <div
+                className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                style={{ backgroundColor: `${activePrimary}22`, color: activePrimary }}
+              >
+                <Users className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h4 className="text-sm font-black">Aplicar tema para a minha equipe?</h4>
+                <p className={`text-xs leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                  Este tema será definido como padrão apenas para os colaboradores vinculados a você
+                  {managedTeamMemberCount > 0 ? ` (${managedTeamMemberCount} liderado(s))` : ''} e aplicado ao seu perfil de gestor, sem alterar outros setores nem o padrão da empresa.
+                </p>
+              </div>
+            </div>
+
+            <label
+              className={`flex items-start gap-2.5 p-3 rounded-xl border text-xs cursor-pointer ${
+                isDark ? 'border-white/10 bg-white/5 text-slate-200' : 'border-slate-200 bg-slate-50 text-slate-700'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={overwriteManagerTeamOverrides}
+                onChange={(e) => setOverwriteManagerTeamOverrides(e.target.checked)}
+                className="mt-0.5 rounded w-4 h-4 cursor-pointer"
+              />
+              <span>
+                Substituir também o tema individual dos colaboradores da minha equipe que já personalizaram
+              </span>
+            </label>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isSavingManagerTeam}
+                onClick={() => setShowManagerTeamApplyConfirm(false)}
+                className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+                  isDark
+                    ? 'bg-white/10 hover:bg-white/15 text-white'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                }`}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isSavingManagerTeam}
+                onClick={handleConfirmApplyToManagerTeam}
+                className="px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                style={{ backgroundColor: activePrimary, color: activeOnPrimary }}
+              >
+                {isSavingManagerTeam ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
                   <Users className="w-3.5 h-3.5" />
                 )}
-                <span>{isSavingTeam ? 'Aplicando...' : 'Aplicar para a equipe'}</span>
+                <span>{isSavingManagerTeam ? 'Aplicando...' : 'Aplicar para minha equipe'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Confirmação para Remover Tema da Equipe do Gestor */}
+      {showManagerTeamResetConfirm && (
+        <div className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+          <div
+            className={`w-full max-w-md rounded-2xl border p-5 space-y-4 shadow-2xl ${
+              isDark ? 'bg-[#12141c] border-white/15 text-white' : 'bg-white border-slate-200 text-slate-900'
+            }`}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0">
+                <Users className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h4 className="text-sm font-black">Remover tema da sua equipe?</h4>
+                <p className={`text-xs leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                  Quem estava herdando o tema da sua equipe voltará ao tema padrão da empresa (definido pelo RH) ou ao padrão original da Pontual. Os temas individuais salvos por cada colaborador serão preservados.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isResettingManagerTeam}
+                onClick={() => setShowManagerTeamResetConfirm(false)}
+                className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+                  isDark
+                    ? 'bg-white/10 hover:bg-white/15 text-white'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                }`}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isResettingManagerTeam}
+                onClick={handleConfirmResetManagerTeam}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-[#9F243C] hover:bg-[#821b2f] text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {isResettingManagerTeam ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RotateCcw className="w-3.5 h-3.5" />
+                )}
+                <span>Confirmar remoção</span>
               </button>
             </div>
           </div>
@@ -1092,7 +1485,7 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
               <div className="space-y-1">
                 <h4 className="text-sm font-black">Restaurar padrão Pontual?</h4>
                 <p className={`text-xs leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                  Isso removerá todas as suas customizações pessoais (cores, ícone e fonte) e reaplicará imediatamente a identidade visual original da Pontual no seu perfil.
+                  Isso removerá todas as suas customizações pessoais (nome, cores, ícone e fonte) e reaplicará imediatamente a identidade visual original da Pontual no seu perfil.
                 </p>
               </div>
             </div>
