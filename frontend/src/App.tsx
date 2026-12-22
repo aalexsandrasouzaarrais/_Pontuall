@@ -183,6 +183,7 @@ function toBrandRuntimeState(config: CompanyBrandingConfig): BrandRuntimeState {
   const safe = sanitizeBrandingConfig(config);
   const font = getFontOption(safe.fontFamily);
   return {
+    presetId: safe.presetId,
     appName: safe.appName,
     logoLightUrl: safe.logoLightUrl,
     logoDarkUrl: safe.logoDarkUrl,

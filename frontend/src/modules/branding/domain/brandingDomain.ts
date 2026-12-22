@@ -77,11 +77,18 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
       primary: '#89023E',
       secondary: '#CC7178',
       accent: '#FFD9DA',
-      background: '#FFF5F6',
+      background: '#FCF9FA',
       surface: '#FFFFFF',
     },
-    darkBackground: '#121516',
-    darkSurface: '#1B2021',
+    darkBackground: '#151215',
+    darkSurface: '#1E191D',
+    gradient: { start: '#6B0230', mid: '#89023E', end: '#B83B5E' },
+    titleGradientLight: ['#6B0230', '#89023E', '#CC7178'],
+    titleGradientDark: ['#FFD9DA', '#CC7178', '#A81E56'],
+    highlightLight: '#89023E',
+    highlightDark: '#E66A8E',
+    accentTextLight: '#A84252',
+    accentTextDark: '#FFD9DA',
   },
   {
     id: 'sweet-sorbet',
@@ -92,11 +99,18 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
       primary: '#F7567C',
       secondary: '#2D2A32',
       accent: '#FFCAD4',
-      background: '#FFFAE3',
+      background: '#FAF8EE',
       surface: '#FCFCFC',
     },
     darkBackground: '#19171C',
-    darkSurface: '#2D2A32',
+    darkSurface: '#26242B',
+    gradient: { start: '#B51D4A', mid: '#D9335E', end: '#F7567C' },
+    titleGradientLight: ['#2D2A32', '#D9335E', '#F7567C'],
+    titleGradientDark: ['#FFFAE3', '#FFCAD4', '#F7567C'],
+    highlightLight: '#D9335E',
+    highlightDark: '#FF85A1',
+    accentTextLight: '#2D2A32',
+    accentTextDark: '#FFCAD4',
   },
   {
     id: 'ember-frost',
@@ -107,11 +121,18 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
       primary: '#BA1200',
       secondary: '#508AA8',
       accent: '#9DD1F1',
-      background: '#C8E0F4',
-      surface: '#F4F9FD',
+      background: '#F5F9FC',
+      surface: '#FFFFFF',
     },
-    darkBackground: '#031927',
-    darkSurface: '#0A2538',
+    darkBackground: '#0D151B',
+    darkSurface: '#152029',
+    gradient: { start: '#7E0C00', mid: '#BA1200', end: '#D94626' },
+    titleGradientLight: ['#031927', '#BA1200', '#508AA8'],
+    titleGradientDark: ['#9DD1F1', '#508AA8', '#EE5A3A'],
+    highlightLight: '#BA1200',
+    highlightDark: '#F26B4E',
+    accentTextLight: '#2F6E8F',
+    accentTextDark: '#9DD1F1',
   },
   {
     id: 'violet-dusk',
@@ -122,11 +143,18 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
       primary: '#502D55',
       secondary: '#935073',
       accent: '#F6DBC0',
-      background: '#F8F4E9',
+      background: '#FAF8F4',
       surface: '#FFFFFF',
     },
-    darkBackground: '#180E1A',
-    darkSurface: '#261729',
+    darkBackground: '#161218',
+    darkSurface: '#201A23',
+    gradient: { start: '#502D55', mid: '#76427C', end: '#935073' },
+    titleGradientLight: ['#502D55', '#935073', '#B57B52'],
+    titleGradientDark: ['#F6DBC0', '#C782A4', '#935073'],
+    highlightLight: '#502D55',
+    highlightDark: '#C98BB0',
+    accentTextLight: '#935073',
+    accentTextDark: '#F6DBC0',
   },
   {
     id: 'deep-ocean',
@@ -137,11 +165,18 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
       primary: '#0077B6',
       secondary: '#03045E',
       accent: '#90E0EF',
-      background: '#CAF0F8',
-      surface: '#F5FCFE',
+      background: '#F4FAFC',
+      surface: '#FFFFFF',
     },
-    darkBackground: '#03071E',
-    darkSurface: '#071133',
+    darkBackground: '#0C121B',
+    darkSurface: '#141D2A',
+    gradient: { start: '#03045E', mid: '#0077B6', end: '#009CC9' },
+    titleGradientLight: ['#03045E', '#0077B6', '#0096C7'],
+    titleGradientDark: ['#CAF0F8', '#90E0EF', '#0096C7'],
+    highlightLight: '#0077B6',
+    highlightDark: '#48CAE4',
+    accentTextLight: '#03045E',
+    accentTextDark: '#90E0EF',
   },
   {
     id: 'outono-classico',
@@ -152,26 +187,46 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
       primary: '#8D3A3C',
       secondary: '#7B694E',
       accent: '#C6B39A',
-      background: '#F7F3ED',
+      background: '#FAF8F4',
       surface: '#FFFFFF',
     },
-    darkBackground: '#280B0F',
-    darkSurface: '#3B1319',
+    darkBackground: '#171213',
+    darkSurface: '#221B1D',
+    gradient: { start: '#5E1F25', mid: '#8D3A3C', end: '#9E7652' },
+    titleGradientLight: ['#3B1319', '#8D3A3C', '#7B694E'],
+    titleGradientDark: ['#E3D2BC', '#C6B39A', '#B85456'],
+    highlightLight: '#8D3A3C',
+    highlightDark: '#D48A7E',
+    accentTextLight: '#7B694E',
+    accentTextDark: '#C6B39A',
   },
   {
-    id: 'cha-musgo',
-    name: 'Chá & Musgo',
-    subtitle: 'Verde calmo e orgânico',
-    swatches: ['#6F8F72', '#A7B88A', '#765548', '#F2E6C9'],
+    id: 'matcha-lime',
+    name: 'Matcha Lime',
+    subtitle: 'Orgânico e vibrante',
+    swatches: ['#1F2A05', '#648215', '#8FB61F', '#B4D944', '#F1FBD3'],
     palette: {
-      primary: '#6F8F72',
-      secondary: '#765548',
-      accent: '#A7B88A',
-      background: '#F2E6C9',
-      surface: '#FCF9F0',
+      primary: '#3D520B',
+      secondary: '#648215',
+      accent: '#B4D944',
+      background: '#F7FAF0',
+      surface: '#FFFFFF',
     },
-    darkBackground: '#141B15',
-    darkSurface: '#1D261F',
+    darkBackground: '#10140A',
+    darkSurface: '#181F10',
+    gradient: {
+      start: '#1F2A05',
+      mid: '#3D520B',
+      end: '#8FB61F',
+      stops: ['#1F2A05', '#3D520B', '#648215', '#8FB61F'],
+    },
+    titleGradientLight: ['#1F2A05', '#3D520B', '#648215'],
+    titleGradientDark: ['#648215', '#8FB61F', '#B4D944', '#D6EE8D', '#F1FBD3'],
+    decorGradientStops: ['#1F2A05', '#3D520B', '#648215', '#8FB61F', '#B4D944', '#D6EE8D', '#F1FBD3'],
+    highlightLight: '#3D520B',
+    highlightDark: '#8FB61F',
+    accentTextLight: '#648215',
+    accentTextDark: '#D6EE8D',
   },
   {
     id: 'botanica-noturna',
@@ -182,11 +237,18 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
       primary: '#A33E79',
       secondary: '#450C3F',
       accent: '#B9D175',
-      background: '#F5FBDA',
+      background: '#F9FBF5',
       surface: '#FFFFFF',
     },
-    darkBackground: '#1E081C',
-    darkSurface: '#2D0D29',
+    darkBackground: '#161217',
+    darkSurface: '#201922',
+    gradient: { start: '#450C3F', mid: '#8E2D66', end: '#A33E79' },
+    titleGradientLight: ['#450C3F', '#A33E79', '#5B7A29'],
+    titleGradientDark: ['#D9EFBD', '#B9D175', '#D46FA6'],
+    highlightLight: '#8E2D66',
+    highlightDark: '#DF7CB3',
+    accentTextLight: '#5B7A29',
+    accentTextDark: '#B9D175',
   },
   {
     id: 'coral-oceano',
@@ -197,26 +259,69 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
       primary: '#3E828E',
       secondary: '#27153D',
       accent: '#F6B6B7',
-      background: '#FFEBED',
+      background: '#FBF7F8',
       surface: '#FFFFFF',
     },
-    darkBackground: '#150C22',
-    darkSurface: '#211433',
+    darkBackground: '#14121B',
+    darkSurface: '#1D1A27',
+    gradient: { start: '#27153D', mid: '#33737E', end: '#4E96A3' },
+    titleGradientLight: ['#27153D', '#3E828E', '#B8545A'],
+    titleGradientDark: ['#F6B6B7', '#A6C9B6', '#5BA6B2'],
+    highlightLight: '#2E6B76',
+    highlightDark: '#6EC2CE',
+    accentTextLight: '#B8545A',
+    accentTextDark: '#F6B6B7',
   },
   {
     id: 'latte-expresso',
     name: 'Latte & Expresso',
-    subtitle: 'Neutro minimalista',
-    swatches: ['#FFFBFF', '#F1DABF', '#92817A', '#362417', '#000500'],
+    subtitle: 'Terracota e acolhedor',
+    swatches: ['#F4E3CC', '#D9925B', '#B5532E', '#6B2A16', '#2A120A'],
     palette: {
-      primary: '#362417',
-      secondary: '#92817A',
-      accent: '#F1DABF',
-      background: '#FFFBFF',
-      surface: '#FBF6F0',
+      primary: '#B5532E',
+      secondary: '#6B2A16',
+      accent: '#D9925B',
+      background: '#FAF7F2',
+      surface: '#FFFFFF',
     },
-    darkBackground: '#0E0A08',
-    darkSurface: '#1E1510',
+    darkBackground: '#15100E',
+    darkSurface: '#201815',
+    gradient: { start: '#6B2A16', mid: '#B5532E', end: '#D9925B' },
+    titleGradientLight: ['#2A120A', '#6B2A16', '#B5532E'],
+    titleGradientDark: ['#F4E3CC', '#D9925B', '#B5532E'],
+    decorGradientStops: ['#2A120A', '#6B2A16', '#B5532E', '#D9925B', '#F4E3CC'],
+    highlightLight: '#B5532E',
+    highlightDark: '#D9925B',
+    accentTextLight: '#6B2A16',
+    accentTextDark: '#F4E3CC',
+  },
+  {
+    id: 'coral-sky',
+    name: 'Coral & Sky',
+    subtitle: 'Solar e criativo',
+    swatches: ['#F6FFEA', '#FFDE97', '#FA855A', '#CA3537', '#61C4DB'],
+    palette: {
+      primary: '#CA3537',
+      secondary: '#61C4DB',
+      accent: '#FA855A',
+      background: '#FAFBF6',
+      surface: '#FFFFFF',
+    },
+    darkBackground: '#171311',
+    darkSurface: '#211C19',
+    gradient: {
+      start: '#CA3537',
+      mid: '#FA855A',
+      end: '#61C4DB',
+      stops: ['#CA3537', '#FA855A', '#FFDE97', '#F6FFEA', '#61C4DB'],
+    },
+    titleGradientLight: ['#CA3537', '#DC5C34', '#B57C18', '#558F3E', '#1E7E96'],
+    titleGradientDark: ['#CA3537', '#FA855A', '#FFDE97', '#F6FFEA', '#61C4DB'],
+    decorGradientStops: ['#CA3537', '#FA855A', '#FFDE97', '#F6FFEA', '#61C4DB'],
+    highlightLight: '#CA3537',
+    highlightDark: '#FA855A',
+    accentTextLight: '#1E7E96',
+    accentTextDark: '#61C4DB',
   },
 ];
 
@@ -234,9 +339,16 @@ export function normalizeHexColor(value: unknown, fallback: string): string {
   return fallback.toUpperCase();
 }
 
+const LEGACY_PRESET_ALIASES: Record<string, string> = {
+  'cha-musgo': 'matcha-lime',
+  'verdigris-blush': 'matcha-lime',
+  'matcha-blossom': 'matcha-lime',
+};
+
 export function getPresetById(presetId?: string | null): BrandThemePreset | null {
   if (!presetId) return null;
-  return BRAND_THEME_PRESETS.find((p) => p.id === presetId) || null;
+  const resolvedId = LEGACY_PRESET_ALIASES[presetId] || presetId;
+  return BRAND_THEME_PRESETS.find((p) => p.id === resolvedId) || null;
 }
 
 export function getFontOption(fontId?: BrandFontId | string | null): BrandFontOption {
@@ -417,6 +529,19 @@ export function isDefaultPontualBranding(config: CompanyBrandingConfig | null | 
   );
 }
 
+function buildLinearGradient(angle: string, stops: string[], threeStopMidPct: number): string {
+  if (stops.length === 0) return 'none';
+  if (stops.length === 1) return stops[0];
+  if (stops.length === 3) {
+    return `linear-gradient(${angle}, ${stops[0]} 0%, ${stops[1]} ${threeStopMidPct}%, ${stops[2]} 100%)`;
+  }
+  const formatted = stops.map((color, idx) => {
+    const pct = Math.round((idx / (stops.length - 1)) * 100);
+    return `${color} ${pct}%`;
+  });
+  return `linear-gradient(${angle}, ${formatted.join(', ')})`;
+}
+
 export function buildBrandingCssVariables(
   config: CompanyBrandingConfig,
   mode: 'light' | 'dark'
@@ -441,6 +566,36 @@ export function buildBrandingCssVariables(
         : lightenHex(bg, 0.06)
       : safe.palette.surface;
   const font = getFontOption(safe.fontFamily);
+  const gradStart = preset?.gradient?.start || primaryDark;
+  const gradMid = preset?.gradient?.mid || primary;
+  const gradEnd = preset?.gradient?.end || accent;
+  const gradOn = pickReadableTextColor(gradMid);
+  const gradientStops = preset?.gradient?.stops?.length
+    ? preset.gradient.stops
+    : [gradStart, gradMid, gradEnd];
+  const titleStops =
+    mode === 'dark'
+      ? preset?.titleGradientDark || [accent, primary, primaryDark]
+      : preset?.titleGradientLight || [primaryDark, primary, accent];
+  const highlightColor =
+    mode === 'dark'
+      ? preset?.highlightDark || accent
+      : preset?.highlightLight || primary;
+  const accentText =
+    mode === 'dark'
+      ? preset?.accentTextDark || accent
+      : preset?.accentTextLight || secondary;
+  const decorStops = preset?.decorGradientStops?.length
+    ? preset.decorGradientStops
+    : [gradStart, gradMid, accentText];
+  const presetBg =
+    mode === 'dark'
+      ? preset?.darkBackground || '#0F1117'
+      : preset?.palette.background || '#F8FAFC';
+  const presetSurface =
+    mode === 'dark'
+      ? preset?.darkSurface || '#161821'
+      : preset?.palette.surface || '#FFFFFF';
 
   return {
     '--brand-primary': primary,
@@ -451,6 +606,18 @@ export function buildBrandingCssVariables(
     '--brand-surface': surface,
     '--brand-on-primary': onPrimary,
     '--brand-font': font.stack,
+    '--brand-grad-start': gradStart,
+    '--brand-grad-mid': gradMid,
+    '--brand-grad-end': gradEnd,
+    '--brand-gradient': buildLinearGradient('90deg', gradientStops, 55),
+    '--brand-gradient-135': buildLinearGradient('135deg', gradientStops, 55),
+    '--brand-gradient-on': gradOn,
+    '--brand-title-gradient': buildLinearGradient('90deg', titleStops, 52),
+    '--brand-decor-gradient': buildLinearGradient('90deg', decorStops, 52),
+    '--brand-highlight': highlightColor,
+    '--brand-accent-text': accentText,
+    '--brand-preset-bg': presetBg,
+    '--brand-preset-surface': presetSurface,
     // Sincroniza os tokens globais Pontual para refletir em botões, gradientes e scrollbars
     '--pontual-vinho': primary,
     '--pontual-vinho-escuro': primaryDark,

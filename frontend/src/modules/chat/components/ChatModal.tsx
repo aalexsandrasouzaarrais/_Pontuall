@@ -998,7 +998,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     <div className="approvals-page w-full animate-in fade-in duration-200 relative">
       {/* Main Chat Workspace Container (Versão Grande igual ao do Gestor) */}
       <div 
-        className={`rounded-3xl border overflow-hidden shadow-2xl relative z-10 grid grid-cols-1 lg:grid-cols-[280px_minmax(0,1fr)] min-h-[660px] transition-all ${
+        className={`chat-workspace rounded-3xl border overflow-hidden shadow-2xl relative z-10 grid grid-cols-1 lg:grid-cols-[280px_minmax(0,1fr)] min-h-[660px] transition-all ${
           isDark 
             ? 'border-[#282a33] bg-[#111216]' 
             : 'border-[#E8DCCB] bg-white shadow-xl'
@@ -1610,7 +1610,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                       </div>
 
                       <div
-                        className="inline-block p-3.5 text-xs leading-relaxed text-left rounded-2xl shadow-lg break-words"
+                        data-chat-bubble={isMe ? 'own' : 'other'}
+                        className={`inline-block p-3.5 text-xs leading-relaxed text-left rounded-2xl shadow-lg break-words ${isMe ? 'chat-bubble-own' : 'chat-bubble-other'}`}
                         style={isMe ? {
                           background: 'linear-gradient(135deg, #640C1E 0%, #9F243C 100%)',
                           color: '#F9DE97',
@@ -1629,7 +1630,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                           <div
                             className={`mb-2 px-2.5 py-1.5 rounded-lg border-l-2 text-[10px] leading-snug ${
                               isMe
-                                ? 'bg-black/25 border-[#F59242] text-[#F9DE97]/90'
+                                ? 'chat-bubble-own-reply bg-black/25 border-[#F59242] text-[#F9DE97]/90'
                                 : isDark
                                   ? 'bg-black/30 border-[#F59242] text-slate-300'
                                   : 'bg-slate-100 border-[#96183c] text-slate-600'
@@ -1668,7 +1669,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                                   setEditingMessageId(null);
                                   setEditingMessageText('');
                                 }}
-                                className="px-2 py-0.5 rounded text-[10px] font-bold bg-black/25 hover:bg-black/40 text-white cursor-pointer"
+                                className="chat-bubble-edit-cancel px-2 py-0.5 rounded text-[10px] font-bold bg-black/25 hover:bg-black/40 text-white cursor-pointer"
                               >
                                 Cancelar
                               </button>
