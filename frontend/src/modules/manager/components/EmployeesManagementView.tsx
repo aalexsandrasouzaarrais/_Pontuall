@@ -300,8 +300,8 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
                 style={
                   activeSubTab === 'colaboradores'
                     ? {
-                        backgroundColor: 'var(--brand-primary, #96183c)',
-                        color: 'var(--brand-on-primary, #ffffff)',
+                        backgroundColor: 'var(--brand-primary)',
+                        color: 'var(--brand-on-primary)',
                       }
                     : undefined
                 }
@@ -323,8 +323,8 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
                 style={
                   activeSubTab === 'grupos'
                     ? {
-                        backgroundColor: 'var(--brand-primary, #96183c)',
-                        color: 'var(--brand-on-primary, #ffffff)',
+                        backgroundColor: 'var(--brand-primary)',
+                        color: 'var(--brand-on-primary)',
                       }
                     : undefined
                 }

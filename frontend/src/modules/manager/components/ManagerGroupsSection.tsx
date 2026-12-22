@@ -453,8 +453,8 @@ export const ManagerGroupsSection: React.FC<ManagerGroupsSectionProps> = ({
                 style={
                   isActive
                     ? {
-                        backgroundColor: 'var(--brand-primary, #96183c)',
-                        color: 'var(--brand-on-primary, #ffffff)',
+                        backgroundColor: 'var(--brand-primary)',
+                        color: 'var(--brand-on-primary)',
                       }
                     : undefined
                 }
@@ -796,8 +796,8 @@ export const ManagerGroupsSection: React.FC<ManagerGroupsSectionProps> = ({
                       onClick={() => openAddMembersModal(manager)}
                       className="px-3 py-1.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1.5 shadow-xs transition-all hover:opacity-95 cursor-pointer"
                       style={{
-                        backgroundColor: 'var(--brand-primary, #96183c)',
-                        color: 'var(--brand-on-primary, #ffffff)',
+                        backgroundColor: 'var(--brand-primary)',
+                        color: 'var(--brand-on-primary)',
                       }}
                     >
                       <UserPlus className="w-3.5 h-3.5" />
@@ -1046,8 +1046,8 @@ export const ManagerGroupsSection: React.FC<ManagerGroupsSectionProps> = ({
                 style={
                   addModalMode === 'transfer'
                     ? {
-                        backgroundColor: 'var(--brand-primary, #96183c)',
-                        color: 'var(--brand-on-primary, #ffffff)',
+                        backgroundColor: 'var(--brand-primary)',
+                        color: 'var(--brand-on-primary)',
                       }
                     : undefined
                 }
@@ -1067,8 +1067,8 @@ export const ManagerGroupsSection: React.FC<ManagerGroupsSectionProps> = ({
                 style={
                   addModalMode === 'co_manage'
                     ? {
-                        backgroundColor: 'var(--brand-primary, #96183c)',
-                        color: 'var(--brand-on-primary, #ffffff)',
+                        backgroundColor: 'var(--brand-primary)',
+                        color: 'var(--brand-on-primary)',
                       }
                     : undefined
                 }
@@ -1160,8 +1160,8 @@ export const ManagerGroupsSection: React.FC<ManagerGroupsSectionProps> = ({
                   disabled={isSubmitting || addModalSelectedIds.length === 0}
                   className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-40"
                   style={{
-                    backgroundColor: 'var(--brand-primary, #96183c)',
-                    color: 'var(--brand-on-primary, #ffffff)',
+                    backgroundColor: 'var(--brand-primary)',
+                    color: 'var(--brand-on-primary)',
                   }}
                 >
                   {isSubmitting ? 'Salvando...' : 'Confirmar vínculo'}
@@ -1260,8 +1260,8 @@ export const ManagerGroupsSection: React.FC<ManagerGroupsSectionProps> = ({
                 disabled={isSubmitting || !backupManagerId || backupMemberIds.length === 0}
                 className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-40"
                 style={{
-                  backgroundColor: 'var(--brand-primary, #96183c)',
-                  color: 'var(--brand-on-primary, #ffffff)',
+                  backgroundColor: 'var(--brand-primary)',
+                  color: 'var(--brand-on-primary)',
                 }}
               >
                 {isSubmitting ? 'Salvando...' : 'Adicionar co-gestor'}
@@ -1335,8 +1335,8 @@ export const ManagerGroupsSection: React.FC<ManagerGroupsSectionProps> = ({
                 disabled={isSubmitting || !transferTeamTargetId}
                 className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-40"
                 style={{
-                  backgroundColor: 'var(--brand-primary, #96183c)',
-                  color: 'var(--brand-on-primary, #ffffff)',
+                  backgroundColor: 'var(--brand-primary)',
+                  color: 'var(--brand-on-primary)',
                 }}
               >
                 {isSubmitting ? 'Transferindo...' : 'Confirmar transferência'}
@@ -1434,8 +1434,8 @@ export const ManagerGroupsSection: React.FC<ManagerGroupsSectionProps> = ({
                 disabled={isSubmitting || !singleTargetManagerId}
                 className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-40"
                 style={{
-                  backgroundColor: 'var(--brand-primary, #96183c)',
-                  color: 'var(--brand-on-primary, #ffffff)',
+                  backgroundColor: 'var(--brand-primary)',
+                  color: 'var(--brand-on-primary)',
                 }}
               >
                 {isSubmitting ? 'Salvando...' : 'Salvar vínculo'}
