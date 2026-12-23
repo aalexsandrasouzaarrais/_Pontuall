@@ -15,6 +15,7 @@ import {
   hasTrainingTimePassed,
   isPendingAcknowledgmentVisible,
   matchesRequiredRole,
+  resolveTrainingAppUrl,
 } from '../domain/dispatchRules';
 import {
   buildTrainingAnalyticsCsv,
@@ -25,6 +26,7 @@ import {
   buildDispatchEmailHtml,
   buildExecutiveSummaryEmailHtml,
   buildWorkflowNotificationEmailHtml,
+  resolveTrainingAppUrl as resolveTrainingAppUrlServerless,
 } from '../../../../api/training/_trainingMail.js';
 
 const baseEmployees: Employee[] = [
@@ -766,5 +768,26 @@ describe('Remoção de MoveOn/Conecta das saídas de treinamento', () => {
     expect(execMail.subject).not.toMatch(/moveon|conecta/i);
     expect(execMail.text).not.toMatch(/moveon|conecta/i);
     expect(execMail.html).not.toMatch(/moveon|conecta/i);
+  });
+
+  it('normaliza links de treinamento para produção main com deep link ?open=trainings e rejeita previews/localhost', () => {
+    const expectedMain = 'https://pontuall.vercel.app/?open=trainings';
+    const cases: Array<[string | null | undefined, string]> = [
+      [undefined, expectedMain],
+      ['', expectedMain],
+      ['https://pontuall-git-develop-alexsandra1.vercel.app/', expectedMain],
+      ['https://pontuall-git-feature-test-abc.vercel.app/alguma-rota', expectedMain],
+      ['http://localhost:3000', expectedMain],
+      ['http://127.0.0.1:5173/', expectedMain],
+      ['https://pontuall.vercel.app', expectedMain],
+      ['https://pontuall.vercel.app/', expectedMain],
+      ['https://pontuall.vercel.app/?open=trainings', expectedMain],
+      ['https://pontual.app', 'https://pontual.app/?open=trainings'],
+    ];
+
+    for (const [input, expected] of cases) {
+      expect(resolveTrainingAppUrl(input)).toBe(expected);
+      expect(resolveTrainingAppUrlServerless(input)).toBe(expected);
+    }
   });
 });

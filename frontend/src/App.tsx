@@ -1,5 +1,5 @@
 import { getTodayDateString, evaluatePunchTolerance, formatDateBR, formatMinutesToHoursString, normalizeDateToISO } from '@/shared/utils/dateUtils';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useLayoutEffect } from 'react';
 import { 
   EmployeeSidebar 
 } from '@/shared/components/EmployeeSidebar';
@@ -346,7 +346,38 @@ function AppContent() {
     return 'manager';
   });
 
+  const lastAppliedBrandSigRef = React.useRef<string>('');
+
+  const applyCachedBrandingSync = (user: Employee) => {
+    const userId = user?.id;
+    if (!userId) return;
+    const companyId = user.companyId || null;
+    const isRhOrMaster = canEditTeamBranding(user);
+    const isSectorManager = canEditManagerTeamBranding(user);
+    const cachedIndividual = loadCachedCompanyBranding(userId);
+    const cachedManagerTeam = isRhOrMaster
+      ? null
+      : isSectorManager
+        ? loadCachedManagerTeamBranding(userId)
+        : loadCachedUserInheritedManagerBranding(userId);
+    const cachedCompany = companyId ? loadCachedTeamBranding(companyId) : null;
+    const effective = resolveEffectiveBranding({
+      individual: cachedIndividual,
+      managerTeam: cachedManagerTeam,
+      company: cachedCompany,
+      userId,
+    });
+    const runtimeState = toBrandRuntimeState(effective.config);
+    lastAppliedBrandSigRef.current = `${userId}:${effective.source}:${JSON.stringify(effective.config)}`;
+    setManagerTeamBranding(cachedManagerTeam);
+    setTeamBranding(cachedCompany);
+    setCompanyBranding(effective.config);
+    setBrandingSource(effective.source);
+    setBranding(runtimeState, userId);
+  };
+
   const handleLoginSuccess = (user: Employee, role: 'manager' | 'employee') => {
+    applyCachedBrandingSync(user);
     setActiveEmployee(user);
     setCurrentRole(role);
     setEmployeeTab('overview');
@@ -439,9 +470,10 @@ function AppContent() {
     return effective.source;
   });
 
-  // Sincronização White Label Opção C (Individual > Equipe do Gestor > Empresa/RH > Padrão Pontual)
-  useEffect(() => {
+  // Hidratação síncrona do cache White Label antes da pintura (evita flash do Padrão Pontual)
+  useLayoutEffect(() => {
     if (!isAuthenticated || !activeEmployee?.id) {
+      lastAppliedBrandSigRef.current = '';
       clearBranding();
       setManagerTeamBranding(null);
       setTeamBranding(null);
@@ -466,12 +498,36 @@ function AppContent() {
       company: cachedCompany,
       userId,
     });
+    const initialSig = `${userId}:${initialEffective.source}:${JSON.stringify(initialEffective.config)}`;
 
     setManagerTeamBranding(cachedManagerTeam);
     setTeamBranding(cachedCompany);
-    setCompanyBranding(initialEffective.config);
-    setBrandingSource(initialEffective.source);
-    setBranding(toBrandRuntimeState(initialEffective.config));
+    if (lastAppliedBrandSigRef.current !== initialSig) {
+      lastAppliedBrandSigRef.current = initialSig;
+      setCompanyBranding(initialEffective.config);
+      setBrandingSource(initialEffective.source);
+      setBranding(toBrandRuntimeState(initialEffective.config), userId);
+    }
+  }, [
+    isAuthenticated,
+    activeEmployee?.id,
+    activeEmployee?.companyId,
+    activeEmployee?.roleType,
+    activeEmployee?.isRh,
+    activeEmployee?.isMasterManager,
+    activeManagerIdsKey,
+    setBranding,
+    clearBranding,
+  ]);
+
+  // Sincronização silenciosa em segundo plano com o Supabase (Opção C: Individual > Equipe > Empresa > Padrão)
+  useEffect(() => {
+    if (!isAuthenticated || !activeEmployee?.id) return;
+
+    const userId = activeEmployee.id;
+    const companyId = activeEmployee.companyId || null;
+    const isRhOrMaster = canEditTeamBranding(activeEmployee);
+    const isSectorManager = canEditManagerTeamBranding(activeEmployee);
 
     let cancelled = false;
     resolveUserBrandingSupabase({
@@ -484,9 +540,13 @@ function AppContent() {
       if (cancelled) return;
       setManagerTeamBranding(remote.managerTeam);
       setTeamBranding(remote.company);
-      setCompanyBranding(remote.config);
-      setBrandingSource(remote.source);
-      setBranding(toBrandRuntimeState(remote.config));
+      const remoteSig = `${userId}:${remote.source}:${JSON.stringify(remote.config)}`;
+      if (lastAppliedBrandSigRef.current !== remoteSig) {
+        lastAppliedBrandSigRef.current = remoteSig;
+        setCompanyBranding(remote.config);
+        setBrandingSource(remote.source);
+        setBranding(toBrandRuntimeState(remote.config), userId);
+      }
     });
 
     return () => {
@@ -501,17 +561,13 @@ function AppContent() {
     activeEmployee?.isMasterManager,
     activeManagerIdsKey,
     setBranding,
-    clearBranding,
   ]);
 
-  const customHeaderLogo = !isDark
-    ? branding?.logoLightUrl || branding?.logoDarkUrl || null
-    : branding?.logoDarkUrl || branding?.logoLightUrl || null;
   const customHeaderBrandName = getCustomBrandHeaderName(branding?.appName);
 
   useEffect(() => {
     setHeaderLogoError(false);
-  }, [customHeaderLogo, isDark]);
+  }, [isDark]);
   const [requests, setRequests] = useState<TimeOffRequest[]>([]);
   const [justifications, setJustifications] = useState<AbsenceJustification[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -830,7 +886,7 @@ function AppContent() {
     isChatOpen: isChatModalOpen || isChatViewActive || (currentRole === 'employee' && employeeTab === 'chat'),
   });
 
-  // Abre o Chat automaticamente ao tocar em uma notificação Web Push (?open=chat ou evento do Service Worker)
+  // Abre o Chat ou Treinamentos automaticamente ao acessar deep link (?open=chat / ?open=trainings) ou clicar em notificação Web Push
   React.useEffect(() => {
     if (typeof window === 'undefined' || !isAuthenticated) return;
 
@@ -843,10 +899,23 @@ function AppContent() {
       resetUnreadChatCount();
     };
 
+    const openTrainingsScreen = () => {
+      if (currentRole === 'manager') {
+        setManagerActiveTab('treinamentos');
+      } else {
+        setEmployeeTab('trainings');
+      }
+    };
+
     try {
       const currentUrl = new URL(window.location.href);
-      if (currentUrl.searchParams.get('open') === 'chat') {
-        openChatScreen();
+      const openParam = currentUrl.searchParams.get('open');
+      if (openParam === 'chat' || openParam === 'trainings') {
+        if (openParam === 'chat') {
+          openChatScreen();
+        } else {
+          openTrainingsScreen();
+        }
         currentUrl.searchParams.delete('open');
         const cleanSearch = currentUrl.searchParams.toString();
         const cleanUrl = `${currentUrl.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${currentUrl.hash}`;
@@ -857,11 +926,12 @@ function AppContent() {
     if (!('serviceWorker' in navigator)) return;
 
     const handleServiceWorkerMessage = (event: MessageEvent) => {
-      if (
-        event.data?.type === 'PONTUAL_NOTIFICATION_CLICK' &&
-        String(event.data?.data?.url || '').includes('open=chat')
-      ) {
+      if (event.data?.type !== 'PONTUAL_NOTIFICATION_CLICK') return;
+      const targetUrl = String(event.data?.data?.url || '');
+      if (targetUrl.includes('open=chat')) {
         openChatScreen();
+      } else if (targetUrl.includes('open=trainings')) {
+        openTrainingsScreen();
       }
     };
 
@@ -3581,10 +3651,17 @@ function AppContent() {
                     </div>
                   ) : (
                     myRequests.map(req => {
+                      const isCustomBrand = Boolean(branding?.isCustom);
                       const isPendingPeer = req.type === 'swap' && req.peerStatus === 'pending';
                       const isAcceptedPeer = req.type === 'swap' && req.peerStatus === 'accepted';
                       const isRejectedPeer = req.type === 'swap' && req.peerStatus === 'rejected';
-                      const accentColor = req.type === 'swap' ? '#F59242' : '#96183c';
+                      const accentColor = isCustomBrand
+                        ? req.type === 'swap'
+                          ? 'var(--brand-accent-text)'
+                          : 'var(--brand-highlight)'
+                        : req.type === 'swap'
+                        ? '#F59242'
+                        : '#96183c';
 
                       const statusLabel =
                         req.status === 'approved'
@@ -3618,7 +3695,19 @@ function AppContent() {
                             <span
                               className="inline-flex items-center gap-1.5 text-[10px] font-bold font-mono px-2.5 py-0.5 rounded-full uppercase tracking-wider"
                               style={
-                                req.type === 'swap'
+                                isCustomBrand
+                                  ? req.type === 'swap'
+                                    ? {
+                                        background: `color-mix(in srgb, var(--brand-accent) ${!isDark ? '16%' : '18%'}, transparent)`,
+                                        color: 'var(--brand-accent-text)',
+                                        border: `1px solid color-mix(in srgb, var(--brand-accent-text) ${!isDark ? '38%' : '42%'}, transparent)`,
+                                      }
+                                    : {
+                                        background: `color-mix(in srgb, var(--brand-primary) ${!isDark ? '12%' : '22%'}, transparent)`,
+                                        color: 'var(--brand-highlight)',
+                                        border: `1px solid color-mix(in srgb, var(--brand-highlight) ${!isDark ? '35%' : '45%'}, transparent)`,
+                                      }
+                                  : req.type === 'swap'
                                   ? {
                                       background: !isDark ? '#fff7ed' : 'rgba(245, 146, 66, 0.14)',
                                       color: !isDark ? '#c2410c' : '#F59242',
@@ -3725,11 +3814,22 @@ function AppContent() {
                             </span>
                           </div>
 
-                          <span className={`shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-md font-mono border ${
-                            !isDark
-                              ? 'text-amber-800 bg-amber-50 border-amber-200'
-                              : 'text-[#F9DE97] bg-[#F59242]/10 border-[#F59242]/20'
-                          }`}>
+                          <span
+                            className={`shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-md font-mono border ${
+                              !isDark
+                                ? 'text-amber-800 bg-amber-50 border-amber-200'
+                                : 'text-[#F9DE97] bg-[#F59242]/10 border-[#F59242]/20'
+                            }`}
+                            style={
+                              isCustomBrand && !isDark
+                                ? {
+                                    color: 'var(--brand-accent-text)',
+                                    backgroundColor: 'color-mix(in srgb, var(--brand-accent) 16%, transparent)',
+                                    borderColor: 'color-mix(in srgb, var(--brand-accent-text) 35%, transparent)',
+                                  }
+                                : undefined
+                            }
+                          >
                             {req.type === 'swap' ? 'Troca' : getTimeOffTypeMeta(req.timeOffType).groupLabel}
                           </span>
                         </div>
@@ -3875,6 +3975,8 @@ function AppContent() {
                     </div>
                   ) : (
                     myJustifications.map(just => {
+                      const isCustomBrand = Boolean(branding?.isCustom);
+                      const justAccentColor = isCustomBrand ? 'var(--brand-highlight)' : '#96183c';
                       const statusLabel =
                         just.status === 'approved'
                           ? 'Homologado'
@@ -3892,7 +3994,7 @@ function AppContent() {
                         }`}
                         style={{
                           boxShadow: !isDark ? '0 2px 10px rgba(0,0,0,0.04)' : '0 4px 16px rgba(0,0,0,0.35)',
-                          borderLeft: '3px solid #96183c',
+                          borderLeft: `3px solid ${justAccentColor}`,
                         }}
                       >
                         {/* Top Header: Badge, Status Tag & Actions */}
@@ -3900,13 +4002,24 @@ function AppContent() {
                           <div className="flex items-center gap-2 flex-wrap">
                             <span
                               className="inline-flex items-center gap-1.5 text-[10px] font-bold font-mono px-2.5 py-0.5 rounded-full uppercase tracking-wider"
-                              style={{
-                                background: !isDark ? '#fff1f2' : 'rgba(150, 24, 60, 0.22)',
-                                color: !isDark ? '#96183c' : '#F9DE97',
-                                border: !isDark ? '1px solid #fecdd3' : '1px solid rgba(150, 24, 60, 0.4)',
-                              }}
+                              style={
+                                isCustomBrand
+                                  ? {
+                                      background: `color-mix(in srgb, var(--brand-primary) ${!isDark ? '12%' : '22%'}, transparent)`,
+                                      color: 'var(--brand-highlight)',
+                                      border: `1px solid color-mix(in srgb, var(--brand-highlight) ${!isDark ? '35%' : '45%'}, transparent)`,
+                                    }
+                                  : {
+                                      background: !isDark ? '#fff1f2' : 'rgba(150, 24, 60, 0.22)',
+                                      color: !isDark ? '#96183c' : '#F9DE97',
+                                      border: !isDark ? '1px solid #fecdd3' : '1px solid rgba(150, 24, 60, 0.4)',
+                                    }
+                              }
                             >
-                              <span className="w-1.5 h-1.5 rounded-full bg-[#96183c]" />
+                              <span
+                                className="w-1.5 h-1.5 rounded-full"
+                                style={{ background: justAccentColor }}
+                              />
                               Atestado
                             </span>
 
@@ -4006,6 +4119,15 @@ function AppContent() {
                                         ? 'text-amber-800 bg-amber-50 border-amber-200'
                                         : 'text-[#F9DE97] bg-[#F59242]/10 border-[#F59242]/20'
                                     }`}
+                                    style={
+                                      isCustomBrand && !isDark
+                                        ? {
+                                            color: 'var(--brand-accent-text)',
+                                            backgroundColor: 'color-mix(in srgb, var(--brand-accent) 16%, transparent)',
+                                            borderColor: 'color-mix(in srgb, var(--brand-accent-text) 35%, transparent)',
+                                          }
+                                        : undefined
+                                    }
                                   >
                                     Visualizar
                                   </button>

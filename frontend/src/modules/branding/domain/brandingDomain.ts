@@ -405,6 +405,47 @@ export function lightenHex(hex: string, factor = 0.08): string {
   return `#${toHex(r + (255 - r) * factor)}${toHex(g + (255 - g) * factor)}${toHex(b + (255 - b) * factor)}`;
 }
 
+export function ensureReadableForMode(
+  hex: string,
+  mode: 'light' | 'dark',
+  bgHex: string,
+  minRatio = 4.5
+): string {
+  const normalized = normalizeHexColor(hex, mode === 'dark' ? '#FFFFFF' : '#111827');
+  const baseBg = normalizeHexColor(bgHex, mode === 'dark' ? '#0B0B0E' : '#FFFFFF');
+  if (calculateContrastRatio(normalized, baseBg) >= minRatio) {
+    return normalized;
+  }
+
+  const factors = [0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85];
+  let candidate = normalized;
+  for (const factor of factors) {
+    candidate = mode === 'dark' ? lightenHex(normalized, factor) : darkenHex(normalized, factor);
+    if (calculateContrastRatio(candidate, baseBg) >= minRatio) {
+      return candidate;
+    }
+  }
+  return candidate;
+}
+
+export function resolveBrandIconForMode(
+  branding:
+    | {
+        logoLightUrl?: string | null;
+        logoDarkUrl?: string | null;
+        faviconUrl?: string | null;
+      }
+    | null
+    | undefined,
+  mode: 'light' | 'dark'
+): string | null {
+  if (!branding) return null;
+  if (mode === 'light') {
+    return branding.logoLightUrl || branding.faviconUrl || branding.logoDarkUrl || null;
+  }
+  return branding.logoDarkUrl || branding.faviconUrl || branding.logoLightUrl || null;
+}
+
 export function evaluatePaletteContrast(palette: BrandPalette): ContrastEvaluation {
   const primary = normalizeHexColor(palette.primary, DEFAULT_PONTUAL_PALETTE.primary);
   const surface = normalizeHexColor(palette.surface, DEFAULT_PONTUAL_PALETTE.surface);
@@ -565,6 +606,38 @@ function buildLinearGradient(angle: string, stops: string[], threeStopMidPct: nu
   return `linear-gradient(${angle}, ${formatted.join(', ')})`;
 }
 
+function hexToRgba(hex: string, alpha: number): string {
+  const [r, g, b] = hexToRgb(hex);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function buildNoteTokens(index: 1 | 2 | 3, baseHex: string): Record<string, string> {
+  const onColor = pickReadableTextColor(baseHex);
+  const isLightInk = onColor === '#FFFFFF';
+  const baseContrast = calculateContrastRatio(baseHex, onColor);
+  const prefix = `--brand-note-${index}`;
+
+  // Camada fosca/opaca tingida com a própria cor da nota (paridade visual com as notas padrão Pontual)
+  const veil = isLightInk
+    ? baseContrast < 5.5
+      ? `linear-gradient(135deg, ${hexToRgba(darkenHex(baseHex, 0.32), 0.56)}, ${hexToRgba(darkenHex(baseHex, 0.42), 0.48)})`
+      : `linear-gradient(135deg, ${hexToRgba(darkenHex(baseHex, 0.22), 0.52)}, ${hexToRgba(darkenHex(baseHex, 0.32), 0.44)})`
+    : baseContrast < 5.5
+      ? `linear-gradient(135deg, ${hexToRgba(lightenHex(baseHex, 0.22), 0.56)}, ${hexToRgba(lightenHex(baseHex, 0.12), 0.48)})`
+      : `linear-gradient(135deg, ${hexToRgba(baseHex, 0.52)}, ${hexToRgba(darkenHex(baseHex, 0.08), 0.44)})`;
+
+  return {
+    [`${prefix}-bg`]: baseHex,
+    [`${prefix}-text`]: onColor,
+    [`${prefix}-muted`]: isLightInk ? 'rgba(255, 255, 255, 0.86)' : 'rgba(17, 24, 39, 0.68)',
+    [`${prefix}-border`]: isLightInk ? 'rgba(255, 255, 255, 0.30)' : 'rgba(17, 24, 39, 0.22)',
+    [`${prefix}-control`]: isLightInk ? 'rgba(0, 0, 0, 0.18)' : 'rgba(255, 255, 255, 0.42)',
+    [`${prefix}-control-hover`]: isLightInk ? 'rgba(0, 0, 0, 0.32)' : 'rgba(255, 255, 255, 0.64)',
+    [`${prefix}-veil`]: veil,
+    [`${prefix}-shadow`]: isLightInk ? '0 1px 2px rgba(0, 0, 0, 0.32)' : 'none',
+  };
+}
+
 export function buildBrandingCssVariables(
   config: CompanyBrandingConfig,
   mode: 'light' | 'dark'
@@ -576,6 +649,8 @@ export function buildBrandingCssVariables(
   const secondary = safe.palette.secondary;
   const accent = safe.palette.accent;
   const onPrimary = pickReadableTextColor(primary);
+  const onSecondary = pickReadableTextColor(secondary);
+  const onAccent = pickReadableTextColor(accent);
 
   const bg =
     mode === 'dark'
@@ -586,10 +661,15 @@ export function buildBrandingCssVariables(
       ? preset?.darkSurface &&
         safe.palette.darkBackground?.toUpperCase() === (preset.darkBackground || '').toUpperCase()
         ? preset.darkSurface
-        : lightenHex(bg, 0.06)
+        : !preset && relativeLuminance(safe.palette.surface) < 0.25
+          ? safe.palette.surface
+          : lightenHex(bg, 0.06)
       : safe.palette.surface;
+  const primaryReadable = ensureReadableForMode(primary, mode, surface, 4.5);
+  const secondaryReadable = ensureReadableForMode(secondary, mode, surface, 4.5);
+  const accentReadable = ensureReadableForMode(accent, mode, surface, 4.5);
   const font = getFontOption(safe.fontFamily);
-  const gradStart = preset?.gradient?.start || primaryDark;
+  const gradStart = preset?.gradient?.start || secondary;
   const gradMid = preset?.gradient?.mid || primary;
   const gradEnd = preset?.gradient?.end || accent;
   const gradOn = pickReadableTextColor(gradMid);
@@ -598,27 +678,23 @@ export function buildBrandingCssVariables(
     : [gradStart, gradMid, gradEnd];
   const titleStops =
     mode === 'dark'
-      ? preset?.titleGradientDark || [accent, primary, primaryDark]
-      : preset?.titleGradientLight || [primaryDark, primary, accent];
+      ? preset?.titleGradientDark || [accentReadable, primaryReadable, secondaryReadable]
+      : preset?.titleGradientLight || [secondaryReadable, primaryReadable, accentReadable];
   const highlightColor =
     mode === 'dark'
-      ? preset?.highlightDark || accent
-      : preset?.highlightLight || primary;
+      ? preset?.highlightDark || primaryReadable
+      : preset?.highlightLight || primaryReadable;
   const accentText =
     mode === 'dark'
-      ? preset?.accentTextDark || accent
-      : preset?.accentTextLight || secondary;
+      ? preset?.accentTextDark || accentReadable
+      : preset?.accentTextLight || accentReadable;
   const decorStops = preset?.decorGradientStops?.length
     ? preset.decorGradientStops
-    : [gradStart, gradMid, accentText];
-  const presetBg =
-    mode === 'dark'
-      ? preset?.darkBackground || '#0F1117'
-      : preset?.palette.background || '#F8FAFC';
-  const presetSurface =
-    mode === 'dark'
-      ? preset?.darkSurface || '#161821'
-      : preset?.palette.surface || '#FFFFFF';
+    : preset
+      ? [gradStart, gradMid, accentText]
+      : [secondary, primary, accent];
+  const presetBg = bg;
+  const presetSurface = surface;
 
   return {
     '--brand-primary': primary,
@@ -628,6 +704,10 @@ export function buildBrandingCssVariables(
     '--brand-bg': bg,
     '--brand-surface': surface,
     '--brand-on-primary': onPrimary,
+    '--brand-on-secondary': onSecondary,
+    '--brand-on-accent': onAccent,
+    '--brand-secondary-readable': secondaryReadable,
+    '--brand-accent-readable': accentReadable,
     '--brand-font': font.stack,
     '--brand-grad-start': gradStart,
     '--brand-grad-mid': gradMid,
@@ -641,9 +721,13 @@ export function buildBrandingCssVariables(
     '--brand-accent-text': accentText,
     '--brand-preset-bg': presetBg,
     '--brand-preset-surface': presetSurface,
+    // Tokens de cor e contraste para os 3 cards de notas (Temas Prontos e Minha Marca)
+    ...buildNoteTokens(1, primary),
+    ...buildNoteTokens(2, secondary),
+    ...buildNoteTokens(3, accent),
     // Sincroniza os tokens globais Pontual para refletir em botões, gradientes e scrollbars
     '--pontual-vinho': primary,
-    '--pontual-vinho-escuro': primaryDark,
+    '--pontual-vinho-escuro': preset ? primaryDark : secondary,
     '--pontual-laranja': accent,
     '--pontual-creme': onPrimary,
   };

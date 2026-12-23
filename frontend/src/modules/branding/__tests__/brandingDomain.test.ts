@@ -20,6 +20,7 @@ import {
   normalizeBrandAppName,
   normalizeHexColor,
   pickReadableTextColor,
+  resolveBrandIconForMode,
   resolveEffectiveBranding,
   sanitizeBrandImageUrl,
   sanitizeBrandingConfig,
@@ -635,5 +636,194 @@ describe('brandingDomain', () => {
     });
     expect(fromIndividual.source).toBe('individual');
     expect(fromIndividual.config.appName).toBe('Meu App');
+  });
+
+  it('resolves mode-specific light/dark icons with legacy favicon fallback and achieves preset-level CSS parity with readable secondary colors in Minha Marca', () => {
+    const lightUrl = 'data:image/png;base64,LIGHTICON=';
+    const darkUrl = 'data:image/png;base64,DARKICON=';
+    const legacyFavicon = 'data:image/png;base64,LEGACYICON=';
+
+    // Ícones distintos por modo
+    expect(resolveBrandIconForMode({ logoLightUrl: lightUrl, logoDarkUrl: darkUrl }, 'light')).toBe(
+      lightUrl
+    );
+    expect(resolveBrandIconForMode({ logoLightUrl: lightUrl, logoDarkUrl: darkUrl }, 'dark')).toBe(
+      darkUrl
+    );
+
+    // Fallback quando apenas um modo foi enviado
+    expect(resolveBrandIconForMode({ logoLightUrl: lightUrl, logoDarkUrl: null }, 'dark')).toBe(
+      lightUrl
+    );
+    expect(resolveBrandIconForMode({ logoLightUrl: null, logoDarkUrl: darkUrl }, 'light')).toBe(
+      darkUrl
+    );
+
+    // Compatibilidade com ícone legado salvo apenas em faviconUrl
+    expect(
+      resolveBrandIconForMode(
+        { logoLightUrl: null, logoDarkUrl: null, faviconUrl: legacyFavicon },
+        'light'
+      )
+    ).toBe(legacyFavicon);
+    expect(
+      resolveBrandIconForMode(
+        { logoLightUrl: null, logoDarkUrl: null, faviconUrl: legacyFavicon },
+        'dark'
+      )
+    ).toBe(legacyFavicon);
+    expect(resolveBrandIconForMode({ logoLightUrl: null, logoDarkUrl: null, faviconUrl: null }, 'light')).toBeNull();
+    expect(resolveBrandIconForMode(null, 'dark')).toBeNull();
+
+    // Alterar apenas ícones claro/escuro não ativa data-brand-custom, mas sai do estado padrão Pontual
+    const iconOnlyConfig = sanitizeBrandingConfig({
+      ...DEFAULT_PONTUAL_BRANDING,
+      logoLightUrl: lightUrl,
+      logoDarkUrl: darkUrl,
+    });
+    expect(hasCustomVisualTheme(iconOnlyConfig)).toBe(false);
+    expect(isDefaultPontualBranding(iconOnlyConfig)).toBe(false);
+
+    // Paridade visual e contraste de "Minha Marca" (presetId: null) com cores extremas
+    const customConfig = sanitizeBrandingConfig({
+      ...DEFAULT_PONTUAL_BRANDING,
+      presetId: null,
+      palette: {
+        primary: '#0077B6',
+        secondary: '#03045E',
+        accent: '#CAF0F8',
+        background: '#F4FAFC',
+        darkBackground: '#0C121B',
+        surface: '#FFFFFF',
+      },
+    });
+    const customLight = buildBrandingCssVariables(customConfig, 'light');
+    const customDark = buildBrandingCssVariables(customConfig, 'dark');
+
+    expect(customLight['--brand-grad-start']).toBe('#03045E');
+    expect(customDark['--brand-grad-start']).toBe('#03045E');
+    expect(customLight['--pontual-vinho-escuro']).toBe('#03045E');
+    expect(customDark['--pontual-vinho-escuro']).toBe('#03045E');
+    for (const hex of ['#03045E', '#0077B6', '#CAF0F8']) {
+      expect(customLight['--brand-gradient']).toContain(hex);
+      expect(customLight['--brand-decor-gradient']).toContain(hex);
+      expect(customDark['--brand-gradient']).toContain(hex);
+      expect(customDark['--brand-decor-gradient']).toContain(hex);
+    }
+    expect(customDark['--brand-title-gradient']).not.toBe(customLight['--brand-title-gradient']);
+
+    // Garante contraste legível >= 4.5 contra a superfície de cada modo
+    expect(
+      calculateContrastRatio(customDark['--brand-secondary-readable'], customDark['--brand-surface'])
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      calculateContrastRatio(customDark['--brand-highlight'], customDark['--brand-surface'])
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      calculateContrastRatio(customDark['--brand-accent-text'], customDark['--brand-surface'])
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      calculateContrastRatio(customLight['--brand-secondary-readable'], customLight['--brand-surface'])
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      calculateContrastRatio(customLight['--brand-highlight'], customLight['--brand-surface'])
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      calculateContrastRatio(customLight['--brand-accent-text'], customLight['--brand-surface'])
+    ).toBeGreaterThanOrEqual(4.5);
+
+    // Superfície e fundo espelhados em --brand-preset-bg/surface e respeito a surface escura customizada
+    expect(customLight['--brand-preset-bg']).toBe('#F4FAFC');
+    expect(customLight['--brand-preset-surface']).toBe('#FFFFFF');
+    expect(customDark['--brand-preset-bg']).toBe('#0C121B');
+    expect(customDark['--brand-surface']).not.toBe('#FFFFFF');
+    expect(customDark['--brand-preset-surface']).toBe(customDark['--brand-surface']);
+
+    const customDarkSurfaceConfig = sanitizeBrandingConfig({
+      ...DEFAULT_PONTUAL_BRANDING,
+      presetId: null,
+      palette: {
+        primary: '#0077B6',
+        secondary: '#38BDF8',
+        accent: '#F59E0B',
+        background: '#F4FAFC',
+        darkBackground: '#0C121B',
+        surface: '#16202E',
+      },
+    });
+    const customDarkSurfaceVars = buildBrandingCssVariables(customDarkSurfaceConfig, 'dark');
+    expect(customDarkSurfaceVars['--brand-surface']).toBe('#16202E');
+    expect(customDarkSurfaceVars['--brand-preset-surface']).toBe('#16202E');
+  });
+
+  it('emits per-note color, veil, and readable ink tokens for all 11 presets and custom Minha Marca themes', () => {
+    const noteKeys = (index: 1 | 2 | 3) => [
+      `--brand-note-${index}-bg`,
+      `--brand-note-${index}-text`,
+      `--brand-note-${index}-muted`,
+      `--brand-note-${index}-border`,
+      `--brand-note-${index}-control`,
+      `--brand-note-${index}-control-hover`,
+      `--brand-note-${index}-veil`,
+      `--brand-note-${index}-shadow`,
+    ];
+
+    for (const preset of BRAND_THEME_PRESETS) {
+      const cfg = {
+        ...DEFAULT_PONTUAL_BRANDING,
+        presetId: preset.id,
+        palette: { ...preset.palette },
+      };
+      for (const mode of ['light', 'dark'] as const) {
+        const vars = buildBrandingCssVariables(cfg, mode);
+        const expectedColors: Array<[1 | 2 | 3, string]> = [
+          [1, preset.palette.primary],
+          [2, preset.palette.secondary],
+          [3, preset.palette.accent],
+        ];
+        for (const [index, hex] of expectedColors) {
+          for (const key of noteKeys(index)) {
+            expect(vars[key]).toBeTruthy();
+          }
+          expect(vars[`--brand-note-${index}-bg`]).toBe(hex);
+          expect(vars[`--brand-note-${index}-text`]).toBe(pickReadableTextColor(hex));
+          expect(vars[`--brand-note-${index}-veil`]).toMatch(
+            /^linear-gradient\(135deg, rgba\(\d+, \d+, \d+, 0\.\d+\), rgba\(\d+, \d+, \d+, 0\.\d+\)\)$/
+          );
+        }
+      }
+    }
+
+    const velvetLight = buildBrandingCssVariables(
+      {
+        ...DEFAULT_PONTUAL_BRANDING,
+        presetId: 'velvet-berry',
+        palette: { ...getPresetById('velvet-berry')!.palette },
+      },
+      'light'
+    );
+    expect(velvetLight['--brand-note-1-text']).toBe('#FFFFFF');
+    expect(velvetLight['--brand-note-3-text']).toBe('#111827');
+
+    const customVars = buildBrandingCssVariables(
+      sanitizeBrandingConfig({
+        ...DEFAULT_PONTUAL_BRANDING,
+        presetId: null,
+        palette: {
+          primary: '#0077B6',
+          secondary: '#03045E',
+          accent: '#90E0EF',
+          background: '#F4FAFC',
+          darkBackground: '#0C121B',
+          surface: '#FFFFFF',
+        },
+      }),
+      'dark'
+    );
+    expect(customVars['--brand-note-1-bg']).toBe('#0077B6');
+    expect(customVars['--brand-note-2-bg']).toBe('#03045E');
+    expect(customVars['--brand-note-2-text']).toBe('#FFFFFF');
+    expect(customVars['--brand-note-3-bg']).toBe('#90E0EF');
+    expect(customVars['--brand-note-3-text']).toBe('#111827');
   });
 });

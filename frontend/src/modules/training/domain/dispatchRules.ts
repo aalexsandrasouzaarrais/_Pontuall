@@ -8,6 +8,38 @@ import type {
   TrainingDispatchCopy,
 } from '../types/trainingDispatchAnalytics';
 
+export const DEFAULT_TRAINING_APP_URL = 'https://pontuall.vercel.app';
+const VERCEL_PREVIEW_HOST_REGEX = /-git-[a-z0-9-]+\.vercel\.app$/i;
+const LOCAL_HOST_REGEX = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\d+\.\d+\.\d+\.\d+)$/i;
+
+/**
+ * Normaliza a URL do card/link de treinamento para sempre apontar à aba de
+ * treinamentos na produção principal, evitando links de preview (ex.: develop) ou localhost.
+ */
+export function resolveTrainingAppUrl(rawUrl?: string | null): string {
+  const fallback = `${DEFAULT_TRAINING_APP_URL}/?open=trainings`;
+  if (typeof rawUrl !== 'string') return fallback;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return fallback;
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return fallback;
+    if (
+      VERCEL_PREVIEW_HOST_REGEX.test(parsed.hostname) ||
+      LOCAL_HOST_REGEX.test(parsed.hostname)
+    ) {
+      return fallback;
+    }
+    if (!parsed.searchParams.has('open')) {
+      parsed.searchParams.set('open', 'trainings');
+    }
+    return parsed.toString();
+  } catch {
+    return fallback;
+  }
+}
+
 export const SEAT_OCCUPYING_STATUSES: ReadonlySet<EnrollmentStatus> = new Set([
   'pendente_lider',
   'confirmado',
@@ -283,7 +315,7 @@ export function buildTrainingDispatchCopy(
     ? `*Obrigatório:*${training.mandatoryRoles.length > 0 ? ` ${training.mandatoryRoles.join(', ')}` : ' Sim'}`
     : null;
 
-  const cleanAppUrl = appUrl ? appUrl.trim().replace(/\/+$/, '') : '';
+  const cleanAppUrl = appUrl ? resolveTrainingAppUrl(appUrl) : '';
 
   const headline = `Treinamento: ${training.title}`;
 
