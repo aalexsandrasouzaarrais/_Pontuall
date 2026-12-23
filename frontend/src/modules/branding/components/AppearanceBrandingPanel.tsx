@@ -30,6 +30,7 @@ import {
   DEFAULT_PONTUAL_BRANDING,
   DEFAULT_PONTUAL_PALETTE,
   MAX_BRAND_APP_NAME_LENGTH,
+  buildBrandingCssVariables,
   canEditCompanyBranding,
   canEditManagerTeamBranding,
   canEditTeamBranding,
@@ -40,6 +41,7 @@ import {
   normalizeBrandAppName,
   normalizeHexColor,
   pickReadableTextColor,
+  resolveBrandIconForMode,
   sanitizeBrandingConfig,
 } from '@/modules/branding/domain/brandingDomain';
 import {
@@ -88,12 +90,23 @@ const PALETTE_FIELDS: Array<{
   hint: string;
 }> = [
   { key: 'primary', label: 'Cor Primária', hint: 'Botões principais e destaques' },
-  { key: 'secondary', label: 'Cor Secundária', hint: 'Elementos de apoio e ícones' },
+  { key: 'secondary', label: 'Cor Secundária', hint: 'Degradês, títulos, faltas e elementos de apoio' },
   { key: 'accent', label: 'Cor de Destaque (Accent)', hint: 'Notificações, badges e degradê' },
   { key: 'background', label: 'Fundo (Modo Claro)', hint: 'Background no modo claro' },
   { key: 'darkBackground', label: 'Fundo (Modo Escuro)', hint: 'Background no modo escuro' },
-  { key: 'surface', label: 'Superfície / Cards', hint: 'Cartões e containers' },
+  { key: 'surface', label: 'Superfície / Cards', hint: 'Cartões no modo claro (ou cor escura no escuro)' },
 ];
+
+function normalizeDraftIcons(cfg: CompanyBrandingConfig): CompanyBrandingConfig {
+  if (!cfg.logoLightUrl && !cfg.logoDarkUrl && cfg.faviconUrl) {
+    return {
+      ...cfg,
+      logoLightUrl: cfg.faviconUrl,
+      logoDarkUrl: cfg.faviconUrl,
+    };
+  }
+  return cfg;
+}
 
 function extractHexMap(palette: BrandPalette): Record<EditablePaletteKey, string> {
   return {
@@ -132,7 +145,7 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
 
   const [subTab, setSubTab] = useState<'presets' | 'custom'>('presets');
   const [draft, setDraft] = useState<CompanyBrandingConfig>(() =>
-    sanitizeBrandingConfig(initialConfig, currentUser.id)
+    normalizeDraftIcons(sanitizeBrandingConfig(initialConfig, currentUser.id))
   );
   const [appNameInput, setAppNameInput] = useState<string>(
     () => sanitizeBrandingConfig(initialConfig, currentUser.id).appName
@@ -156,12 +169,14 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
   const [overwriteManagerTeamOverrides, setOverwriteManagerTeamOverrides] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [isUploadingIcon, setIsUploadingIcon] = useState(false);
+  const [isUploadingLightIcon, setIsUploadingLightIcon] = useState(false);
+  const [isUploadingDarkIcon, setIsUploadingDarkIcon] = useState(false);
 
-  const faviconRef = useRef<HTMLInputElement>(null);
+  const lightIconRef = useRef<HTMLInputElement>(null);
+  const darkIconRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const clean = sanitizeBrandingConfig(initialConfig, currentUser.id);
+    const clean = normalizeDraftIcons(sanitizeBrandingConfig(initialConfig, currentUser.id));
     setDraft(clean);
     setAppNameInput(clean.appName);
     setHexInputs(extractHexMap(clean.palette));
@@ -172,6 +187,9 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
   const activeFont = getFontOption(draft.fontFamily);
   const previewBrandName = normalizeBrandAppName(draft.appName);
   const previewHeaderCustomName = getCustomBrandHeaderName(draft.appName);
+  const previewMode = isDark ? 'dark' : 'light';
+  const previewVars = useMemo(() => buildBrandingCssVariables(draft, previewMode), [draft, previewMode]);
+  const previewActiveIcon = resolveBrandIconForMode(draft, previewMode);
   const isAlreadyDefault = useMemo(() => isDefaultPontualBranding(draft), [draft]);
 
   const updateDraft = (next: CompanyBrandingConfig) => {
@@ -259,13 +277,17 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
     setHexInputs((prev) => ({ ...prev, [key]: current }));
   };
 
-  const handleIconUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleIconUpload = async (
+    mode: 'light' | 'dark',
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
 
+    const setUploading = mode === 'light' ? setIsUploadingLightIcon : setIsUploadingDarkIcon;
     setUploadError(null);
-    setIsUploadingIcon(true);
+    setUploading(true);
     try {
       const processed = await processBrandImageUpload(file, {
         maxDimension: 192,
@@ -276,20 +298,28 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
         setUploadError(msg || 'Não foi possível processar o ícone enviado.');
         return;
       }
+      const nextLight = mode === 'light' ? processed.dataUrl : draft.logoLightUrl;
+      const nextDark = mode === 'dark' ? processed.dataUrl : draft.logoDarkUrl;
       updateDraft({
         ...draft,
-        faviconUrl: processed.dataUrl,
+        logoLightUrl: nextLight,
+        logoDarkUrl: nextDark,
+        faviconUrl: nextLight || nextDark || null,
       });
     } finally {
-      setIsUploadingIcon(false);
+      setUploading(false);
     }
   };
 
-  const handleRemoveIcon = () => {
+  const handleRemoveIcon = (mode: 'light' | 'dark') => {
     setUploadError(null);
+    const nextLight = mode === 'light' ? null : draft.logoLightUrl;
+    const nextDark = mode === 'dark' ? null : draft.logoDarkUrl;
     updateDraft({
       ...draft,
-      faviconUrl: null,
+      logoLightUrl: nextLight,
+      logoDarkUrl: nextDark,
+      faviconUrl: nextLight || nextDark || null,
     });
   };
 
@@ -303,8 +333,9 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
         config: {
           ...draft,
           appName: normalizeBrandAppName(appNameInput),
-          logoLightUrl: null,
-          logoDarkUrl: null,
+          logoLightUrl: draft.logoLightUrl,
+          logoDarkUrl: draft.logoDarkUrl,
+          faviconUrl: draft.logoLightUrl || draft.logoDarkUrl || null,
         },
         updatedById: currentUser.id,
       });
@@ -349,8 +380,9 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
         config: {
           ...draft,
           appName: normalizeBrandAppName(appNameInput),
-          logoLightUrl: null,
-          logoDarkUrl: null,
+          logoLightUrl: draft.logoLightUrl,
+          logoDarkUrl: draft.logoDarkUrl,
+          faviconUrl: draft.logoLightUrl || draft.logoDarkUrl || null,
         },
       });
       if (!result.ok) {
@@ -381,8 +413,9 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
         config: {
           ...draft,
           appName: normalizeBrandAppName(appNameInput),
-          logoLightUrl: null,
-          logoDarkUrl: null,
+          logoLightUrl: draft.logoLightUrl,
+          logoDarkUrl: draft.logoDarkUrl,
+          faviconUrl: draft.logoLightUrl || draft.logoDarkUrl || null,
         },
       });
       if (!result.ok) {
@@ -850,38 +883,33 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
                   </div>
                 </div>
 
-                {/* Ícone da Marca + Tipografia (mantendo a logo Pontual no cabeçalho) */}
+                {/* Ícones da Marca (Modo Claro e Modo Escuro) + Tipografia */}
                 <div className="space-y-3">
                   <h4 className={`text-xs font-black uppercase tracking-wider ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                    Ícone da Marca & Tipografia
+                    Ícones da Marca & Tipografia
                   </h4>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {/* Upload apenas do Ícone da Marca (1:1) */}
+                    {/* Ícone — Modo Claro */}
                     <div
                       className={`p-3.5 rounded-xl border flex flex-col justify-between gap-2.5 ${
                         isDark ? 'bg-black/20 border-white/10' : 'bg-white border-slate-200'
                       }`}
                     >
-                      <div>
-                        <p className={`text-xs font-bold ${isDark ? 'text-white' : 'text-slate-800'}`}>
-                          Ícone da Marca (1:1)
-                        </p>
-                        <p className={`text-[10px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                          Altera apenas o ícone lateral e da aba (PNG/JPG/WEBP até 2 MB)
-                        </p>
-                      </div>
+                      <p className={`text-xs font-bold flex items-center gap-1.5 ${isDark ? 'text-white' : 'text-slate-800'}`}>
+                        <Sun className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                        <span>Ícone — Modo Claro (1:1)</span>
+                      </p>
 
                       <div className="flex items-center gap-3">
                         <div
-                          className={`w-12 h-12 rounded-xl border border-dashed flex items-center justify-center overflow-hidden p-1 shrink-0 ${
-                            isDark ? 'border-white/15 bg-[#151722]' : 'border-slate-300 bg-slate-100'
-                          }`}
+                          data-preserve-white="true"
+                          className="w-12 h-12 rounded-xl border border-dashed border-slate-300 bg-white flex items-center justify-center overflow-hidden p-1 shrink-0"
                         >
-                          {draft.faviconUrl ? (
+                          {draft.logoLightUrl ? (
                             <img
-                              src={draft.faviconUrl}
-                              alt="Ícone da marca"
+                              src={draft.logoLightUrl}
+                              alt="Ícone da marca para modo claro"
                               className="w-full h-full object-contain"
                             />
                           ) : (
@@ -890,37 +918,37 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
                         </div>
 
                         <input
-                          ref={faviconRef}
+                          ref={lightIconRef}
                           type="file"
                           accept="image/png,image/jpeg,image/webp"
-                          onChange={handleIconUpload}
+                          onChange={(e) => handleIconUpload('light', e)}
                           className="hidden"
                         />
 
                         <div className="flex items-center gap-1.5 flex-1">
                           <button
                             type="button"
-                            disabled={isUploadingIcon}
-                            onClick={() => faviconRef.current?.click()}
+                            disabled={isUploadingLightIcon}
+                            onClick={() => lightIconRef.current?.click()}
                             className={`flex-1 py-2 px-3 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 border transition-all cursor-pointer disabled:opacity-50 ${
                               isDark
                                 ? 'border-white/10 bg-white/5 hover:bg-white/10 text-white'
                                 : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
                             }`}
                           >
-                            {isUploadingIcon ? (
+                            {isUploadingLightIcon ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             ) : (
                               <Upload className="w-3.5 h-3.5" />
                             )}
-                            <span>{draft.faviconUrl ? 'Trocar ícone' : 'Enviar ícone'}</span>
+                            <span>{draft.logoLightUrl ? 'Trocar' : 'Enviar'}</span>
                           </button>
 
-                          {draft.faviconUrl && (
+                          {draft.logoLightUrl && (
                             <button
                               type="button"
-                              onClick={handleRemoveIcon}
-                              aria-label="Remover ícone da marca"
+                              onClick={() => handleRemoveIcon('light')}
+                              aria-label="Remover ícone do modo claro"
                               className="p-2 rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-500 hover:bg-rose-500/20 cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -930,43 +958,112 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
                       </div>
                     </div>
 
-                    {/* Tipografia */}
+                    {/* Ícone — Modo Escuro */}
                     <div
                       className={`p-3.5 rounded-xl border flex flex-col justify-between gap-2.5 ${
                         isDark ? 'bg-black/20 border-white/10' : 'bg-white border-slate-200'
                       }`}
                     >
-                      <div>
-                        <label className={`text-xs font-bold flex items-center gap-1.5 ${isDark ? 'text-white' : 'text-slate-800'}`}>
-                          <Type className="w-3.5 h-3.5" />
-                          <span>Tipografia</span>
-                        </label>
-                        <p className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                          Fonte aplicada em toda a interface
-                        </p>
-                      </div>
+                      <p className={`text-xs font-bold flex items-center gap-1.5 ${isDark ? 'text-white' : 'text-slate-800'}`}>
+                        <Moon className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                        <span>Ícone — Modo Escuro (1:1)</span>
+                      </p>
 
-                      <select
-                        value={draft.fontFamily}
-                        onChange={(e) =>
-                          updateDraft({
-                            ...draft,
-                            fontFamily: e.target.value as BrandFontId,
-                          })
-                        }
-                        className={`w-full px-3 py-2 rounded-xl text-xs font-semibold border outline-none cursor-pointer ${
-                          isDark
-                            ? 'bg-[#151722] border-white/10 text-white'
-                            : 'bg-slate-50 border-slate-200 text-slate-900'
-                        }`}
-                      >
-                        {BRAND_FONT_OPTIONS.map((opt) => (
-                          <option key={opt.id} value={opt.id}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="flex items-center gap-3">
+                        <div className="w-12 h-12 rounded-xl border border-dashed border-white/15 bg-[#0F1117] flex items-center justify-center overflow-hidden p-1 shrink-0">
+                          {draft.logoDarkUrl ? (
+                            <img
+                              src={draft.logoDarkUrl}
+                              alt="Ícone da marca para modo escuro"
+                              className="w-full h-full object-contain"
+                            />
+                          ) : (
+                            <ImageIcon className="w-5 h-5 text-slate-400 opacity-60" />
+                          )}
+                        </div>
+
+                        <input
+                          ref={darkIconRef}
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          onChange={(e) => handleIconUpload('dark', e)}
+                          className="hidden"
+                        />
+
+                        <div className="flex items-center gap-1.5 flex-1">
+                          <button
+                            type="button"
+                            disabled={isUploadingDarkIcon}
+                            onClick={() => darkIconRef.current?.click()}
+                            className={`flex-1 py-2 px-3 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 border transition-all cursor-pointer disabled:opacity-50 ${
+                              isDark
+                                ? 'border-white/10 bg-white/5 hover:bg-white/10 text-white'
+                                : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            {isUploadingDarkIcon ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Upload className="w-3.5 h-3.5" />
+                            )}
+                            <span>{draft.logoDarkUrl ? 'Trocar' : 'Enviar'}</span>
+                          </button>
+
+                          {draft.logoDarkUrl && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveIcon('dark')}
+                              aria-label="Remover ícone do modo escuro"
+                              className="p-2 rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-500 hover:bg-rose-500/20 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     </div>
+                  </div>
+
+                  <p className={`text-[10px] leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                    Usados no menu lateral e na aba do navegador conforme o modo claro ou escuro (PNG/JPG/WEBP até 2 MB). Se enviar apenas um, ele será usado nos dois modos.
+                  </p>
+
+                  {/* Tipografia */}
+                  <div
+                    className={`p-3.5 rounded-xl border flex flex-col justify-between gap-2.5 ${
+                      isDark ? 'bg-black/20 border-white/10' : 'bg-white border-slate-200'
+                    }`}
+                  >
+                    <div>
+                      <label className={`text-xs font-bold flex items-center gap-1.5 ${isDark ? 'text-white' : 'text-slate-800'}`}>
+                        <Type className="w-3.5 h-3.5" />
+                        <span>Tipografia</span>
+                      </label>
+                      <p className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                        Fonte aplicada em toda a interface
+                      </p>
+                    </div>
+
+                    <select
+                      value={draft.fontFamily}
+                      onChange={(e) =>
+                        updateDraft({
+                          ...draft,
+                          fontFamily: e.target.value as BrandFontId,
+                        })
+                      }
+                      className={`w-full px-3 py-2 rounded-xl text-xs font-semibold border outline-none cursor-pointer ${
+                        isDark
+                          ? 'bg-[#151722] border-white/10 text-white'
+                          : 'bg-slate-50 border-slate-200 text-slate-900'
+                      }`}
+                    >
+                      {BRAND_FONT_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
                   {uploadError && (
@@ -1033,9 +1130,9 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
 
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    {draft.faviconUrl ? (
+                    {previewActiveIcon ? (
                       <img
-                        src={draft.faviconUrl}
+                        src={previewActiveIcon}
                         alt="Ícone da marca"
                         className="w-8 h-8 rounded-lg object-contain shrink-0"
                       />
@@ -1072,12 +1169,12 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
                   </span>
                 </div>
 
-                {/* Faixa simples de pré-visualização do degradê do tema */}
+                {/* Faixa de pré-visualização do degradê completo do tema (secundária + primária + accent) */}
                 <div className="space-y-1">
                   <div
                     className="h-2.5 w-full rounded-full"
                     style={{
-                      backgroundImage: `linear-gradient(90deg, ${activePrimary}, ${draft.palette.accent})`,
+                      backgroundImage: previewVars['--brand-decor-gradient'],
                     }}
                   />
                 </div>
@@ -1095,8 +1192,9 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
                   <span
                     className="px-3 py-1.5 rounded-xl text-xs font-semibold border"
                     style={{
-                      borderColor: draft.palette.secondary,
-                      color: isDark ? '#E2E8F0' : draft.palette.secondary,
+                      borderColor: previewVars['--brand-secondary'],
+                      backgroundColor: `${draft.palette.secondary}22`,
+                      color: previewVars['--brand-secondary-readable'],
                     }}
                   >
                     Ação Secundária

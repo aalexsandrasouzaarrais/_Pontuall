@@ -153,8 +153,13 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ? DEFAULT_DOCUMENT_TITLE
         : `${safeAppName} | Gestão de Escalas & Ponto`;
 
+    const activeIconUrl =
+      theme === 'light'
+        ? branding?.logoLightUrl || branding?.faviconUrl || branding?.logoDarkUrl || null
+        : branding?.logoDarkUrl || branding?.faviconUrl || branding?.logoLightUrl || null;
+
     if (faviconLink) {
-      faviconLink.href = branding?.faviconUrl || DEFAULT_FAVICON_HREF;
+      faviconLink.href = activeIconUrl || DEFAULT_FAVICON_HREF;
     }
   }, [theme, branding]);
 

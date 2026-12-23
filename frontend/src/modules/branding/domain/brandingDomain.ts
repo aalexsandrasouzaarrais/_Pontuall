@@ -405,6 +405,47 @@ export function lightenHex(hex: string, factor = 0.08): string {
   return `#${toHex(r + (255 - r) * factor)}${toHex(g + (255 - g) * factor)}${toHex(b + (255 - b) * factor)}`;
 }
 
+export function ensureReadableForMode(
+  hex: string,
+  mode: 'light' | 'dark',
+  bgHex: string,
+  minRatio = 4.5
+): string {
+  const normalized = normalizeHexColor(hex, mode === 'dark' ? '#FFFFFF' : '#111827');
+  const baseBg = normalizeHexColor(bgHex, mode === 'dark' ? '#0B0B0E' : '#FFFFFF');
+  if (calculateContrastRatio(normalized, baseBg) >= minRatio) {
+    return normalized;
+  }
+
+  const factors = [0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85];
+  let candidate = normalized;
+  for (const factor of factors) {
+    candidate = mode === 'dark' ? lightenHex(normalized, factor) : darkenHex(normalized, factor);
+    if (calculateContrastRatio(candidate, baseBg) >= minRatio) {
+      return candidate;
+    }
+  }
+  return candidate;
+}
+
+export function resolveBrandIconForMode(
+  branding:
+    | {
+        logoLightUrl?: string | null;
+        logoDarkUrl?: string | null;
+        faviconUrl?: string | null;
+      }
+    | null
+    | undefined,
+  mode: 'light' | 'dark'
+): string | null {
+  if (!branding) return null;
+  if (mode === 'light') {
+    return branding.logoLightUrl || branding.faviconUrl || branding.logoDarkUrl || null;
+  }
+  return branding.logoDarkUrl || branding.faviconUrl || branding.logoLightUrl || null;
+}
+
 export function evaluatePaletteContrast(palette: BrandPalette): ContrastEvaluation {
   const primary = normalizeHexColor(palette.primary, DEFAULT_PONTUAL_PALETTE.primary);
   const surface = normalizeHexColor(palette.surface, DEFAULT_PONTUAL_PALETTE.surface);
@@ -576,6 +617,8 @@ export function buildBrandingCssVariables(
   const secondary = safe.palette.secondary;
   const accent = safe.palette.accent;
   const onPrimary = pickReadableTextColor(primary);
+  const onSecondary = pickReadableTextColor(secondary);
+  const onAccent = pickReadableTextColor(accent);
 
   const bg =
     mode === 'dark'
@@ -586,10 +629,15 @@ export function buildBrandingCssVariables(
       ? preset?.darkSurface &&
         safe.palette.darkBackground?.toUpperCase() === (preset.darkBackground || '').toUpperCase()
         ? preset.darkSurface
-        : lightenHex(bg, 0.06)
+        : !preset && relativeLuminance(safe.palette.surface) < 0.25
+          ? safe.palette.surface
+          : lightenHex(bg, 0.06)
       : safe.palette.surface;
+  const primaryReadable = ensureReadableForMode(primary, mode, surface, 4.5);
+  const secondaryReadable = ensureReadableForMode(secondary, mode, surface, 4.5);
+  const accentReadable = ensureReadableForMode(accent, mode, surface, 4.5);
   const font = getFontOption(safe.fontFamily);
-  const gradStart = preset?.gradient?.start || primaryDark;
+  const gradStart = preset?.gradient?.start || secondary;
   const gradMid = preset?.gradient?.mid || primary;
   const gradEnd = preset?.gradient?.end || accent;
   const gradOn = pickReadableTextColor(gradMid);
@@ -598,27 +646,23 @@ export function buildBrandingCssVariables(
     : [gradStart, gradMid, gradEnd];
   const titleStops =
     mode === 'dark'
-      ? preset?.titleGradientDark || [accent, primary, primaryDark]
-      : preset?.titleGradientLight || [primaryDark, primary, accent];
+      ? preset?.titleGradientDark || [accentReadable, primaryReadable, secondaryReadable]
+      : preset?.titleGradientLight || [secondaryReadable, primaryReadable, accentReadable];
   const highlightColor =
     mode === 'dark'
-      ? preset?.highlightDark || accent
-      : preset?.highlightLight || primary;
+      ? preset?.highlightDark || primaryReadable
+      : preset?.highlightLight || primaryReadable;
   const accentText =
     mode === 'dark'
-      ? preset?.accentTextDark || accent
-      : preset?.accentTextLight || secondary;
+      ? preset?.accentTextDark || accentReadable
+      : preset?.accentTextLight || accentReadable;
   const decorStops = preset?.decorGradientStops?.length
     ? preset.decorGradientStops
-    : [gradStart, gradMid, accentText];
-  const presetBg =
-    mode === 'dark'
-      ? preset?.darkBackground || '#0F1117'
-      : preset?.palette.background || '#F8FAFC';
-  const presetSurface =
-    mode === 'dark'
-      ? preset?.darkSurface || '#161821'
-      : preset?.palette.surface || '#FFFFFF';
+    : preset
+      ? [gradStart, gradMid, accentText]
+      : [secondary, primary, accent];
+  const presetBg = bg;
+  const presetSurface = surface;
 
   return {
     '--brand-primary': primary,
@@ -628,6 +672,10 @@ export function buildBrandingCssVariables(
     '--brand-bg': bg,
     '--brand-surface': surface,
     '--brand-on-primary': onPrimary,
+    '--brand-on-secondary': onSecondary,
+    '--brand-on-accent': onAccent,
+    '--brand-secondary-readable': secondaryReadable,
+    '--brand-accent-readable': accentReadable,
     '--brand-font': font.stack,
     '--brand-grad-start': gradStart,
     '--brand-grad-mid': gradMid,
@@ -643,7 +691,7 @@ export function buildBrandingCssVariables(
     '--brand-preset-surface': presetSurface,
     // Sincroniza os tokens globais Pontual para refletir em botões, gradientes e scrollbars
     '--pontual-vinho': primary,
-    '--pontual-vinho-escuro': primaryDark,
+    '--pontual-vinho-escuro': preset ? primaryDark : secondary,
     '--pontual-laranja': accent,
     '--pontual-creme': onPrimary,
   };

@@ -504,14 +504,11 @@ function AppContent() {
     clearBranding,
   ]);
 
-  const customHeaderLogo = !isDark
-    ? branding?.logoLightUrl || branding?.logoDarkUrl || null
-    : branding?.logoDarkUrl || branding?.logoLightUrl || null;
   const customHeaderBrandName = getCustomBrandHeaderName(branding?.appName);
 
   useEffect(() => {
     setHeaderLogoError(false);
-  }, [customHeaderLogo, isDark]);
+  }, [isDark]);
   const [requests, setRequests] = useState<TimeOffRequest[]>([]);
   const [justifications, setJustifications] = useState<AbsenceJustification[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
