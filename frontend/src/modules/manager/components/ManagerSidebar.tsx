@@ -13,12 +13,14 @@ import {
   Briefcase,
   BarChart3,
   GraduationCap,
+  ShieldCheck,
 } from 'lucide-react';
 import { useTheme } from '@/shared/context/ThemeContext';
+import { isRhAuditor } from '@/modules/audit/domain/auditDomain';
 import logoPainel from '@/assets/logo-painel.png';
 import logoColaboradorLight from '@/assets/logo-colaborador-light.png';
 
-export type ManagerTabId = 'escala' | 'orbit' | 'dashboard' | 'treinamentos' | 'aprovacoes' | 'pj_entregas' | 'relatorios' | 'tarefas' | 'chat' | 'colaboradores';
+export type ManagerTabId = 'escala' | 'orbit' | 'dashboard' | 'treinamentos' | 'aprovacoes' | 'pj_entregas' | 'relatorios' | 'tarefas' | 'chat' | 'colaboradores' | 'auditoria';
 
 interface SidebarItem {
   id: ManagerTabId;
@@ -45,6 +47,7 @@ interface ManagerSidebarProps {
     avatar: string;
     role?: string;
     isRh?: boolean;
+    isMasterManager?: boolean;
     roleType?: 'rh' | 'gestor' | 'colaborador';
   };
   theme?: 'light' | 'dark';
@@ -139,6 +142,16 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
       icon: <MessageSquare className="w-5 h-5" />,
       badge: unreadChatCount && unreadChatCount > 0 ? unreadChatCount : undefined,
     },
+    ...(isRhAuditor(currentUser)
+      ? [
+          {
+            id: 'auditoria' as ManagerTabId,
+            label: 'Auditoria RH',
+            shortLabel: 'Auditoria',
+            icon: <ShieldCheck className="w-5 h-5" />,
+          },
+        ]
+      : []),
   ];
 
   const [isMobile, setIsMobile] = React.useState(() => {

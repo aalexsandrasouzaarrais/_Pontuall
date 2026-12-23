@@ -22,6 +22,7 @@ import {
 import { Employee, Shift, WorkplaceLocation } from '@/types';
 import { sanitizeSafeUrl } from '@/shared/utils/security';
 import { getTodayDateString } from '@/shared/utils/dateUtils';
+import { PUBLIC_CHANNEL_MEMBER_TOKEN } from '@/shared/utils/chatUtils';
 import {
   Training,
   TrainingDispatch,
@@ -53,6 +54,7 @@ import {
 } from '../services/trainingDispatchService';
 import { AttendanceReconciliationModal } from './AttendanceReconciliationModal';
 import { TrainingLocationPicker } from './TrainingLocationPicker';
+import { logAuditEvent } from '@/modules/audit/services/auditService';
 
 export interface ManagerTrainingAnalyticsContext {
   trainings: Training[];
@@ -93,6 +95,7 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
   shifts,
   activeEmployee,
   isDark,
+  isRh = false,
   onShiftCreated,
   renderDispatchActions,
   renderAnalyticsTab,
@@ -127,6 +130,9 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
   const [maxSeats, setMaxSeats] = useState(20);
   const [minPercent, setMinPercent] = useState(80);
   const [autoDispatchOnCreate, setAutoDispatchOnCreate] = useState(true);
+  const [chatAudience, setChatAudience] = useState<'public' | 'selected'>('public');
+  const [chatSelectedMemberIds, setChatSelectedMemberIds] = useState<string[]>([]);
+  const [chatMemberSearch, setChatMemberSearch] = useState('');
 
   // Modal de reprovação justificada
   const [rejectTarget, setRejectTarget] = useState<{
@@ -214,6 +220,14 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
 
   const handleCreateTrainingSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isRh) return;
+    if (autoDispatchOnCreate && chatAudience === 'selected' && chatSelectedMemberIds.length === 0) {
+      setFeedback({
+        type: 'error',
+        text: 'Selecione pelo menos 1 colaborador para o grupo restrito do treinamento (ou escolha o canal público da empresa).',
+      });
+      return;
+    }
     setCreating(true);
     setFeedback(null);
     try {
@@ -248,15 +262,48 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
         return;
       }
 
+      void logAuditEvent({
+        actor: activeEmployee,
+        companyId,
+        module: 'treinamentos',
+        action: 'criar',
+        entityName: 'treinamento',
+        entityId: res.training.id,
+        targetName: res.training.title,
+        summary: `Criou a turma de treinamento "${res.training.title}" (${modality === 'presencial' ? 'Presencial' : 'Google Meet'}, ${maxSeats} vaga(s)).`,
+        after: {
+          modalidade: modality,
+          vagas: maxSeats,
+          data: classDate,
+        },
+      });
+
       let feedbackText = `Turma "${res.training.title}" publicada com ${maxSeats} vaga(s) (sem lista de espera).`;
       if (autoDispatchOnCreate) {
+        const isRestrictedChat = chatAudience === 'selected';
+        const cleanId = res.training.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12);
+        const chatChannelId = isRestrictedChat ? `grupo_treino_${cleanId}` : 'grupo_treinamentos';
+        const chatChannelName = isRestrictedChat
+          ? `Treino: ${res.training.title}`.slice(0, 60)
+          : 'Treinamentos Ao Vivo';
+        const chatMemberIds = isRestrictedChat
+          ? Array.from(
+              new Set([activeEmployee?.id, ...chatSelectedMemberIds].filter((id): id is string => Boolean(id)))
+            )
+          : [PUBLIC_CHANNEL_MEMBER_TOKEN];
+
         const dispRes = await dispatchTrainingAnnouncement({
           training: res.training,
           enrollments: [],
           employees,
           sender: activeEmployee || null,
           channels: ['chat', 'email', 'push'],
-          targetDepartment: 'all',
+          targetDepartment: isRestrictedChat ? undefined : 'all',
+          targetEmployeeIds: isRestrictedChat ? chatSelectedMemberIds : undefined,
+          chatAudience,
+          chatChannelId,
+          chatChannelName,
+          chatMemberIds,
           remainingSeatsOverride: res.training.maxSeats,
         });
         if (dispRes.dispatch) {
@@ -269,7 +316,9 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
         } else if (dispRes.emailStats && dispRes.emailStats.failed > 0 && dispRes.emailStats.reason) {
           feedbackText = `Turma "${res.training.title}" publicada e divulgada (${dispRes.emailStats.reason})`;
         } else {
-          feedbackText = `Turma "${res.training.title}" publicada com ${maxSeats} vaga(s) e divulgada para a equipe (${dispRes.channelsSent.join(' + ').toUpperCase()}).`;
+          feedbackText = isRestrictedChat
+            ? `Turma "${res.training.title}" publicada com grupo restrito (${chatSelectedMemberIds.length} incluído(s) + você) (${dispRes.channelsSent.join(' + ').toUpperCase()}).`
+            : `Turma "${res.training.title}" publicada com ${maxSeats} vaga(s) e divulgada no canal público da empresa (${dispRes.channelsSent.join(' + ').toUpperCase()}).`;
         }
       }
 
@@ -284,6 +333,9 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
       setLocationPlace('');
       setLocationAddress('');
       setSelectedWorkplaceId('');
+      setChatAudience('public');
+      setChatSelectedMemberIds([]);
+      setChatMemberSearch('');
       await loadWorkspace();
     } finally {
       setCreating(false);
@@ -291,6 +343,7 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
   };
 
   const handleApproveEnrollment = async (enrollment: TrainingEnrollment, training: Training) => {
+    if (isRh) return;
     setDecidingId(enrollment.id);
     setFeedback(null);
     try {
@@ -307,6 +360,17 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
       if (!res.ok) {
         setFeedback({ type: 'error', text: res.error || 'Falha ao aprovar inscrição.' });
       } else {
+        void logAuditEvent({
+          actor: activeEmployee,
+          companyId: training.companyId,
+          module: 'treinamentos',
+          action: 'aprovar',
+          entityName: 'inscricao_treinamento',
+          entityId: enrollment.id,
+          targetName: enrollment.employeeName || 'Colaborador',
+          summary: `Aprovou inscrição de ${enrollment.employeeName || 'colaborador'} na turma "${training.title}".`,
+          metadata: { turma: training.title },
+        });
         const notifRes = await notifyEnrollmentDecision({
           training,
           employeeId: enrollment.employeeId,
@@ -329,7 +393,7 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
 
   const handleRejectSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!rejectTarget) return;
+    if (isRh || !rejectTarget) return;
     setDecidingId(rejectTarget.enrollment.id);
     setFeedback(null);
     try {
@@ -343,6 +407,17 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
       if (!res.ok) {
         setFeedback({ type: 'error', text: res.error || 'Informe uma justificativa válida.' });
       } else {
+        void logAuditEvent({
+          actor: activeEmployee,
+          companyId: rejectTarget.training.companyId,
+          module: 'treinamentos',
+          action: 'recusar',
+          entityName: 'inscricao_treinamento',
+          entityId: rejectTarget.enrollment.id,
+          targetName: rejectTarget.enrollment.employeeName || 'Colaborador',
+          summary: `Reprovou inscrição de ${rejectTarget.enrollment.employeeName || 'colaborador'} na turma "${rejectTarget.training.title}". Motivo: "${rejectReason}".`,
+          metadata: { turma: rejectTarget.training.title, parecer: rejectReason },
+        });
         const notifRes = await notifyEnrollmentDecision({
           training: rejectTarget.training,
           employeeId: rejectTarget.enrollment.employeeId,
@@ -367,6 +442,7 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
   };
 
   const handleBatchMandatoryEnroll = async (training: Training) => {
+    if (isRh) return;
     setFeedback(null);
     const pendingBatchCandidates = employees.filter(
       (emp) =>
@@ -389,6 +465,19 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
     });
 
     let emailNote = '';
+    if (res.enrolledCount > 0) {
+      void logAuditEvent({
+        actor: activeEmployee,
+        companyId: training.companyId,
+        module: 'treinamentos',
+        action: 'lancar',
+        entityName: 'lote_inscricoes',
+        entityId: training.id,
+        targetName: training.title,
+        summary: `Inscreveu em lote ${res.enrolledCount} colaborador(es) obrigatório(s) na turma "${training.title}".`,
+        metadata: { turma: training.title, quantidade: res.enrolledCount },
+      });
+    }
     if (res.enrolledCount > 0 && pendingBatchCandidates.length > 0) {
       const notifRes = await notifyDirectEnrollment({
         training,
@@ -417,7 +506,7 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
 
   const handleDirectEnrollSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!directEnrollTraining || !directEmployeeId) return;
+    if (isRh || !directEnrollTraining || !directEmployeeId) return;
     const emp = employees.find((item) => item.id === directEmployeeId);
     if (!emp) return;
 
@@ -437,6 +526,17 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
       if (!res.ok) {
         setFeedback({ type: 'error', text: res.error || 'Erro ao inscrever colaborador.' });
       } else {
+        void logAuditEvent({
+          actor: activeEmployee,
+          companyId: directEnrollTraining.companyId,
+          module: 'treinamentos',
+          action: 'lancar',
+          entityName: 'inscricao_treinamento',
+          entityId: res.enrollment?.id || directEnrollTraining.id,
+          targetName: emp.name,
+          summary: `Inscreveu diretamente ${emp.name} na turma "${directEnrollTraining.title}".`,
+          metadata: { turma: directEnrollTraining.title },
+        });
         const notifRes = await notifyDirectEnrollment({
           training: directEnrollTraining,
           targetEmployees: [emp],
@@ -462,8 +562,21 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
   };
 
   const handleCancelTraining = async (training: Training) => {
+    if (isRh) return;
     const res = await updateTraining(training.id, training.companyId, { status: 'cancelado' });
     if (res.ok) {
+      void logAuditEvent({
+        actor: activeEmployee,
+        companyId: training.companyId,
+        module: 'treinamentos',
+        action: 'editar',
+        entityName: 'treinamento',
+        entityId: training.id,
+        targetName: training.title,
+        summary: `Cancelou a turma de treinamento "${training.title}".`,
+        before: { status: training.status },
+        after: { status: 'cancelado' },
+      });
       setFeedback({ type: 'success', text: `Turma "${training.title}" marcada como cancelada.` });
       await loadWorkspace();
     } else {
@@ -599,49 +712,53 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
             </a>
           )}
 
-          <button
-            type="button"
-            disabled={seats.isFull || training.status === 'cancelado' || training.status === 'encerrado'}
-            onClick={() => {
-              setDirectEnrollTraining(training);
-              setDirectEmployeeId(employees[0]?.id || '');
-            }}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-500 disabled:opacity-45 text-white cursor-pointer"
-          >
-            <UserPlus className="w-3.5 h-3.5" />
-            <span>Inscrever</span>
-          </button>
+          {!isRh && (
+            <>
+              <button
+                type="button"
+                disabled={seats.isFull || training.status === 'cancelado' || training.status === 'encerrado'}
+                onClick={() => {
+                  setDirectEnrollTraining(training);
+                  setDirectEmployeeId(employees[0]?.id || '');
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-500 disabled:opacity-45 text-white cursor-pointer"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>Inscrever</span>
+              </button>
 
-          {eligibleMandatoryCount > 0 && (
-            <button
-              type="button"
-              onClick={() => handleBatchMandatoryEnroll(training)}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-500 text-white cursor-pointer"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Convocar Obrigatórios ({eligibleMandatoryCount})</span>
-            </button>
-          )}
+              {eligibleMandatoryCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleBatchMandatoryEnroll(training)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-500 text-white cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Convocar Obrigatórios ({eligibleMandatoryCount})</span>
+                </button>
+              )}
 
-          <button
-            type="button"
-            onClick={() => setReconcileTraining(training)}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-[#96183C] hover:bg-[#7d1331] text-white cursor-pointer"
-          >
-            <ClipboardCheck className="w-3.5 h-3.5" />
-            <span>Apurar Presença</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => setReconcileTraining(training)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-[#96183C] hover:bg-[#7d1331] text-white cursor-pointer"
+              >
+                <ClipboardCheck className="w-3.5 h-3.5" />
+                <span>Apurar Presença</span>
+              </button>
 
-          {renderDispatchActions?.(training, seats.remainingSeats)}
+              {renderDispatchActions?.(training, seats.remainingSeats)}
 
-          {training.status !== 'cancelado' && training.status !== 'encerrado' && (
-            <button
-              type="button"
-              onClick={() => handleCancelTraining(training)}
-              className="ml-auto px-2.5 py-1.5 rounded-xl text-[11px] font-bold text-rose-400 hover:bg-rose-500/15 cursor-pointer"
-            >
-              Cancelar Turma
-            </button>
+              {training.status !== 'cancelado' && training.status !== 'encerrado' && (
+                <button
+                  type="button"
+                  onClick={() => handleCancelTraining(training)}
+                  className="ml-auto px-2.5 py-1.5 rounded-xl text-[11px] font-bold text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                >
+                  Cancelar Turma
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -723,20 +840,34 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
             </p>
           </div>
 
-          <div
-            className={`flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl border self-start lg:self-center ${
-              isDark ? 'bg-[#0e0f12] border-[#282a33]' : 'bg-slate-100 border-slate-200'
-            }`}
-          >
-            <button
-              type="button"
-              onClick={() => setIsCreateOpen(true)}
-              className="px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer bg-[#9F243C] hover:bg-[#881d32] text-white shadow-md shadow-[#9F243C]/25"
+          {isRh ? (
+            <div
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl border text-xs font-bold self-start lg:self-center ${
+                isDark
+                  ? 'bg-amber-500/10 border-amber-500/25 text-amber-300'
+                  : 'bg-amber-50 border-amber-200 text-amber-800'
+              }`}
+              title="O perfil RH acompanha turmas, ciência e People Analytics em modo somente consulta"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Novo Treinamento</span>
-            </button>
-          </div>
+              <Clock className="w-3.5 h-3.5" />
+              <span>Modo Consulta &amp; Analytics (RH)</span>
+            </div>
+          ) : (
+            <div
+              className={`flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl border self-start lg:self-center ${
+                isDark ? 'bg-[#0e0f12] border-[#282a33]' : 'bg-slate-100 border-slate-200'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => setIsCreateOpen(true)}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer bg-[#9F243C] hover:bg-[#881d32] text-white shadow-md shadow-[#9F243C]/25"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Novo Treinamento</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -950,27 +1081,43 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      disabled={decidingId === enr.id}
-                      onClick={() => handleApproveEnrollment(enr, training)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Aprovar & Escalar</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={decidingId === enr.id}
-                      onClick={() => {
-                        setRejectTarget({ enrollment: enr, training });
-                        setRejectReason('');
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white cursor-pointer"
-                    >
-                      <XCircle className="w-3.5 h-3.5" />
-                      <span>Reprovar</span>
-                    </button>
+                    {isRh ? (
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border ${
+                          isDark
+                            ? 'bg-amber-500/10 text-amber-300 border-amber-500/25'
+                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                        }`}
+                        title="A aprovação de inscrições é de alçada exclusiva do Líder / Gestor"
+                      >
+                        <Clock className="w-3.5 h-3.5 text-amber-500" />
+                        <span>Aguardando Líder</span>
+                      </span>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled={decidingId === enr.id}
+                          onClick={() => handleApproveEnrollment(enr, training)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Aprovar & Escalar</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={decidingId === enr.id}
+                          onClick={() => {
+                            setRejectTarget({ enrollment: enr, training });
+                            setRejectReason('');
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white cursor-pointer"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>Reprovar</span>
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               );
@@ -1074,7 +1221,7 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
       )}
 
       {/* Modal Criar Treinamento */}
-      {isCreateOpen && (
+      {!isRh && isCreateOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
           onClick={(e) => {
@@ -1297,10 +1444,221 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
                     Divulgar automaticamente ao publicar (Chat + E-mail + Push)
                   </span>
                   <span className="block opacity-75">
-                    Avisa todos os colaboradores ativos assim que a turma for criada.
+                    {chatAudience === 'public'
+                      ? 'Publica no canal público da empresa e avisa todos os colaboradores ativos + RH.'
+                      : 'Cria um grupo restrito e avisa somente as pessoas selecionadas abaixo.'}
                   </span>
                 </span>
               </label>
+
+              {autoDispatchOnCreate && (() => {
+                const candidateMembers = employees.filter((emp) => emp.id !== activeEmployee?.id);
+                const qMember = chatMemberSearch.trim().toLowerCase();
+                const visibleCandidates = qMember
+                  ? candidateMembers.filter(
+                      (emp) =>
+                        (emp.name || '').toLowerCase().includes(qMember) ||
+                        (emp.role || '').toLowerCase().includes(qMember) ||
+                        (emp.department || '').toLowerCase().includes(qMember)
+                    )
+                  : candidateMembers;
+                const allVisibleSelected =
+                  visibleCandidates.length > 0 &&
+                  visibleCandidates.every((emp) => chatSelectedMemberIds.includes(emp.id));
+
+                return (
+                  <div
+                    className={`rounded-2xl border p-3.5 space-y-3 ${
+                      isDark ? 'bg-white/[0.03] border-white/10' : 'bg-slate-50/70 border-slate-200'
+                    }`}
+                  >
+                    <div className="space-y-0.5">
+                      <p className="font-extrabold text-xs">
+                        Quem pode ver o grupo deste treinamento no Chat?
+                      </p>
+                      <p className="text-[11px] opacity-75">
+                        Escolha entre o canal público da empresa ou um grupo exclusivo para quem você incluir.
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <label
+                        className={`flex items-start gap-2.5 rounded-xl border p-3 cursor-pointer transition-all ${
+                          chatAudience === 'public'
+                            ? isDark
+                              ? 'border-emerald-500/60 bg-emerald-500/10 text-white'
+                              : 'border-emerald-500 bg-emerald-50 text-emerald-950'
+                            : isDark
+                            ? 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="training-chat-audience"
+                          checked={chatAudience === 'public'}
+                          onChange={() => setChatAudience('public')}
+                          className="mt-0.5 accent-emerald-600 cursor-pointer"
+                        />
+                        <span className="space-y-0.5">
+                          <span className="block font-bold leading-snug">
+                            Canal público da empresa (#Treinamentos Ao Vivo)
+                          </span>
+                          <span className="block text-[10.5px] opacity-75 leading-snug">
+                            Todos os colaboradores ativos e o RH visualizam o canal e a divulgação.
+                          </span>
+                        </span>
+                      </label>
+
+                      <label
+                        className={`flex items-start gap-2.5 rounded-xl border p-3 cursor-pointer transition-all ${
+                          chatAudience === 'selected'
+                            ? isDark
+                              ? 'border-[#F89847]/70 bg-[#96183C]/20 text-white'
+                              : 'border-[#96183C] bg-rose-50 text-rose-950'
+                            : isDark
+                            ? 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="training-chat-audience"
+                          checked={chatAudience === 'selected'}
+                          onChange={() => setChatAudience('selected')}
+                          className="mt-0.5 accent-[#96183C] cursor-pointer"
+                        />
+                        <span className="space-y-0.5">
+                          <span className="block font-bold leading-snug">
+                            Grupo restrito (somente incluídos)
+                          </span>
+                          <span className="block text-[10.5px] opacity-75 leading-snug">
+                            Apenas você e quem for marcado abaixo veem este grupo (o RH só vê se for marcado).
+                          </span>
+                        </span>
+                      </label>
+                    </div>
+
+                    {chatAudience === 'selected' && (
+                      <div className="space-y-2 pt-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="relative flex-1 min-w-[180px]">
+                            <Search className="w-3.5 h-3.5 opacity-50 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                              type="text"
+                              value={chatMemberSearch}
+                              onChange={(e) => setChatMemberSearch(e.target.value)}
+                              placeholder="Buscar colaborador por nome, cargo ou setor..."
+                              className={`w-full pl-8 pr-3 py-1.5 rounded-xl border text-[11px] outline-none ${
+                                isDark
+                                  ? 'bg-[#0f1117] border-white/15 text-white placeholder:text-slate-500'
+                                  : 'bg-white border-slate-200 text-slate-900 placeholder:text-slate-400'
+                              }`}
+                            />
+                          </div>
+                          <div className="flex items-center gap-2 text-[10.5px] font-bold">
+                            <span className="opacity-75">
+                              {chatSelectedMemberIds.length} incluído(s) + você
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (allVisibleSelected) {
+                                  const visibleSet = new Set(visibleCandidates.map((c) => c.id));
+                                  setChatSelectedMemberIds((prev) =>
+                                    prev.filter((id) => !visibleSet.has(id))
+                                  );
+                                } else {
+                                  setChatSelectedMemberIds((prev) =>
+                                    Array.from(
+                                      new Set([...prev, ...visibleCandidates.map((c) => c.id)])
+                                    )
+                                  );
+                                }
+                              }}
+                              className="text-[#F89847] hover:underline cursor-pointer"
+                            >
+                              {allVisibleSelected ? 'Limpar visíveis' : 'Marcar visíveis'}
+                            </button>
+                            {chatSelectedMemberIds.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setChatSelectedMemberIds([])}
+                                className="text-rose-400 hover:underline cursor-pointer"
+                              >
+                                Limpar
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div
+                          className={`max-h-44 overflow-y-auto rounded-xl border p-1.5 space-y-1 ${
+                            isDark ? 'bg-[#0f1117] border-white/10' : 'bg-white border-slate-200'
+                          }`}
+                        >
+                          {visibleCandidates.length === 0 ? (
+                            <p className="text-[11px] opacity-60 text-center py-3">
+                              Nenhum colaborador encontrado.
+                            </p>
+                          ) : (
+                            visibleCandidates.map((emp) => {
+                              const checked = chatSelectedMemberIds.includes(emp.id);
+                              const empIsRh = Boolean(
+                                emp.isRh || emp.roleType === 'rh' || emp.isMasterManager
+                              );
+                              return (
+                                <label
+                                  key={emp.id}
+                                  className={`flex items-center gap-2 px-2 py-1.5 rounded-lg cursor-pointer transition-colors ${
+                                    checked
+                                      ? isDark
+                                        ? 'bg-[#96183C]/25 text-white'
+                                        : 'bg-rose-50 text-slate-900'
+                                      : isDark
+                                      ? 'hover:bg-white/5 text-slate-300'
+                                      : 'hover:bg-slate-100 text-slate-700'
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => {
+                                      setChatSelectedMemberIds((prev) =>
+                                        prev.includes(emp.id)
+                                          ? prev.filter((id) => id !== emp.id)
+                                          : [...prev, emp.id]
+                                      );
+                                    }}
+                                    className="rounded accent-[#96183C] shrink-0 cursor-pointer"
+                                  />
+                                  <span className="truncate font-semibold text-[11px]">
+                                    {emp.name}
+                                  </span>
+                                  {empIsRh && (
+                                    <span
+                                      className={`px-1.5 py-px rounded text-[9px] font-black uppercase shrink-0 ${
+                                        isDark
+                                          ? 'bg-amber-500/20 text-amber-300'
+                                          : 'bg-amber-100 text-amber-800'
+                                      }`}
+                                    >
+                                      RH
+                                    </span>
+                                  )}
+                                  <span className="ml-auto truncate max-w-[150px] text-[10px] opacity-60">
+                                    {emp.role || emp.department || 'Colaborador'}
+                                  </span>
+                                </label>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="px-6 py-4 border-t border-white/10 flex justify-end gap-2">
@@ -1326,7 +1684,7 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
       )}
 
       {/* Modal Reprovação Justificada */}
-      {rejectTarget && (
+      {!isRh && rejectTarget && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
           onClick={(e) => {
@@ -1378,7 +1736,7 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
       )}
 
       {/* Modal Inscrição Direta pela Gestão */}
-      {directEnrollTraining && (
+      {!isRh && directEnrollTraining && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
           onClick={(e) => {
@@ -1436,13 +1794,26 @@ export const ManagerTrainingView: React.FC<ManagerTrainingViewProps> = ({
 
       {/* Modal Apuração de Presença Pós-Aula */}
       <AttendanceReconciliationModal
-        isOpen={Boolean(reconcileTraining)}
+        isOpen={!isRh && Boolean(reconcileTraining)}
         training={reconcileTraining}
         enrollments={enrollments}
         penalties={penalties}
         isDark={isDark}
         onClose={() => setReconcileTraining(null)}
         onReconciled={async (msg) => {
+          if (reconcileTraining) {
+            void logAuditEvent({
+              actor: activeEmployee,
+              companyId: reconcileTraining.companyId,
+              module: 'treinamentos',
+              action: 'editar',
+              entityName: 'presenca_treinamento',
+              entityId: reconcileTraining.id,
+              targetName: reconcileTraining.title,
+              summary: `Apurou presenças da turma "${reconcileTraining.title}": ${msg}`,
+              metadata: { turma: reconcileTraining.title },
+            });
+          }
           setFeedback({ type: 'success', text: msg });
           await loadWorkspace();
         }}

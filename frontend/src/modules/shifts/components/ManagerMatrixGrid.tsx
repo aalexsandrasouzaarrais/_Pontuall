@@ -66,7 +66,10 @@ import {
   isSystemControlMessage,
   getScopedChatChannel,
   getScopedDirectChannel,
-  getDisplayChatChannel
+  getDisplayChatChannel,
+  canUserAccessGroupChannel,
+  isPublicCompanyChannel,
+  normalizeChannelMembers
 } from '@/shared/utils/chatUtils';
 import { EmployeesManagementView } from '@/modules/manager/components/EmployeesManagementView';
 import { buildTeamChatChannelSlug } from '@/modules/manager/domain/managerGroupsDomain';
@@ -1126,6 +1129,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
 
   // Ações de Homologação / Aprovação para Atestados, Faltas, Atrasos e Horas Extras (Central de Aprovações)
   const handleApproveOccurrence = async (id: string, shiftIdsToRemove?: string[]) => {
+    if (isRh) return;
     const targetItem = approvalsData.find(i => i.id === id);
     const isFalta = targetItem?.type === 'Falta Não Justificada' || id.startsWith('absence-');
     const isEarlyEntry = targetItem?.type === 'Entrada Antecipada';
@@ -1329,6 +1333,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
   };
 
   const handleRejectOccurrence = async (id: string) => {
+    if (isRh) return;
     const targetItem = approvalsData.find(i => i.id === id);
     const isFalta = targetItem?.type === 'Falta Não Justificada' || id.startsWith('absence-');
     const isEarlyEntry = targetItem?.type === 'Entrada Antecipada';
@@ -2589,11 +2594,8 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
 
   // Filtra apenas os canais aos quais o usuário logado pertence (mesmo para RH ou outro Gestor, grupos privados só aparecem para os integrantes selecionados na criação)
   const visibleTeamChannels = useMemo(() => {
-    return teamChannels.filter((c) => {
-      if (c.id === 'geral' || c.id === 'escalas' || c.id === 'gestao') return false;
-      if (!c.members || c.members.length === 0) return true;
-      return Boolean(activeEmployee?.id && c.members.includes(activeEmployee.id));
-    });
+    // Fail-Closed: grupos sem lista explícita de membros não aparecem (exceto canal público da empresa)
+    return teamChannels.filter((c) => canUserAccessGroupChannel(c, activeEmployee?.id));
   }, [teamChannels, activeEmployee?.id]);
 
   // Mantém o canal ativo sincronizado com os grupos visíveis
@@ -2683,7 +2685,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
               desc: d.description || '',
               badge: d.badge || 'Equipe',
               unread: 0,
-              members: d.members || undefined,
+              members: normalizeChannelMembers(d.members),
               avatar: d.avatar || undefined,
             });
           });
@@ -2876,8 +2878,14 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
           if (extractedMeta && extractedMeta.id) {
             if (!newMsg.channel || !newMsg.channel.startsWith(expectedPrefix)) return;
             const rawChannelId = extractedMeta.id;
-            const members = extractedMeta.members;
-            if (rawChannelId.startsWith('grupo_') && members && members.length > 0 && activeEmployee?.id && !members.includes(activeEmployee.id)) {
+            const members = normalizeChannelMembers(extractedMeta.members);
+            if (rawChannelId.startsWith('grupo_') && !canUserAccessGroupChannel({ id: rawChannelId, members }, activeEmployee?.id)) {
+              setTeamChannels(prev => {
+                if (!prev.some(p => p.id === rawChannelId)) return prev;
+                const filtered = prev.filter(p => p.id !== rawChannelId);
+                try { localStorage.setItem(`pontuall_team_channels_${companyKey}`, JSON.stringify(filtered)); } catch {}
+                return filtered;
+              });
               return;
             }
             setTeamChannels(prev => {
@@ -3101,11 +3109,13 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     setChatMessages(prev => [...prev, optimisticMsg]);
 
     try {
-      const hasExplicitChannelMembers = Boolean(
-        activeChatMode === 'channel' &&
-          activeChannelInfo?.members &&
-          activeChannelInfo.members.length > 0
-      );
+      const isPublicChannel = activeChatMode === 'channel' && isPublicCompanyChannel(activeChannelInfo);
+      const explicitChannelMembers =
+        activeChatMode === 'channel' && !isPublicChannel
+          ? (normalizeChannelMembers(activeChannelInfo?.members) || []).filter(
+              (id) => id !== '__PUBLIC__'
+            )
+          : [];
       await sendChatMessageToSupabase({
         sender_id: senderId,
         sender_name: senderName,
@@ -3119,13 +3129,11 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         push:
           activeChatMode === 'direct'
             ? { enabled: true }
-            : {
-                enabled: true,
-                groupName: activeChannelInfo?.name || null,
-                ...(hasExplicitChannelMembers
-                  ? { recipientIds: activeChannelInfo!.members }
-                  : { broadcastCompany: true }),
-              },
+            : isPublicChannel
+            ? { enabled: true, groupName: activeChannelInfo?.name || null, broadcastCompany: true }
+            : explicitChannelMembers.length > 0
+            ? { enabled: true, groupName: activeChannelInfo?.name || null, recipientIds: explicitChannelMembers }
+            : { enabled: false },
       });
     } catch (err) {
       console.error('Erro ao enviar mensagem no gestor:', err);
@@ -3138,9 +3146,11 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
 
     setIsCreatingGroup(true);
     const channelId = `grupo_${Date.now()}`;
-    const baseMembers = selectedMemberIds.length > 0 ? selectedMemberIds : employees.map(e => e.id);
+    // Somente quem foi explicitamente marcado + quem criou (sem fallback silencioso para "todos")
     const creatorId = activeEmployee?.id;
-    const membersList = creatorId ? Array.from(new Set([...baseMembers, creatorId])) : baseMembers;
+    const membersList = Array.from(
+      new Set([...selectedMemberIds, creatorId].filter((id): id is string => Boolean(id)))
+    );
     const newChan: ChatChannelItem = {
       id: channelId,
       name: newGroupName.trim().toLowerCase().replace(/\s+/g, '-'),
@@ -3298,11 +3308,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     } catch {}
 
     if (activeChatChannel === groupId) {
-      const visibleRemaining = remaining.filter(c => {
-        if (c.id === 'geral' || c.id === 'escalas' || c.id === 'gestao') return false;
-        if (!c.members || c.members.length === 0) return true;
-        return Boolean(activeEmployee?.id && c.members.includes(activeEmployee.id));
-      });
+      const visibleRemaining = remaining.filter(c => canUserAccessGroupChannel(c, activeEmployee?.id));
       if (visibleRemaining.length > 0) {
         setActiveChatChannel(visibleRemaining[0].id);
       } else {
@@ -3924,6 +3930,21 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                 </div>
               </div>
             </div>
+
+            {isRh && approvalsSubTab === 'aprovacoes' && (
+              <div
+                className={`p-3.5 rounded-2xl border flex items-center gap-2.5 text-xs relative z-10 ${
+                  isDark
+                    ? 'bg-amber-950/25 border-amber-500/25 text-amber-200'
+                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                }`}
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 text-amber-500" />
+                <span>
+                  <strong>Modo Acompanhamento RH:</strong> visualização e auditoria liberadas. Aprovações, abonos, ajustes de período e homologações de horas extras são de alçada exclusiva do Gestor.
+                </span>
+              </div>
+            )}
 
             {approvalsSubTab === 'presencas' ? (
               <div className="space-y-6 animate-in fade-in duration-200">
@@ -4735,17 +4756,30 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
 
                         {/* Observação / Feedback para o Colaborador */}
                         <td className="p-3">
-                          <input
-                            type="text"
-                            value={row.feedback}
-                            onChange={(e) => handleUpdateFeedback(row.id, e.target.value)}
-                            placeholder="Observação (opcional)..."
-                            className={`approvals-light-feedback w-full min-w-[120px] max-w-[180px] px-2.5 py-1.5 rounded-xl text-xs outline-none transition-colors border ${
-                              isDark
-                                ? 'bg-[#0e0f12] border-[#282a33] focus:border-[#ff601f] text-slate-200 placeholder:text-slate-600'
-                                : 'bg-slate-50 border-slate-200 focus:border-[#96183c] text-slate-800 placeholder:text-slate-400'
-                            }`}
-                          />
+                          {isRh ? (
+                            <span
+                              className={`block min-w-[120px] max-w-[180px] text-xs truncate ${
+                                row.feedback
+                                  ? isDark ? 'text-slate-300' : 'text-slate-700'
+                                  : isDark ? 'text-slate-500 italic' : 'text-slate-400 italic'
+                              }`}
+                              title={row.feedback || 'Sem observação'}
+                            >
+                              {row.feedback || '—'}
+                            </span>
+                          ) : (
+                            <input
+                              type="text"
+                              value={row.feedback}
+                              onChange={(e) => handleUpdateFeedback(row.id, e.target.value)}
+                              placeholder="Observação (opcional)..."
+                              className={`approvals-light-feedback w-full min-w-[120px] max-w-[180px] px-2.5 py-1.5 rounded-xl text-xs outline-none transition-colors border ${
+                                isDark
+                                  ? 'bg-[#0e0f12] border-[#282a33] focus:border-[#ff601f] text-slate-200 placeholder:text-slate-600'
+                                  : 'bg-slate-50 border-slate-200 focus:border-[#96183c] text-slate-800 placeholder:text-slate-400'
+                              }`}
+                            />
+                          )}
                         </td>
 
                         {/* Ações (Fixa sticky à direita com suporte a tema) */}
@@ -4757,7 +4791,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                           }`}
                         >
                           <div className="flex items-center justify-end gap-1.5">
-                            {row.isTimeOffRequest && row.rawRequest && (
+                            {!isRh && row.isTimeOffRequest && row.rawRequest && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -4776,6 +4810,19 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                               </button>
                             )}
                             {row.status === 'Pendente' ? (
+                              isRh ? (
+                                <span
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border whitespace-nowrap ${
+                                    isDark
+                                      ? 'bg-amber-500/10 text-amber-300 border-amber-500/25'
+                                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                                  }`}
+                                  title="Homologação exclusiva do Gestor de Setor"
+                                >
+                                  <Clock className="w-3 h-3 text-amber-500" />
+                                  <span>Aguardando Gestor</span>
+                                </span>
+                              ) : (
                               <>
                                 {row.type === 'Falta Não Justificada' ? (
                                   <button
@@ -4876,6 +4923,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                                   </>
                                 )}
                               </>
+                              )
                             ) : (
                               <span className="text-slate-400 font-mono text-[11px] italic">
                                 {row.actionText || 'Processado'}
@@ -5152,21 +5200,33 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                       <label className="text-[10px] font-bold font-mono tracking-wider uppercase text-slate-400 block">
                         OBSERVAÇÃO / FEEDBACK DO GESTOR
                       </label>
-                      <textarea
-                        rows={2}
-                        value={selectedDetailOccurrence.feedback || ''}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          handleUpdateFeedback(selectedDetailOccurrence.id, val);
-                          setSelectedDetailOccurrence(prev => prev ? { ...prev, feedback: val } : null);
-                        }}
-                        placeholder="Insira uma observação ou orientação que o colaborador verá no portal dele..."
-                        className={`w-full p-3 rounded-xl border text-xs outline-none transition-all resize-none ${
-                          isDark 
-                            ? 'bg-[#0e0f12] border-white/10 text-white placeholder:text-slate-600 focus:border-[#f89847]' 
-                            : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-[#f89847]'
-                        }`}
-                      />
+                      {isRh ? (
+                        <div
+                          className={`w-full p-3 rounded-xl border text-xs ${
+                            isDark
+                              ? 'bg-[#0e0f12] border-white/10 text-slate-300'
+                              : 'bg-slate-50 border-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {selectedDetailOccurrence.feedback || 'Nenhuma observação registrada pelo gestor.'}
+                        </div>
+                      ) : (
+                        <textarea
+                          rows={2}
+                          value={selectedDetailOccurrence.feedback || ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            handleUpdateFeedback(selectedDetailOccurrence.id, val);
+                            setSelectedDetailOccurrence(prev => prev ? { ...prev, feedback: val } : null);
+                          }}
+                          placeholder="Insira uma observação ou orientação que o colaborador verá no portal dele..."
+                          className={`w-full p-3 rounded-xl border text-xs outline-none transition-all resize-none ${
+                            isDark 
+                              ? 'bg-[#0e0f12] border-white/10 text-white placeholder:text-slate-600 focus:border-[#f89847]' 
+                              : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-[#f89847]'
+                          }`}
+                        />
+                      )}
                     </div>
                   </div>
 
@@ -5185,6 +5245,19 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                     </button>
 
                     {selectedDetailOccurrence.status === 'Pendente' ? (
+                      isRh ? (
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border ${
+                            isDark
+                              ? 'bg-amber-500/10 text-amber-300 border-amber-500/25'
+                              : 'bg-amber-50 text-amber-800 border-amber-200'
+                          }`}
+                          title="Homologação exclusiva do Gestor de Setor"
+                        >
+                          <Clock className="w-3.5 h-3.5 text-amber-500" />
+                          <span>Aguardando Gestor</span>
+                        </span>
+                      ) : (
                       <div className="flex items-center gap-2">
                         {selectedDetailOccurrence.type === 'Falta Não Justificada' ? (
                           <button
@@ -5310,6 +5383,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                           </>
                         )}
                       </div>
+                      )
                     ) : (
                       <span className="text-xs font-mono text-slate-400 italic">
                         Solicitação já processada ({selectedDetailOccurrence.status})
@@ -5543,7 +5617,8 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
             justifications={justifications}
             timeBankMovements={timeBankMovements}
             isDark={isDark}
-            onCreateManualMovement={onCreateTimeBankMovement}
+            isRh={isRh}
+            onCreateManualMovement={isRh ? undefined : onCreateTimeBankMovement}
             onNavigateToApprovals={onNavigateToApprovals}
           />
         </div>
@@ -6635,6 +6710,16 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                               <p className={`text-[10px] truncate mt-0.5 ${
                                 isDark ? 'text-slate-400' : 'text-slate-500'
                               }`}>
+                                <span
+                                  className={`inline-block mr-1 px-1 py-px rounded text-[8.5px] font-black uppercase tracking-wide align-middle ${
+                                    isPublicCompanyChannel(chan)
+                                      ? isDark ? 'bg-emerald-500/15 text-emerald-300' : 'bg-emerald-50 text-emerald-700'
+                                      : isDark ? 'bg-white/10 text-slate-300' : 'bg-slate-200 text-slate-600'
+                                  }`}
+                                  title={isPublicCompanyChannel(chan) ? 'Canal público da empresa' : 'Grupo restrito: somente integrantes incluídos'}
+                                >
+                                  {isPublicCompanyChannel(chan) ? 'Público' : 'Restrito'}
+                                </span>
                                 {chan.desc}
                               </p>
                             </div>
@@ -7367,6 +7452,9 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                           {selectedMemberIds.length === employees.length ? 'Desmarcar todos' : 'Todos'}
                         </button>
                       </div>
+                      <p className={`text-[10px] mb-1.5 leading-snug ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                        Somente você e os colaboradores marcados abaixo terão acesso a este grupo (o RH só vê se for marcado).
+                      </p>
                       <div className="max-h-36 overflow-y-auto space-y-1 pr-1 border rounded-xl p-2 border-white/10">
                         {employees.map((emp) => {
                           const isChecked = selectedMemberIds.includes(emp.id);
