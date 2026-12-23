@@ -606,11 +606,25 @@ function buildLinearGradient(angle: string, stops: string[], threeStopMidPct: nu
   return `linear-gradient(${angle}, ${formatted.join(', ')})`;
 }
 
+function hexToRgba(hex: string, alpha: number): string {
+  const [r, g, b] = hexToRgb(hex);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 function buildNoteTokens(index: 1 | 2 | 3, baseHex: string): Record<string, string> {
   const onColor = pickReadableTextColor(baseHex);
   const isLightInk = onColor === '#FFFFFF';
   const baseContrast = calculateContrastRatio(baseHex, onColor);
   const prefix = `--brand-note-${index}`;
+
+  // Camada fosca/opaca tingida com a própria cor da nota (paridade visual com as notas padrão Pontual)
+  const veil = isLightInk
+    ? baseContrast < 5.5
+      ? `linear-gradient(135deg, ${hexToRgba(darkenHex(baseHex, 0.32), 0.56)}, ${hexToRgba(darkenHex(baseHex, 0.42), 0.48)})`
+      : `linear-gradient(135deg, ${hexToRgba(darkenHex(baseHex, 0.22), 0.52)}, ${hexToRgba(darkenHex(baseHex, 0.32), 0.44)})`
+    : baseContrast < 5.5
+      ? `linear-gradient(135deg, ${hexToRgba(lightenHex(baseHex, 0.22), 0.56)}, ${hexToRgba(lightenHex(baseHex, 0.12), 0.48)})`
+      : `linear-gradient(135deg, ${hexToRgba(baseHex, 0.52)}, ${hexToRgba(darkenHex(baseHex, 0.08), 0.44)})`;
 
   return {
     [`${prefix}-bg`]: baseHex,
@@ -619,13 +633,7 @@ function buildNoteTokens(index: 1 | 2 | 3, baseHex: string): Record<string, stri
     [`${prefix}-border`]: isLightInk ? 'rgba(255, 255, 255, 0.30)' : 'rgba(17, 24, 39, 0.22)',
     [`${prefix}-control`]: isLightInk ? 'rgba(0, 0, 0, 0.18)' : 'rgba(255, 255, 255, 0.42)',
     [`${prefix}-control-hover`]: isLightInk ? 'rgba(0, 0, 0, 0.32)' : 'rgba(255, 255, 255, 0.64)',
-    [`${prefix}-veil`]: isLightInk
-      ? baseContrast < 5.5
-        ? 'rgba(0, 0, 0, 0.28)'
-        : 'rgba(0, 0, 0, 0.10)'
-      : baseContrast < 5.5
-        ? 'rgba(255, 255, 255, 0.28)'
-        : 'rgba(255, 255, 255, 0.06)',
+    [`${prefix}-veil`]: veil,
     [`${prefix}-shadow`]: isLightInk ? '0 1px 2px rgba(0, 0, 0, 0.32)' : 'none',
   };
 }

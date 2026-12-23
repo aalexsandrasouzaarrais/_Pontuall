@@ -383,7 +383,7 @@ html[data-brand-custom="true"] .pj-nota::before,
 html[data-brand-custom="true"] .pj-nota:nth-child(3n + 2)::before,
 html[data-brand-custom="true"] .pj-nota:nth-child(3n)::before {
   background: var(--note-veil);
-  backdrop-filter: none;
+  backdrop-filter: saturate(0.86);
 }
 
 html[data-brand-custom="true"] .pj-nota .pj-indicador {

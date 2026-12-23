@@ -787,6 +787,9 @@ describe('brandingDomain', () => {
           }
           expect(vars[`--brand-note-${index}-bg`]).toBe(hex);
           expect(vars[`--brand-note-${index}-text`]).toBe(pickReadableTextColor(hex));
+          expect(vars[`--brand-note-${index}-veil`]).toMatch(
+            /^linear-gradient\(135deg, rgba\(\d+, \d+, \d+, 0\.\d+\), rgba\(\d+, \d+, \d+, 0\.\d+\)\)$/
+          );
         }
       }
     }
