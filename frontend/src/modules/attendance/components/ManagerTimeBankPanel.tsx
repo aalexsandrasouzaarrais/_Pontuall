@@ -34,6 +34,13 @@ import {
   getTodayDateString,
 } from '@/shared/utils/dateUtils';
 import { SearchableEmployeeFilter } from '@/shared/components/SearchableEmployeeFilter';
+import { TeamGroupFilterSelect } from '@/shared/components/TeamGroupFilterSelect';
+import {
+  ManagerGroupMetaMap,
+  TeamSubGroup,
+  buildTeamGroupFilterOptions,
+  matchesTeamGroupFilter,
+} from '@/shared/utils/teamGroupUtils';
 import { showPolishedToast } from '@/components/ui/halo-toast';
 
 interface ManagerTimeBankPanelProps {
@@ -42,6 +49,9 @@ interface ManagerTimeBankPanelProps {
   requests?: TimeOffRequest[];
   justifications?: AbsenceJustification[];
   timeBankMovements?: TimeBankMovement[];
+  activeEmployee?: Employee;
+  groupMetaByManagerId?: ManagerGroupMetaMap;
+  subTeams?: TeamSubGroup[];
   isDark: boolean;
   isRh?: boolean;
   onCreateManualMovement?: (payload: {
@@ -61,6 +71,9 @@ export const ManagerTimeBankPanel: React.FC<ManagerTimeBankPanelProps> = ({
   requests = [],
   justifications = [],
   timeBankMovements = [],
+  activeEmployee,
+  groupMetaByManagerId = {},
+  subTeams = [],
   isDark,
   isRh = false,
   onCreateManualMovement,
@@ -68,6 +81,7 @@ export const ManagerTimeBankPanel: React.FC<ManagerTimeBankPanelProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState('all');
+  const [groupFilter, setGroupFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<
     'all' | 'positive' | 'negative' | 'expiring' | 'payroll'
   >('all');
@@ -85,16 +99,36 @@ export const ManagerTimeBankPanel: React.FC<ManagerTimeBankPanelProps> = ({
   const [manualReason, setManualReason] = useState('');
   const [isSubmittingManual, setIsSubmittingManual] = useState(false);
 
+  const groupOptions = useMemo(
+    () =>
+      buildTeamGroupFilterOptions({
+        employees,
+        groupMetaMap: groupMetaByManagerId,
+        subTeams,
+        includeManagerGroups: Boolean(isRh),
+        includeUnassigned: Boolean(isRh),
+        scopedManagerId: !isRh ? activeEmployee?.id : undefined,
+      }),
+    [employees, groupMetaByManagerId, subTeams, isRh, activeEmployee?.id]
+  );
+
+  const scopedEmployeesForLedger = useMemo(() => {
+    if (!groupFilter || groupFilter === 'all') return employees;
+    return employees.filter((emp) =>
+      matchesTeamGroupFilter(emp, groupFilter, employees, subTeams)
+    );
+  }, [employees, groupFilter, subTeams]);
+
   const ledger = useMemo(
     () =>
       buildEffectiveTimeBankLedger({
-        employees,
+        employees: scopedEmployeesForLedger,
         shifts,
         requests,
         justifications,
         persistedMovements: timeBankMovements,
       }),
-    [employees, shifts, requests, justifications, timeBankMovements]
+    [scopedEmployeesForLedger, shifts, requests, justifications, timeBankMovements]
   );
 
   const departments = useMemo(() => {
@@ -371,6 +405,19 @@ export const ManagerTimeBankPanel: React.FC<ManagerTimeBankPanelProps> = ({
               }`}
             />
           </div>
+
+          <TeamGroupFilterSelect
+            value={groupFilter}
+            onChange={setGroupFilter}
+            options={groupOptions}
+            isDark={isDark}
+            ariaLabel="Filtrar banco de horas por grupo ou equipe"
+            className={`py-2 px-3.5 max-w-[220px] truncate text-xs font-semibold rounded-full outline-none cursor-pointer border ${
+              isDark
+                ? 'bg-[#0e0f12] text-white border-[#282a33]'
+                : 'bg-slate-50 text-slate-900 border-slate-200'
+            }`}
+          />
 
           <select
             value={deptFilter}

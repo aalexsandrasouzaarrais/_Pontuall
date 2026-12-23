@@ -45,6 +45,66 @@
       }
     })();
   </script>
+  <script>
+    // Hidrata tema e identidade visual salvos antes da primeira pintura (evita flash do Padrão Pontual)
+    (function() {
+      try {
+        var savedTheme = window.localStorage.getItem('pontual_theme_preference');
+        var theme = savedTheme === 'light' || savedTheme === 'dark' ? savedTheme : 'dark';
+        var root = document.documentElement;
+        root.classList.add(theme);
+        root.classList.remove(theme === 'dark' ? 'light' : 'dark');
+
+        var rawUser = null;
+        try { rawUser = window.sessionStorage.getItem('pontual_active_user'); } catch (_) {}
+        if (!rawUser) {
+          try { rawUser = window.localStorage.getItem('pontual_active_user'); } catch (_) {}
+        }
+        if (!rawUser) return;
+        var parsedUser = JSON.parse(rawUser);
+        var activeUserId = parsedUser && (parsedUser.Idf_Colaborador || parsedUser.id);
+        if (!activeUserId) return;
+
+        var rawBrand = window.localStorage.getItem('pontual_active_brand_runtime_v1');
+        if (!rawBrand) return;
+        var snapshot = JSON.parse(rawBrand);
+        if (!snapshot || (snapshot.userId && snapshot.userId !== activeUserId)) return;
+        var state = snapshot.state || snapshot;
+        if (!state || typeof state !== 'object') return;
+
+        if (state.isCustom) {
+          var vars = theme === 'dark' ? state.cssVariablesDark : state.cssVariablesLight;
+          if (vars && typeof vars === 'object') {
+            var keys = Object.keys(vars);
+            for (var i = 0; i < keys.length; i++) {
+              root.style.setProperty(keys[i], vars[keys[i]]);
+            }
+            window.__pontualPreAppliedBrandVars = keys;
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta && vars['--brand-bg']) meta.setAttribute('content', vars['--brand-bg']);
+          }
+          root.setAttribute('data-brand-custom', 'true');
+          if (state.presetId) {
+            root.setAttribute('data-brand-source', 'preset');
+            root.setAttribute('data-brand-preset', String(state.presetId));
+          } else {
+            root.setAttribute('data-brand-source', 'custom');
+            root.removeAttribute('data-brand-preset');
+          }
+        }
+        if (state.appName && String(state.appName).trim().toLowerCase() !== 'pontual') {
+          document.title = String(state.appName).trim() + ' | Gestão de Escalas & Ponto';
+        }
+        var iconUrl = theme === 'light'
+          ? (state.logoLightUrl || state.faviconUrl || state.logoDarkUrl)
+          : (state.logoDarkUrl || state.faviconUrl || state.logoLightUrl);
+        if (iconUrl) {
+          var iconLink = document.querySelector('link[rel="icon"]');
+          if (iconLink) iconLink.setAttribute('href', iconUrl);
+        }
+      } catch (_) {}
+    })();
+  </script>
 </head>
 
 <body class="bg-slate-50 text-slate-900 antialiased font-sans selection:bg-purple-200 selection:text-purple-900">

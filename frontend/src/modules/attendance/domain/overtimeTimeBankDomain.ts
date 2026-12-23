@@ -564,6 +564,9 @@ export function buildTimeBankCsv(params: {
   departmentFilter?: string;
   contractTypeFilter?: 'all' | ContractType;
   employeeId?: string;
+  groupEmployeeIds?: Set<string> | null;
+  groupSlug?: string;
+  resolveGroupLabel?: (employeeId: string) => string;
 }): {
   csvContent: string;
   filename: string;
@@ -578,6 +581,9 @@ export function buildTimeBankCsv(params: {
     departmentFilter = 'all',
     contractTypeFilter = 'all',
     employeeId = 'all',
+    groupEmployeeIds = null,
+    groupSlug = '',
+    resolveGroupLabel,
   } = params;
 
   const empMap = new Map(employees.map((e) => [e.id, e]));
@@ -587,6 +593,7 @@ export function buildTimeBankCsv(params: {
     departmentFilter && departmentFilter !== 'all'
       ? `-${buildEmployeeFilenameSlug(departmentFilter)}`
       : '';
+  const grpSlug = groupSlug ? `-${groupSlug}` : '';
   const contractSlug =
     contractTypeFilter && contractTypeFilter !== 'all'
       ? `-${contractTypeFilter.toLowerCase()}`
@@ -598,6 +605,7 @@ export function buildTimeBankCsv(params: {
       'Colaborador',
       'Matrícula',
       'Departamento',
+      ...(resolveGroupLabel ? ['Grupo / Equipe'] : []),
       'Regime',
       'Política HE',
       'Créditos Banco (HH:MM)',
@@ -615,6 +623,7 @@ export function buildTimeBankCsv(params: {
     ];
 
     const filteredSummaries = summaries.filter((s) => {
+      if (groupEmployeeIds && !groupEmployeeIds.has(s.employeeId)) return false;
       if (departmentFilter !== 'all' && s.department !== departmentFilter) return false;
       if (contractTypeFilter !== 'all' && s.contractType !== contractTypeFilter) return false;
       if (employeeId !== 'all' && s.employeeId !== employeeId) return false;
@@ -666,6 +675,7 @@ export function buildTimeBankCsv(params: {
         sanitizeCsvCell(s.employeeName),
         sanitizeCsvCell(s.registrationId || '—'),
         sanitizeCsvCell(s.department),
+        ...(resolveGroupLabel ? [sanitizeCsvCell(resolveGroupLabel(s.employeeId))] : []),
         sanitizeCsvCell(s.contractType),
         sanitizeCsvCell(
           s.policy === 'banco_horas'
@@ -691,7 +701,7 @@ export function buildTimeBankCsv(params: {
 
     return {
       csvContent: '\uFEFF' + [headers.join(';'), ...rows].join('\r\n'),
-      filename: `banco-horas-consolidado-${monthSuffix}${deptSlug}${contractSlug}${empSlug ? `-${empSlug}` : ''}.csv`,
+      filename: `banco-horas-consolidado-${monthSuffix}${grpSlug}${deptSlug}${contractSlug}${empSlug ? `-${empSlug}` : ''}.csv`,
       rowCount: rows.length,
     };
   }
@@ -702,6 +712,7 @@ export function buildTimeBankCsv(params: {
     'Colaborador',
     'Matrícula',
     'Departamento',
+    ...(resolveGroupLabel ? ['Grupo / Equipe'] : []),
     'Regime',
     'Tipo de Lançamento',
     'Destino / Regra',
@@ -717,6 +728,7 @@ export function buildTimeBankCsv(params: {
     const emp = empMap.get(m.employeeId);
     const dept = emp?.department || 'Geral';
     const contract = emp?.contractType || 'CLT';
+    if (groupEmployeeIds && !groupEmployeeIds.has(m.employeeId)) return false;
     if (departmentFilter !== 'all' && dept !== departmentFilter) return false;
     if (contractTypeFilter !== 'all' && contract !== contractTypeFilter) return false;
     if (employeeId !== 'all' && m.employeeId !== employeeId) return false;
@@ -733,6 +745,7 @@ export function buildTimeBankCsv(params: {
       sanitizeCsvCell(emp?.name || 'Colaborador'),
       sanitizeCsvCell(emp?.registrationId || '—'),
       sanitizeCsvCell(emp?.department || 'Geral'),
+      ...(resolveGroupLabel ? [sanitizeCsvCell(resolveGroupLabel(m.employeeId))] : []),
       sanitizeCsvCell(emp?.contractType || 'CLT'),
       sanitizeCsvCell(classifyTimeBankMovementLabel(m.type)),
       sanitizeCsvCell(m.destination ? formatOvertimeDestinationLabel(m.destination) : 'Banco de Horas'),
@@ -747,7 +760,7 @@ export function buildTimeBankCsv(params: {
 
   return {
     csvContent: '\uFEFF' + [headers.join(';'), ...rows].join('\r\n'),
-    filename: `banco-horas-extrato-${monthSuffix}${deptSlug}${contractSlug}${empSlug ? `-${empSlug}` : ''}.csv`,
+    filename: `banco-horas-extrato-${monthSuffix}${grpSlug}${deptSlug}${contractSlug}${empSlug ? `-${empSlug}` : ''}.csv`,
     rowCount: rows.length,
   };
 }

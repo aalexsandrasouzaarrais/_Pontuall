@@ -23,6 +23,10 @@ import {
   resolveDefaultOvertimeDestination,
   resolveOvertimeRatePercent,
 } from './overtimeUtils';
+import {
+  TeamSubGroup,
+  matchesTeamGroupFilter,
+} from './teamGroupUtils';
 
 export type PeriodPreset =
   | '7d'
@@ -48,6 +52,7 @@ export interface DashboardFilters {
   employeeId: string; // 'all' ou ID do colaborador
   contractType: 'all' | ContractType;
   occurrenceFocus: OccurrenceFocus;
+  groupFilter?: string; // 'all' | 'manager:<id>' | 'subteam:<id>' | '__unassigned__'
 }
 
 export type ShiftClassificationCategory =
@@ -727,6 +732,7 @@ export function computeManagerAnalytics(params: {
   requests?: TimeOffRequest[];
   pjReports?: PjDeliverableReport[];
   filters: DashboardFilters;
+  subTeams?: TeamSubGroup[];
   now?: Date;
 }): ManagerAnalyticsResult {
   const {
@@ -736,6 +742,7 @@ export function computeManagerAnalytics(params: {
     requests = [],
     pjReports = [],
     filters,
+    subTeams = [],
     now = new Date(),
   } = params;
 
@@ -746,8 +753,11 @@ export function computeManagerAnalytics(params: {
     now
   );
 
-  // Colaboradores dentro do recorte de setor / colaborador / regime
+  // Colaboradores dentro do recorte de grupo/equipe / setor / colaborador / regime
   const scopedEmployees = employees.filter((emp) => {
+    if (!matchesTeamGroupFilter(emp, filters.groupFilter, employees, subTeams)) {
+      return false;
+    }
     if (filters.department !== 'all' && (emp.department || 'Geral') !== filters.department) {
       return false;
     }

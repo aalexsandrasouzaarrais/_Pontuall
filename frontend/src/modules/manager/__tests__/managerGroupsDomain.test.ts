@@ -305,6 +305,39 @@ describe('managerGroupsDomain', () => {
     ]);
   });
 
+  it('suporta nomes personalizados de grupo e sub-equipes na busca textual e no CSV', () => {
+    const built = buildManagerGroups(sampleEmployees, {
+      todayIso: '2026-12-22',
+      groupMetaByManagerId: {
+        'mgr-1': { managerId: 'mgr-1', name: 'Squad Operação Sul', description: 'Turno integral' },
+      },
+      subTeams: [
+        {
+          id: 'st-manha',
+          managerId: 'mgr-1',
+          name: 'Equipe Manhã',
+          memberIds: ['col-1'],
+        },
+      ],
+    });
+
+    const mgr1Group = built.groups.find((g) => g.manager.id === 'mgr-1');
+    expect(mgr1Group?.displayName).toBe('Squad Operação Sul');
+    expect(mgr1Group?.subTeams.map((s) => s.name)).toEqual(['Equipe Manhã']);
+
+    const byCustomName = filterManagerGroups(built, { searchQuery: 'operacao sul' });
+    expect(byCustomName.groups.map((g) => g.manager.id)).toEqual(['mgr-1']);
+
+    const bySubTeamName = filterManagerGroups(built, { searchQuery: 'equipe manha' });
+    expect(bySubTeamName.groups.map((g) => g.manager.id)).toEqual(['mgr-1']);
+
+    const csv = buildManagerGroupsCsv(built.groups, built.unassignedEmployees);
+    expect(csv).toContain('Grupo / Equipe');
+    expect(csv).toContain('Sub-equipes / Turmas');
+    expect(csv).toContain('Squad Operação Sul');
+    expect(csv).toContain('Equipe Manhã');
+  });
+
   it('gera slug seguro de canal de chat e CSV UTF-8 com proteção contra Formula Injection', () => {
     expect(buildTeamChatChannelSlug('João Pedro Ávila')).toBe('equipe-joao-pedro-avila');
     expect(buildTeamChatChannelSlug('   ')).toBe('equipe-gestor');
@@ -317,7 +350,7 @@ describe('managerGroupsDomain', () => {
 
     expect(csv.startsWith('\uFEFF')).toBe(true);
     const lines = csv.replace(/^\uFEFF/, '').split('\r\n');
-    expect(lines[0].split(';')).toHaveLength(11);
+    expect(lines[0].split(';')).toHaveLength(13);
     expect(lines.some((l) => l.includes("'=CMD|calc"))).toBe(true);
     expect(lines.some((l) => l.includes('Gestor Principal') && l.includes('Sergio Nauffal'))).toBe(true);
     expect(lines.some((l) => l.includes('Co-gestão / Backup') && l.includes('Ale Arrais'))).toBe(true);

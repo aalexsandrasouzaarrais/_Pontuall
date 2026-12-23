@@ -4,6 +4,14 @@ import {
   isDateWithinTimeOffPeriod,
   normalizeIsoDatePart,
 } from '@/shared/utils/timeOffTypes';
+import {
+  ManagerGroupMetaMap,
+  TeamSubGroup,
+  isTeamGroupLeader,
+  resolveGroupDisplayName,
+  sanitizeGroupDescription,
+  sanitizeGroupName,
+} from '@/shared/utils/teamGroupUtils';
 
 export interface ManagerGroupContractBreakdown {
   clt: number;
@@ -28,6 +36,10 @@ export interface ManagerTeamGroup {
   backupManagersByMemberId: Record<string, Employee[]>;
   totalWeeklyHours: number;
   operational: ManagerGroupOperationalSummary;
+  customName?: string | null;
+  description?: string | null;
+  displayName: string;
+  subTeams: TeamSubGroup[];
 }
 
 export interface ManagerGroupsBuildResult {
@@ -108,25 +120,13 @@ export function isManagerLeader(
   emp: Employee,
   referencedManagerIds?: Set<string>
 ): boolean {
-  if (!emp) return false;
-  const roleLower = (emp.role || '').toLowerCase();
-  const id = String(emp.id || '');
-  return (
-    emp.roleType === 'gestor' ||
-    emp.roleType === 'rh' ||
-    Boolean(emp.isRh) ||
-    Boolean(emp.isMasterManager) ||
-    roleLower.includes('gestor') ||
-    roleLower.includes('gerente') ||
-    id.startsWith('mgr-') ||
-    Boolean(referencedManagerIds?.has(emp.id))
-  );
+  return isTeamGroupLeader(emp, referencedManagerIds);
 }
 
 /**
  * Agrupa colaboradores ativos por gestor (tabela M:N TAB_Gestor_Colaborador -> managerIds),
  * calculando quebras por regime, departamentos, co-gestores/backup, indicadores operacionais
- * (férias/folga hoje e pendências) e identificando colaboradores sem gestor vinculado.
+ * (férias/folga hoje e pendências), nomes personalizados, sub-equipes e colaboradores sem gestor.
  */
 export function buildManagerGroups(
   employees: Employee[],
@@ -134,6 +134,8 @@ export function buildManagerGroups(
     requests?: TimeOffRequest[];
     justifications?: AbsenceJustification[];
     todayIso?: string;
+    groupMetaByManagerId?: ManagerGroupMetaMap;
+    subTeams?: TeamSubGroup[];
   }
 ): ManagerGroupsBuildResult {
   const safeEmployees = (employees || []).filter(Boolean);
@@ -284,6 +286,21 @@ export function buildManagerGroups(
       pendingJustificationsCount += pendingJustificationsByEmp.get(member.id) || 0;
     }
 
+    const meta = options?.groupMetaByManagerId?.[manager.id];
+    const customName = sanitizeGroupName(meta?.name) || null;
+    const description = sanitizeGroupDescription(meta?.description) || null;
+    const displayName = resolveGroupDisplayName(manager, options?.groupMetaByManagerId);
+    const managerSubTeams = (options?.subTeams || [])
+      .filter((st) => st && st.managerId === manager.id && sanitizeGroupName(st.name))
+      .map((st) => ({
+        ...st,
+        name: sanitizeGroupName(st.name),
+        memberIds: (st.memberIds || []).filter(
+          (id) => Boolean(id) && id !== manager.id && employeeById.has(id)
+        ),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }));
+
     return {
       manager,
       members,
@@ -301,6 +318,10 @@ export function buildManagerGroups(
         pendingJustificationsCount,
         totalPendingCount: pendingRequestsCount + pendingJustificationsCount,
       },
+      customName,
+      description,
+      displayName,
+      subTeams: managerSubTeams,
     };
   });
 
@@ -391,7 +412,13 @@ export function filterManagerGroups(
     if (statusFilter === 'with_members' && group.members.length === 0) continue;
     if (statusFilter === 'empty' && group.members.length > 0) continue;
 
-    const managerMatchesText = matchesEmpText(group.manager);
+    const groupMetaMatchesText =
+      Boolean(q) &&
+      (normalizeText(group.customName).includes(q) ||
+        normalizeText(group.displayName).includes(q) ||
+        normalizeText(group.description).includes(q) ||
+        (group.subTeams || []).some((st) => normalizeText(st.name).includes(q)));
+    const managerMatchesText = matchesEmpText(group.manager) || groupMetaMatchesText;
     const managerMatchesDept = matchesEmpDept(group.manager);
     const deptFilteredMembers = group.members.filter(matchesEmpDept);
     const matchingMembers = q
@@ -614,6 +641,7 @@ export function buildManagerGroupsCsv(
   unassignedEmployees: Employee[]
 ): string {
   const headers = [
+    'Grupo / Equipe',
     'Gestor',
     'Cargo do Gestor',
     'Departamento do Gestor',
@@ -625,15 +653,18 @@ export function buildManagerGroupsCsv(
     'Jornada Semanal (h)',
     'Tipo de Vínculo',
     'Co-gestores',
+    'Sub-equipes / Turmas',
   ];
 
   const rows: string[] = [];
 
   for (const group of groups || []) {
     const mgr = group.manager;
+    const groupDisplayName = group.displayName || `Equipe de ${mgr.name || 'Gestor'}`;
     if (group.members.length === 0) {
       rows.push(
         [
+          sanitizeCsvCell(groupDisplayName),
           sanitizeCsvCell(mgr.name || '—'),
           sanitizeCsvCell(mgr.role || '—'),
           sanitizeCsvCell(mgr.department || '—'),
@@ -644,6 +675,7 @@ export function buildManagerGroupsCsv(
           sanitizeCsvCell('—'),
           0,
           sanitizeCsvCell('Grupo vazio'),
+          sanitizeCsvCell('—'),
           sanitizeCsvCell('—'),
         ].join(';')
       );
@@ -657,9 +689,14 @@ export function buildManagerGroupsCsv(
         .map((co) => co.name)
         .filter(Boolean)
         .join(', ');
+      const memberSubTeams = (group.subTeams || [])
+        .filter((st) => st.memberIds.includes(member.id))
+        .map((st) => st.name)
+        .join(', ');
 
       rows.push(
         [
+          sanitizeCsvCell(groupDisplayName),
           sanitizeCsvCell(mgr.name || '—'),
           sanitizeCsvCell(mgr.role || '—'),
           sanitizeCsvCell(mgr.department || '—'),
@@ -671,6 +708,7 @@ export function buildManagerGroupsCsv(
           Number(member.standardHoursPerWeek) || 0,
           sanitizeCsvCell(isPrimary ? 'Gestor Principal' : 'Co-gestão / Backup'),
           sanitizeCsvCell(coManagers || '—'),
+          sanitizeCsvCell(memberSubTeams || '—'),
         ].join(';')
       );
     }
@@ -679,6 +717,7 @@ export function buildManagerGroupsCsv(
   for (const orphan of unassignedEmployees || []) {
     rows.push(
       [
+        sanitizeCsvCell('Sem Grupo'),
         sanitizeCsvCell('Sem Gestor Vinculado'),
         sanitizeCsvCell('—'),
         sanitizeCsvCell('—'),
@@ -689,6 +728,7 @@ export function buildManagerGroupsCsv(
         sanitizeCsvCell(formatContractLabel(orphan.contractType)),
         Number(orphan.standardHoursPerWeek) || 0,
         sanitizeCsvCell('Sem vínculo'),
+        sanitizeCsvCell('—'),
         sanitizeCsvCell('—'),
       ].join(';')
     );

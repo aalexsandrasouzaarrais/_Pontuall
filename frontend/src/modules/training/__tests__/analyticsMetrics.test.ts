@@ -15,6 +15,7 @@ import {
   hasTrainingTimePassed,
   isPendingAcknowledgmentVisible,
   matchesRequiredRole,
+  resolveTrainingAppUrl,
 } from '../domain/dispatchRules';
 import {
   buildTrainingAnalyticsCsv,
@@ -25,6 +26,7 @@ import {
   buildDispatchEmailHtml,
   buildExecutiveSummaryEmailHtml,
   buildWorkflowNotificationEmailHtml,
+  resolveTrainingAppUrl as resolveTrainingAppUrlServerless,
 } from '../../../../api/training/_trainingMail.js';
 
 const baseEmployees: Employee[] = [
@@ -766,5 +768,153 @@ describe('Remoção de MoveOn/Conecta das saídas de treinamento', () => {
     expect(execMail.subject).not.toMatch(/moveon|conecta/i);
     expect(execMail.text).not.toMatch(/moveon|conecta/i);
     expect(execMail.html).not.toMatch(/moveon|conecta/i);
+  });
+
+  it('normaliza links de treinamento para produção main com deep link ?open=trainings e rejeita previews/localhost', () => {
+    const expectedMain = 'https://pontuall.vercel.app/?open=trainings';
+    const cases: Array<[string | null | undefined, string]> = [
+      [undefined, expectedMain],
+      ['', expectedMain],
+      ['https://pontuall-git-develop-alexsandra1.vercel.app/', expectedMain],
+      ['https://pontuall-git-feature-test-abc.vercel.app/alguma-rota', expectedMain],
+      ['http://localhost:3000', expectedMain],
+      ['http://127.0.0.1:5173/', expectedMain],
+      ['https://pontuall.vercel.app', expectedMain],
+      ['https://pontuall.vercel.app/', expectedMain],
+      ['https://pontuall.vercel.app/?open=trainings', expectedMain],
+      ['https://pontual.app', 'https://pontual.app/?open=trainings'],
+    ];
+
+    for (const [input, expected] of cases) {
+      expect(resolveTrainingAppUrl(input)).toBe(expected);
+      expect(resolveTrainingAppUrlServerless(input)).toBe(expected);
+    }
+  });
+});
+
+describe('Filtro de Grupos / Equipes e Sub-equipes no Training Analytics', () => {
+  it('filtra inscrições por subteam:<id>, manager:<id> e ID puro de gestor', () => {
+    const training: Training = {
+      id: 'trn-groups',
+      companyId: 'cmp-1',
+      title: 'Reciclagem Operacional',
+      program: 'MoveOn',
+      modality: 'meet_ao_vivo',
+      meetUrl: 'https://meet.google.com/abc-defg-hij',
+      startAt: '2026-12-10T14:00:00.000Z',
+      endAt: '2026-12-10T16:00:00.000Z',
+      enrollmentStartAt: '2026-12-01T00:00:00.000Z',
+      enrollmentEndAt: '2026-12-10T14:00:00.000Z',
+      maxSeats: 10,
+      minAttendancePercent: 80,
+      isMandatory: false,
+      mandatoryRoles: [],
+      status: 'aberto',
+      active: true,
+    };
+
+    const enrollments: TrainingEnrollment[] = [
+      {
+        id: 'enr-1',
+        companyId: 'cmp-1',
+        trainingId: training.id,
+        employeeId: 'emp-1',
+        employeeName: 'Ana Gerente Filial',
+        employeeDepartment: 'Filial Centro',
+        status: 'presente',
+        watchedMinutes: 120,
+        watchedPercent: 100,
+        employeeAcknowledged: true,
+        enrolledAt: '2026-12-02T10:00:00.000Z',
+        decidedAt: '2026-12-02T12:00:00.000Z',
+        leaderApproverId: 'mgr-1',
+      },
+      {
+        id: 'enr-2',
+        companyId: 'cmp-1',
+        trainingId: training.id,
+        employeeId: 'emp-2',
+        employeeName: 'Bruno Gerente Filial',
+        employeeDepartment: 'Filial Sul',
+        status: 'noshow',
+        watchedMinutes: 0,
+        watchedPercent: 0,
+        employeeAcknowledged: true,
+        enrolledAt: '2026-12-02T10:00:00.000Z',
+        decidedAt: '2026-12-02T12:00:00.000Z',
+        leaderApproverId: 'mgr-2',
+      },
+      {
+        id: 'enr-3',
+        companyId: 'cmp-1',
+        trainingId: training.id,
+        employeeId: 'emp-3',
+        employeeName: 'Carla Gerente Filial',
+        employeeDepartment: 'Filial Norte',
+        status: 'presente',
+        watchedMinutes: 120,
+        watchedPercent: 100,
+        employeeAcknowledged: true,
+        enrolledAt: '2026-12-02T10:00:00.000Z',
+        decidedAt: '2026-12-02T12:00:00.000Z',
+        leaderApproverId: 'mgr-1',
+      },
+    ];
+
+    const subTeams = [
+      {
+        id: 'st-manha',
+        managerId: 'mgr-1',
+        name: 'Equipe Manhã',
+        memberIds: ['emp-1'],
+      },
+    ];
+
+    const baseFilters = {
+      startDate: '',
+      endDate: '',
+      department: 'all',
+      program: 'all' as const,
+      modality: 'all' as const,
+    };
+
+    const bySubTeam = computeTrainingAnalytics({
+      trainings: [training],
+      enrollments,
+      penalties: [],
+      dispatches: [],
+      employees: baseEmployees,
+      managerLinks,
+      subTeams,
+      filters: { ...baseFilters, leaderId: 'subteam:st-manha' },
+    });
+    expect(bySubTeam.occupancy.totalSeatsFilled).toBe(1);
+    expect(bySubTeam.attendanceAndNoShow.fullAttendanceCount).toBe(1);
+    expect(bySubTeam.attendanceAndNoShow.noShowCount).toBe(0);
+
+    const byPrefixedManager = computeTrainingAnalytics({
+      trainings: [training],
+      enrollments,
+      penalties: [],
+      dispatches: [],
+      employees: baseEmployees,
+      managerLinks,
+      subTeams,
+      filters: { ...baseFilters, leaderId: 'manager:mgr-1' },
+    });
+    expect(byPrefixedManager.occupancy.totalSeatsFilled).toBe(2);
+
+    const byRawManager = computeTrainingAnalytics({
+      trainings: [training],
+      enrollments,
+      penalties: [],
+      dispatches: [],
+      employees: baseEmployees,
+      managerLinks,
+      subTeams,
+      filters: { ...baseFilters, leaderId: 'mgr-2' },
+    });
+    expect(byRawManager.occupancy.totalSeatsFilled).toBe(1);
+    expect(byRawManager.attendanceAndNoShow.noShowCount).toBe(1);
   });
 });

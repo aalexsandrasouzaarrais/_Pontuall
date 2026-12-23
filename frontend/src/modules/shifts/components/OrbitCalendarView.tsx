@@ -28,6 +28,13 @@ import {
   getApprovedTimeOffsForDate,
 } from '@/modules/requests/domain/timeOffDomain';
 import { getSchedulableEmployees } from '@/shared/utils/employeeUtils';
+import { TeamGroupFilterSelect } from '@/shared/components/TeamGroupFilterSelect';
+import {
+  ManagerGroupMetaMap,
+  TeamSubGroup,
+  buildTeamGroupFilterOptions,
+  matchesTeamGroupFilter,
+} from '@/shared/utils/teamGroupUtils';
 import { logAuditEvent } from '@/modules/audit/services/auditService';
 import { buildBulkShiftsSummary } from '@/modules/audit/domain/auditDomain';
 
@@ -45,6 +52,8 @@ interface OrbitCalendarViewProps {
   theme?: 'light' | 'dark';
   activeEmployee?: Employee;
   isRh?: boolean;
+  groupMetaByManagerId?: ManagerGroupMetaMap;
+  subTeams?: TeamSubGroup[];
 }
 
 const MONTHS_PT = [
@@ -181,6 +190,8 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
   theme = 'dark',
   activeEmployee,
   isRh: propsIsRh,
+  groupMetaByManagerId = {},
+  subTeams = [],
 }) => {
   const isDark = theme !== 'light';
   const isRh = propsIsRh || activeEmployee?.isRh || activeEmployee?.roleType === 'rh' || activeEmployee?.isMasterManager;
@@ -195,6 +206,26 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
   const [selectedCollaboratorId, setSelectedCollaboratorId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedDepartment, setSelectedDepartment] = useState<string>('all');
+  const [selectedGroupFilter, setSelectedGroupFilter] = useState<string>('all');
+
+  const groupFilterOptions = useMemo(
+    () =>
+      buildTeamGroupFilterOptions({
+        employees,
+        groupMetaMap: groupMetaByManagerId,
+        subTeams,
+        includeManagerGroups: Boolean(isRh),
+        includeUnassigned: Boolean(isRh),
+        scopedManagerId: !isRh ? activeEmployee?.id : undefined,
+      }),
+    [employees, groupMetaByManagerId, subTeams, isRh, activeEmployee?.id]
+  );
+
+  const scopedSubTeamsForTemplates = useMemo(() => {
+    if (isRh) return subTeams;
+    if (!activeEmployee?.id) return [];
+    return (subTeams || []).filter((st) => st.managerId === activeEmployee.id);
+  }, [subTeams, isRh, activeEmployee?.id]);
 
   // Accordions state & Sidebar visibility
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
@@ -243,6 +274,15 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
   const schedulableEmployees = useMemo(() => {
     return getSchedulableEmployees(employees);
   }, [employees]);
+
+  const visibleSchedulableEmployees = useMemo(() => {
+    if (!selectedGroupFilter || selectedGroupFilter === 'all') {
+      return schedulableEmployees;
+    }
+    return schedulableEmployees.filter((emp) =>
+      matchesTeamGroupFilter(emp, selectedGroupFilter, employees, subTeams)
+    );
+  }, [schedulableEmployees, selectedGroupFilter, employees, subTeams]);
 
   // Drafts count
   const draftShifts = useMemo(() => {
@@ -318,6 +358,11 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
 
       const emp = employees.find(e => e.id === s.employeeId);
 
+      // Filter by Group / Sub-team
+      if (!matchesTeamGroupFilter(emp, selectedGroupFilter, employees, subTeams)) {
+        return false;
+      }
+
       // Filter by Department
       if (selectedDepartment !== 'all' && emp?.department !== selectedDepartment) {
         return false;
@@ -341,7 +386,7 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
 
       return true;
     });
-  }, [shifts, employees, selectedCollaboratorId, selectedDepartment, searchQuery, filterDaily, filterTasks]);
+  }, [shifts, employees, selectedCollaboratorId, selectedDepartment, selectedGroupFilter, subTeams, searchQuery, filterDaily, filterTasks]);
 
   // Events lookup by date
   const eventsByDate = useMemo(() => {
@@ -618,7 +663,7 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
             ALL
           </button>
 
-          {schedulableEmployees.map((emp) => {
+          {visibleSchedulableEmployees.map((emp) => {
             const isSelected = selectedCollaboratorId === emp.id;
             return (
               <button
@@ -859,7 +904,7 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
           {categoriesOpen && (
             <div className={`mt-2 space-y-2 pl-1 text-xs ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
               <div className="flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#96183c] inline-block shadow-[0_0_8px_#96183c]" />
+                <span className="w-2.5 h-2.5 rounded-full inline-block legend-dot-presencial" aria-hidden="true" />
                 <span>Operacional / Presencial</span>
               </div>
               <div className="flex items-center gap-2">
@@ -889,7 +934,7 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
         {/* Bottom Team Footer */}
         <div className={`mt-auto pt-3 border-t flex items-center justify-between ${isDark ? 'border-white/5' : 'border-slate-200'}`}>
           <div className="flex -space-x-1.5 overflow-hidden items-center">
-            {schedulableEmployees.slice(0, 5).map((emp) => {
+            {visibleSchedulableEmployees.slice(0, 5).map((emp) => {
               const isSel = selectedCollaboratorId === emp.id;
               return (
                 <button
@@ -938,11 +983,27 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
           isDark ? 'bg-[#12131A]/95 border-[#222634]' : 'bg-white/95 border-slate-200 shadow-xs'
         }`}>
           {/* Linha 1 — Busca + filtro por setor | ações principais */}
-          <div className="px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 flex-1 min-w-0 max-w-2xl">
+          <div className="px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+            <div
+              className={
+                isRh
+                  ? 'flex flex-wrap items-center justify-between gap-3 w-full'
+                  : isSidebarOpen
+                    ? 'flex flex-col gap-2 w-fit max-w-full min-w-[min(100%,310px)]'
+                    : 'flex flex-wrap items-center gap-2 flex-1 min-w-[260px]'
+              }
+            >
 
               {/* Busca por colaborador, turno ou atividade */}
-              <div className="relative flex-1 min-w-[180px]">
+              <div
+                className={
+                  isRh
+                    ? 'relative flex-1 min-w-[240px] max-w-2xl'
+                    : isSidebarOpen
+                      ? 'relative w-full'
+                      : 'relative flex-1 min-w-[180px] max-w-md'
+                }
+              >
                 <Search className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 ${
                   isDark ? 'text-slate-400' : 'text-slate-400'
                 }`} />
@@ -970,38 +1031,62 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
                 )}
               </div>
 
-              {/* Filtro por Setor */}
-              <div className="relative flex-shrink-0">
-                <select
-                  value={selectedDepartment}
-                  onChange={(e) => setSelectedDepartment(e.target.value)}
-                  className={`h-9 pl-3.5 pr-9 rounded-xl text-xs font-semibold outline-none appearance-none cursor-pointer transition-all border ${
-                    isDark
-                      ? 'bg-[#1A1C24] border-white/10 text-slate-200 hover:border-[#F59242]/40 focus:border-[#F59242]'
-                      : 'bg-slate-50 border-slate-200 text-slate-800 hover:border-slate-300 focus:bg-white focus:border-[#96183c]'
-                  }`}
-                  style={{ colorScheme: isDark ? 'dark' : 'light' }}
-                >
-                  <option value="all" className={isDark ? "bg-[#1A1C24] text-white" : "bg-white text-slate-800"}>Todos os Setores</option>
-                  {departments.map((dept) => (
-                    <option key={dept} value={dept} className={isDark ? "bg-[#1A1C24] text-white" : "bg-white text-slate-800"}>
-                      {dept}
-                    </option>
-                  ))}
-                </select>
-                <Building2 className={`w-3.5 h-3.5 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none ${
-                  isDark ? 'text-slate-400' : 'text-slate-500'
-                }`} />
+              <div className={`flex flex-wrap items-center gap-2${isRh || !isSidebarOpen ? ' shrink-0' : ''}`}>
+                {/* Filtro por Setor */}
+                <div className={`relative shrink-0 ${!isRh && !isSidebarOpen ? 'max-w-[185px]' : 'max-w-[220px]'}`}>
+                  <select
+                    value={selectedDepartment}
+                    onChange={(e) => setSelectedDepartment(e.target.value)}
+                    className={`h-9 w-full ${!isRh && !isSidebarOpen ? 'max-w-[185px]' : 'max-w-[220px]'} truncate pl-3 pr-8 rounded-xl text-xs font-semibold outline-none appearance-none cursor-pointer transition-all border ${
+                      isDark
+                        ? 'bg-[#1A1C24] border-white/10 text-slate-200 hover:border-[#F59242]/40 focus:border-[#F59242]'
+                        : 'bg-slate-50 border-slate-200 text-slate-800 hover:border-slate-300 focus:bg-white focus:border-[#96183c]'
+                    }`}
+                    style={{ colorScheme: isDark ? 'dark' : 'light' }}
+                  >
+                    <option value="all" className={isDark ? "bg-[#1A1C24] text-white" : "bg-white text-slate-800"}>Todos os Setores</option>
+                    {departments.map((dept) => (
+                      <option key={dept} value={dept} className={isDark ? "bg-[#1A1C24] text-white" : "bg-white text-slate-800"}>
+                        {dept}
+                      </option>
+                    ))}
+                  </select>
+                  <Building2 className={`w-3.5 h-3.5 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none ${
+                    isDark ? 'text-slate-400' : 'text-slate-500'
+                  }`} />
+                </div>
+
+                {/* Filtro por Grupo / Equipe */}
+                {groupFilterOptions.length > 0 && (
+                  <div className={`relative shrink-0 ${!isRh && !isSidebarOpen ? 'max-w-[205px]' : 'max-w-[240px]'}`}>
+                    <TeamGroupFilterSelect
+                      value={selectedGroupFilter}
+                      onChange={(val) => {
+                        setSelectedGroupFilter(val);
+                        setSelectedCollaboratorId(null);
+                      }}
+                      options={groupFilterOptions}
+                      isDark={isDark}
+                      allLabel="Todas as Equipes"
+                      ariaLabel="Filtrar escalas por grupo ou equipe"
+                      className={`h-9 w-full ${!isRh && !isSidebarOpen ? 'max-w-[205px]' : 'max-w-[240px]'} truncate pl-3 pr-7 rounded-xl text-xs font-semibold outline-none cursor-pointer transition-all border ${
+                        isDark
+                          ? 'bg-[#1A1C24] border-white/10 text-slate-200 hover:border-[#F59242]/40 focus:border-[#F59242]'
+                          : 'bg-slate-50 border-slate-200 text-slate-800 hover:border-slate-300 focus:bg-white focus:border-[#96183c]'
+                      }`}
+                    />
+                  </div>
+                )}
               </div>
             </div>
 
             {/* Ações superiores: Publicar, Templates de Escalas e Novo Turno */}
             {!isRh && (
-              <div className="flex items-center gap-2.5 flex-shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
                 {draftShifts.length > 0 && (
                   <button
                     onClick={handlePublishAllDrafts}
-                    className="h-9 px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all hover:-translate-y-0.5 shadow-sm cursor-pointer"
+                    className="h-9 px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-all hover:-translate-y-0.5 shadow-sm cursor-pointer"
                     style={{
                       background: isDark ? 'rgba(0,0,0,0.25)' : 'rgba(150,24,60,0.1)',
                       color: isDark ? '#fff' : '#96183c',
@@ -1018,7 +1103,7 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
                 {/* Excluir Escalas em Lote / Filtro */}
                 <button
                   onClick={() => setIsDeleteModalOpen(true)}
-                  className={`h-9 px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all hover:-translate-y-0.5 ${
+                  className={`h-9 px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-all hover:-translate-y-0.5 ${
                     isDark
                       ? 'bg-rose-500/10 border border-rose-500/30 text-rose-300 hover:bg-rose-500/20 hover:border-rose-500/50'
                       : 'bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 shadow-2xs'
@@ -1036,7 +1121,7 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
                 {/* Templates de Escalas */}
                 <button
                   onClick={() => setIsTemplatesModalOpen(true)}
-                  className={`h-9 px-3.5 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer transition-all hover:-translate-y-0.5 ${
+                  className={`h-9 px-3.5 rounded-xl text-xs font-bold flex items-center gap-2 whitespace-nowrap cursor-pointer transition-all hover:-translate-y-0.5 ${
                     isDark
                       ? 'bg-[#15161b] border border-white/10 text-slate-200 hover:text-[#F9DE97] hover:border-[#F59242]/60 hover:bg-[#F59242]/10'
                       : 'bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 shadow-2xs'
@@ -1054,7 +1139,7 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
                 {/* Novo turno */}
                 <button
                   onClick={() => handleOpenCreateShift(undefined, undefined, 'published')}
-                  className="h-9 px-4 rounded-xl text-xs font-extrabold transition-all hover:-translate-y-0.5 shadow-md flex items-center gap-1.5 cursor-pointer text-white"
+                  className="h-9 px-4 rounded-xl text-xs font-extrabold whitespace-nowrap transition-all hover:-translate-y-0.5 shadow-md flex items-center gap-1.5 cursor-pointer text-white"
                   style={{
                     background: 'linear-gradient(135deg, #96183C 0%, #F89847 100%)',
                   }}
@@ -1067,12 +1152,23 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
           </div>
 
           {/* Barra de Filtros Ativos (Chips) */}
-          {(selectedCollaboratorId || selectedDepartment !== 'all' || searchQuery) && (
+          {(selectedCollaboratorId || selectedDepartment !== 'all' || selectedGroupFilter !== 'all' || searchQuery) && (
             <div className={`px-4 sm:px-6 py-2 border-t flex items-center justify-between gap-3 text-xs ${
               isDark ? 'bg-[#1A1C24]/80 border-[#222634]' : 'bg-slate-50 border-slate-200'
             }`}>
               <div className="flex items-center gap-2 flex-wrap min-w-0">
                 <span className={`font-bold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>Filtros ativos:</span>
+
+                {selectedGroupFilter !== 'all' && (
+                  <span className={`px-2.5 py-1 rounded-full border shadow-2xs ${
+                    isDark ? 'bg-white/5 border-white/10 text-slate-300' : 'bg-white border-slate-200 text-slate-800'
+                  }`}>
+                    Equipe:{' '}
+                    <strong className={!isDark ? 'text-[#96183c]' : 'text-[#f89642]'}>
+                      {groupFilterOptions.find((o) => o.value === selectedGroupFilter)?.shortLabel || 'Equipe'}
+                    </strong>
+                  </span>
+                )}
 
                 {selectedCollaboratorId && (
                   <span className={`px-2.5 py-1 rounded-full border shadow-2xs ${
@@ -1103,6 +1199,7 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
                 onClick={() => {
                   setSelectedCollaboratorId(null);
                   setSelectedDepartment('all');
+                  setSelectedGroupFilter('all');
                   setSearchQuery('');
                 }}
                 className={`text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
@@ -1429,7 +1526,7 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
                                     dayIdx,
                                   });
                                 }}
-                                className={`w-full py-1.5 px-2 mt-0.5 rounded-full text-xs font-semibold text-white transition-all text-center cursor-pointer flex items-center justify-center gap-1.5 border shadow-2xs hover:scale-[1.02] active:scale-95 ${
+                                className={`orbit-more-shifts-btn w-full py-1.5 px-2 mt-0.5 rounded-full text-xs font-semibold text-white transition-all text-center cursor-pointer flex items-center justify-center gap-1.5 border shadow-2xs hover:scale-[1.02] active:scale-95 ${
                                   isDark
                                     ? 'bg-[#4a0e19] border-[#7a1428]/70 hover:border-[#96183c] hover:bg-[#5a1120]'
                                     : 'bg-[#96183c] border-[#96183c] hover:bg-[#801433]'
@@ -2161,6 +2258,7 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
         isOpen={isTemplatesModalOpen}
         onClose={() => setIsTemplatesModalOpen(false)}
         employees={employees}
+        subTeams={scopedSubTeamsForTemplates}
         currentWeekStart={weekStart}
         currentWeekShifts={filteredShifts}
         allShifts={shifts}

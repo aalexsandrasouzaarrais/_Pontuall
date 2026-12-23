@@ -8,6 +8,7 @@ import {
   getScopedDirectChannel,
 } from '@/shared/utils/chatUtils';
 import { showPwaNotificationOrFallback } from '@/shared/services/webPushService';
+import { filterTrainingBroadcastRecipients } from '@/modules/notifications/domain/notificationRoutingDomain';
 import type { Employee } from '@/types';
 import type {
   Training,
@@ -27,6 +28,7 @@ import {
   buildTrainingDispatchCopy,
   evaluateDispatchEligibility,
   isPendingAcknowledgmentVisible,
+  resolveTrainingAppUrl,
 } from '../domain/dispatchRules';
 
 function isUuid(value?: string | null): boolean {
@@ -477,18 +479,14 @@ export async function dispatchTrainingAnnouncement(params: {
     };
   }
 
-  const scopedRecipients = employees.filter((e) => {
-    if (targetEmployeeIds && targetEmployeeIds.length > 0) {
-      return targetEmployeeIds.includes(e.id);
-    }
-    if (targetDepartment && targetDepartment !== 'all') {
-      return (e.department || 'Geral') === targetDepartment;
-    }
-    return true;
+  const scopedRecipients = filterTrainingBroadcastRecipients(employees, {
+    targetDepartment,
+    targetEmployeeIds,
   });
 
-  const appUrl =
-    typeof window !== 'undefined' && window.location?.origin ? window.location.origin : undefined;
+  const appUrl = resolveTrainingAppUrl(
+    typeof window !== 'undefined' && window.location?.origin ? window.location.origin : undefined
+  );
   const copy = buildTrainingDispatchCopy(training, eligibility, appUrl);
   const fullMessage = customNote ? `${copy.chatCardText}\n\n${customNote}` : copy.chatCardText;
 
@@ -722,14 +720,27 @@ export async function notifyEnrollmentRequested(params: {
 
       const linkIds = (links || []).map((l: any) => l.Idf_Gestor).filter((id: any) => isUuid(id));
       if (linkIds.length > 0) {
-        targetLeaders = Array.from(new Set(linkIds));
+        const { data: linkedManagers } = await supabase
+          .from('TAB_Colaborador')
+          .select('Idf_Colaborador, Tpo_Perfil, Flg_Gestor_Master')
+          .in('Idf_Colaborador', linkIds)
+          .eq('Flg_Ativo', true);
+        const nonRhLinkedIds = (linkedManagers || [])
+          .filter((m: any) => {
+            const perfil = String(m?.Tpo_Perfil || '').toLowerCase();
+            return perfil !== 'rh' && perfil !== 'admin' && m?.Flg_Gestor_Master !== true;
+          })
+          .map((m: any) => m.Idf_Colaborador)
+          .filter((id: any) => isUuid(id));
+        targetLeaders = Array.from(new Set(nonRhLinkedIds));
       } else if (isUuid(params.employee.companyId)) {
         const { data: companyManagers } = await supabase
           .from('TAB_Colaborador')
           .select('Idf_Colaborador')
           .eq('Idf_Empresa', params.employee.companyId)
           .eq('Flg_Ativo', true)
-          .or('Tpo_Perfil.in.(gestor,rh,admin),Flg_Gestor_Master.eq.true')
+          .eq('Tpo_Perfil', 'gestor')
+          .eq('Flg_Gestor_Master', false)
           .limit(5);
         targetLeaders = (companyManagers || [])
           .map((m: any) => m.Idf_Colaborador)

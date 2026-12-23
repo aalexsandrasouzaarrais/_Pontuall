@@ -89,6 +89,8 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
     gradient: { start: '#6B0230', mid: '#89023E', end: '#B83B5E' },
     titleGradientLight: ['#6B0230', '#89023E', '#CC7178'],
     titleGradientDark: ['#FFD9DA', '#CC7178', '#A81E56'],
+    decorGradientStops: ['#89023E', '#CC7178', '#FFD9DA', '#FFF5F6', '#1B2021'],
+    calendarHeaderStops: ['#89023E', '#CC7178', '#FFD9DA', '#FFF5F6', '#1B2021'],
     highlightLight: '#89023E',
     highlightDark: '#E66A8E',
     accentTextLight: '#A84252',
@@ -111,6 +113,8 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
     gradient: { start: '#B51D4A', mid: '#D9335E', end: '#F7567C' },
     titleGradientLight: ['#2D2A32', '#D9335E', '#F7567C'],
     titleGradientDark: ['#FFFAE3', '#FFCAD4', '#F7567C'],
+    decorGradientStops: ['#F7567C', '#FFCAD4', '#FFFAE3', '#FCFCFC', '#2D2A32'],
+    calendarHeaderStops: ['#F7567C', '#FFCAD4', '#FFFAE3', '#FCFCFC', '#2D2A32'],
     highlightLight: '#D9335E',
     highlightDark: '#FF85A1',
     accentTextLight: '#2D2A32',
@@ -133,6 +137,8 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
     gradient: { start: '#7E0C00', mid: '#BA1200', end: '#D94626' },
     titleGradientLight: ['#031927', '#BA1200', '#508AA8'],
     titleGradientDark: ['#9DD1F1', '#508AA8', '#EE5A3A'],
+    decorGradientStops: ['#BA1200', '#508AA8', '#C8E0F4', '#9DD1F1', '#031927'],
+    calendarHeaderStops: ['#BA1200', '#508AA8', '#C8E0F4', '#9DD1F1', '#031927'],
     highlightLight: '#BA1200',
     highlightDark: '#F26B4E',
     accentTextLight: '#2F6E8F',
@@ -155,6 +161,8 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
     gradient: { start: '#502D55', mid: '#76427C', end: '#935073' },
     titleGradientLight: ['#502D55', '#935073', '#B57B52'],
     titleGradientDark: ['#F6DBC0', '#C782A4', '#935073'],
+    decorGradientStops: ['#502D55', '#F6DBC0', '#F8F4E9', '#935073'],
+    calendarHeaderStops: ['#502D55', '#F6DBC0', '#F8F4E9', '#935073'],
     highlightLight: '#502D55',
     highlightDark: '#C98BB0',
     accentTextLight: '#935073',
@@ -177,6 +185,8 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
     gradient: { start: '#03045E', mid: '#0077B6', end: '#009CC9' },
     titleGradientLight: ['#03045E', '#0077B6', '#0096C7'],
     titleGradientDark: ['#CAF0F8', '#90E0EF', '#0096C7'],
+    decorGradientStops: ['#03045E', '#90E0EF', '#CAF0F8', '#0077B6'],
+    calendarHeaderStops: ['#03045E', '#90E0EF', '#CAF0F8', '#0077B6'],
     highlightLight: '#0077B6',
     highlightDark: '#48CAE4',
     accentTextLight: '#03045E',
@@ -199,6 +209,8 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
     gradient: { start: '#5E1F25', mid: '#8D3A3C', end: '#9E7652' },
     titleGradientLight: ['#3B1319', '#8D3A3C', '#7B694E'],
     titleGradientDark: ['#E3D2BC', '#C6B39A', '#B85456'],
+    decorGradientStops: ['#280B0F', '#3B1319', '#8D3A3C', '#C6B39A', '#7B694E'],
+    calendarHeaderStops: ['#280B0F', '#3B1319', '#8D3A3C', '#C6B39A', '#7B694E'],
     highlightLight: '#8D3A3C',
     highlightDark: '#D48A7E',
     accentTextLight: '#7B694E',
@@ -227,6 +239,7 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
     titleGradientLight: ['#1F2A05', '#3D520B', '#648215'],
     titleGradientDark: ['#648215', '#8FB61F', '#B4D944', '#D6EE8D', '#F1FBD3'],
     decorGradientStops: ['#1F2A05', '#3D520B', '#648215', '#8FB61F', '#B4D944', '#D6EE8D', '#F1FBD3'],
+    calendarHeaderStops: ['#1F2A05', '#3D520B', '#648215', '#B4D944', '#F1FBD3', '#8FB61F'],
     highlightLight: '#3D520B',
     highlightDark: '#8FB61F',
     accentTextLight: '#648215',
@@ -249,6 +262,8 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
     gradient: { start: '#450C3F', mid: '#8E2D66', end: '#A33E79' },
     titleGradientLight: ['#450C3F', '#A33E79', '#5B7A29'],
     titleGradientDark: ['#D9EFBD', '#B9D175', '#D46FA6'],
+    decorGradientStops: ['#450C3F', '#A33E79', '#F5FBDA', '#D9EFBD', '#B9D175'],
+    calendarHeaderStops: ['#450C3F', '#A33E79', '#F5FBDA', '#D9EFBD', '#B9D175'],
     highlightLight: '#8E2D66',
     highlightDark: '#DF7CB3',
     accentTextLight: '#5B7A29',
@@ -271,6 +286,8 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
     gradient: { start: '#27153D', mid: '#33737E', end: '#4E96A3' },
     titleGradientLight: ['#27153D', '#3E828E', '#B8545A'],
     titleGradientDark: ['#F6B6B7', '#A6C9B6', '#5BA6B2'],
+    decorGradientStops: ['#27153D', '#F6B6B7', '#FFEBED', '#A6C9B6', '#3E828E'],
+    calendarHeaderStops: ['#27153D', '#F6B6B7', '#FFEBED', '#A6C9B6', '#3E828E'],
     highlightLight: '#2E6B76',
     highlightDark: '#6EC2CE',
     accentTextLight: '#B8545A',
@@ -294,6 +311,7 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
     titleGradientLight: ['#2A120A', '#6B2A16', '#B5532E'],
     titleGradientDark: ['#F4E3CC', '#D9925B', '#B5532E'],
     decorGradientStops: ['#2A120A', '#6B2A16', '#B5532E', '#D9925B', '#F4E3CC'],
+    calendarHeaderStops: ['#2A120A', '#6B2A16', '#B5532E', '#F4E3CC', '#D9925B'],
     highlightLight: '#B5532E',
     highlightDark: '#D9925B',
     accentTextLight: '#6B2A16',
@@ -322,6 +340,7 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
     titleGradientLight: ['#CA3537', '#DC5C34', '#B57C18', '#558F3E', '#1E7E96'],
     titleGradientDark: ['#CA3537', '#FA855A', '#FFDE97', '#F6FFEA', '#61C4DB'],
     decorGradientStops: ['#CA3537', '#FA855A', '#FFDE97', '#F6FFEA', '#61C4DB'],
+    calendarHeaderStops: ['#CA3537', '#FA855A', '#FFDE97', '#F6FFEA', '#61C4DB'],
     highlightLight: '#CA3537',
     highlightDark: '#FA855A',
     accentTextLight: '#1E7E96',
@@ -403,6 +422,47 @@ export function lightenHex(hex: string, factor = 0.08): string {
   const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
   const toHex = (n: number) => clamp(n).toString(16).padStart(2, '0').toUpperCase();
   return `#${toHex(r + (255 - r) * factor)}${toHex(g + (255 - g) * factor)}${toHex(b + (255 - b) * factor)}`;
+}
+
+export function ensureReadableForMode(
+  hex: string,
+  mode: 'light' | 'dark',
+  bgHex: string,
+  minRatio = 4.5
+): string {
+  const normalized = normalizeHexColor(hex, mode === 'dark' ? '#FFFFFF' : '#111827');
+  const baseBg = normalizeHexColor(bgHex, mode === 'dark' ? '#0B0B0E' : '#FFFFFF');
+  if (calculateContrastRatio(normalized, baseBg) >= minRatio) {
+    return normalized;
+  }
+
+  const factors = [0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85];
+  let candidate = normalized;
+  for (const factor of factors) {
+    candidate = mode === 'dark' ? lightenHex(normalized, factor) : darkenHex(normalized, factor);
+    if (calculateContrastRatio(candidate, baseBg) >= minRatio) {
+      return candidate;
+    }
+  }
+  return candidate;
+}
+
+export function resolveBrandIconForMode(
+  branding:
+    | {
+        logoLightUrl?: string | null;
+        logoDarkUrl?: string | null;
+        faviconUrl?: string | null;
+      }
+    | null
+    | undefined,
+  mode: 'light' | 'dark'
+): string | null {
+  if (!branding) return null;
+  if (mode === 'light') {
+    return branding.logoLightUrl || branding.faviconUrl || branding.logoDarkUrl || null;
+  }
+  return branding.logoDarkUrl || branding.faviconUrl || branding.logoLightUrl || null;
 }
 
 export function evaluatePaletteContrast(palette: BrandPalette): ContrastEvaluation {
@@ -565,6 +625,38 @@ function buildLinearGradient(angle: string, stops: string[], threeStopMidPct: nu
   return `linear-gradient(${angle}, ${formatted.join(', ')})`;
 }
 
+function hexToRgba(hex: string, alpha: number): string {
+  const [r, g, b] = hexToRgb(hex);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function buildNoteTokens(index: 1 | 2 | 3, baseHex: string): Record<string, string> {
+  const onColor = pickReadableTextColor(baseHex);
+  const isLightInk = onColor === '#FFFFFF';
+  const baseContrast = calculateContrastRatio(baseHex, onColor);
+  const prefix = `--brand-note-${index}`;
+
+  // Camada fosca/opaca tingida com a própria cor da nota (paridade visual com as notas padrão Pontual)
+  const veil = isLightInk
+    ? baseContrast < 5.5
+      ? `linear-gradient(135deg, ${hexToRgba(darkenHex(baseHex, 0.32), 0.56)}, ${hexToRgba(darkenHex(baseHex, 0.42), 0.48)})`
+      : `linear-gradient(135deg, ${hexToRgba(darkenHex(baseHex, 0.22), 0.52)}, ${hexToRgba(darkenHex(baseHex, 0.32), 0.44)})`
+    : baseContrast < 5.5
+      ? `linear-gradient(135deg, ${hexToRgba(lightenHex(baseHex, 0.22), 0.56)}, ${hexToRgba(lightenHex(baseHex, 0.12), 0.48)})`
+      : `linear-gradient(135deg, ${hexToRgba(baseHex, 0.52)}, ${hexToRgba(darkenHex(baseHex, 0.08), 0.44)})`;
+
+  return {
+    [`${prefix}-bg`]: baseHex,
+    [`${prefix}-text`]: onColor,
+    [`${prefix}-muted`]: isLightInk ? 'rgba(255, 255, 255, 0.86)' : 'rgba(17, 24, 39, 0.68)',
+    [`${prefix}-border`]: isLightInk ? 'rgba(255, 255, 255, 0.30)' : 'rgba(17, 24, 39, 0.22)',
+    [`${prefix}-control`]: isLightInk ? 'rgba(0, 0, 0, 0.18)' : 'rgba(255, 255, 255, 0.42)',
+    [`${prefix}-control-hover`]: isLightInk ? 'rgba(0, 0, 0, 0.32)' : 'rgba(255, 255, 255, 0.64)',
+    [`${prefix}-veil`]: veil,
+    [`${prefix}-shadow`]: isLightInk ? '0 1px 2px rgba(0, 0, 0, 0.32)' : 'none',
+  };
+}
+
 export function buildBrandingCssVariables(
   config: CompanyBrandingConfig,
   mode: 'light' | 'dark'
@@ -576,6 +668,8 @@ export function buildBrandingCssVariables(
   const secondary = safe.palette.secondary;
   const accent = safe.palette.accent;
   const onPrimary = pickReadableTextColor(primary);
+  const onSecondary = pickReadableTextColor(secondary);
+  const onAccent = pickReadableTextColor(accent);
 
   const bg =
     mode === 'dark'
@@ -586,10 +680,15 @@ export function buildBrandingCssVariables(
       ? preset?.darkSurface &&
         safe.palette.darkBackground?.toUpperCase() === (preset.darkBackground || '').toUpperCase()
         ? preset.darkSurface
-        : lightenHex(bg, 0.06)
+        : !preset && relativeLuminance(safe.palette.surface) < 0.25
+          ? safe.palette.surface
+          : lightenHex(bg, 0.06)
       : safe.palette.surface;
+  const primaryReadable = ensureReadableForMode(primary, mode, surface, 4.5);
+  const secondaryReadable = ensureReadableForMode(secondary, mode, surface, 4.5);
+  const accentReadable = ensureReadableForMode(accent, mode, surface, 4.5);
   const font = getFontOption(safe.fontFamily);
-  const gradStart = preset?.gradient?.start || primaryDark;
+  const gradStart = preset?.gradient?.start || secondary;
   const gradMid = preset?.gradient?.mid || primary;
   const gradEnd = preset?.gradient?.end || accent;
   const gradOn = pickReadableTextColor(gradMid);
@@ -598,27 +697,30 @@ export function buildBrandingCssVariables(
     : [gradStart, gradMid, gradEnd];
   const titleStops =
     mode === 'dark'
-      ? preset?.titleGradientDark || [accent, primary, primaryDark]
-      : preset?.titleGradientLight || [primaryDark, primary, accent];
+      ? preset?.titleGradientDark || [accentReadable, primaryReadable, secondaryReadable]
+      : preset?.titleGradientLight || [secondaryReadable, primaryReadable, accentReadable];
   const highlightColor =
     mode === 'dark'
-      ? preset?.highlightDark || accent
-      : preset?.highlightLight || primary;
+      ? preset?.highlightDark || primaryReadable
+      : preset?.highlightLight || primaryReadable;
   const accentText =
     mode === 'dark'
-      ? preset?.accentTextDark || accent
-      : preset?.accentTextLight || secondary;
+      ? preset?.accentTextDark || accentReadable
+      : preset?.accentTextLight || accentReadable;
   const decorStops = preset?.decorGradientStops?.length
     ? preset.decorGradientStops
-    : [gradStart, gradMid, accentText];
-  const presetBg =
-    mode === 'dark'
-      ? preset?.darkBackground || '#0F1117'
-      : preset?.palette.background || '#F8FAFC';
-  const presetSurface =
-    mode === 'dark'
-      ? preset?.darkSurface || '#161821'
-      : preset?.palette.surface || '#FFFFFF';
+    : preset
+      ? [gradStart, gradMid, accentText]
+      : [secondary, primary, accent];
+  const calendarHeaderStops = preset?.calendarHeaderStops?.length
+    ? preset.calendarHeaderStops
+    : Array.from(
+        new Set(
+          [primaryDark, primary, accent, safe.palette.background, secondary].filter(Boolean)
+        )
+      );
+  const presetBg = bg;
+  const presetSurface = surface;
 
   return {
     '--brand-primary': primary,
@@ -628,6 +730,10 @@ export function buildBrandingCssVariables(
     '--brand-bg': bg,
     '--brand-surface': surface,
     '--brand-on-primary': onPrimary,
+    '--brand-on-secondary': onSecondary,
+    '--brand-on-accent': onAccent,
+    '--brand-secondary-readable': secondaryReadable,
+    '--brand-accent-readable': accentReadable,
     '--brand-font': font.stack,
     '--brand-grad-start': gradStart,
     '--brand-grad-mid': gradMid,
@@ -637,13 +743,18 @@ export function buildBrandingCssVariables(
     '--brand-gradient-on': gradOn,
     '--brand-title-gradient': buildLinearGradient('90deg', titleStops, 52),
     '--brand-decor-gradient': buildLinearGradient('90deg', decorStops, 52),
+    '--brand-calendar-header-gradient': buildLinearGradient('90deg', calendarHeaderStops, 50),
     '--brand-highlight': highlightColor,
     '--brand-accent-text': accentText,
     '--brand-preset-bg': presetBg,
     '--brand-preset-surface': presetSurface,
+    // Tokens de cor e contraste para os 3 cards de notas (Temas Prontos e Minha Marca)
+    ...buildNoteTokens(1, primary),
+    ...buildNoteTokens(2, secondary),
+    ...buildNoteTokens(3, accent),
     // Sincroniza os tokens globais Pontual para refletir em botões, gradientes e scrollbars
     '--pontual-vinho': primary,
-    '--pontual-vinho-escuro': primaryDark,
+    '--pontual-vinho-escuro': preset ? primaryDark : secondary,
     '--pontual-laranja': accent,
     '--pontual-creme': onPrimary,
   };

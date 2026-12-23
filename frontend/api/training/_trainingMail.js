@@ -41,6 +41,31 @@ export function isManagerialUser(user) {
   );
 }
 
+export const DEFAULT_TRAINING_APP_URL = 'https://pontuall.vercel.app';
+const VERCEL_PREVIEW_HOST_REGEX = /-git-[a-z0-9-]+\.vercel\.app$/i;
+const LOCAL_HOST_REGEX = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\d+\.\d+\.\d+\.\d+)$/i;
+
+export function resolveTrainingAppUrl(rawUrl) {
+  const fallback = `${DEFAULT_TRAINING_APP_URL}/?open=trainings`;
+  const clean = sanitizeHttpUrl(rawUrl);
+  if (!clean) return fallback;
+  try {
+    const parsed = new URL(clean);
+    if (
+      VERCEL_PREVIEW_HOST_REGEX.test(parsed.hostname) ||
+      LOCAL_HOST_REGEX.test(parsed.hostname)
+    ) {
+      return fallback;
+    }
+    if (!parsed.searchParams.has('open')) {
+      parsed.searchParams.set('open', 'trainings');
+    }
+    return parsed.toString();
+  } catch {
+    return fallback;
+  }
+}
+
 export function sanitizeHttpUrl(rawUrl) {
   if (typeof rawUrl !== 'string') return null;
   const trimmed = rawUrl.trim();
@@ -149,7 +174,7 @@ export function buildDispatchCopy({ training, remainingSeats, appUrl, customNote
       ? `Resta 1 de ${maxSeats} vagas — sem lista de espera`
       : `Restam ${remainingSeats} de ${maxSeats} vagas — sem lista de espera`;
 
-  const cleanAppUrl = sanitizeHttpUrl(appUrl);
+  const cleanAppUrl = appUrl ? resolveTrainingAppUrl(appUrl) : '';
   const lines = [
     `*Novo Treinamento*`,
     `*${training.Nme_Titulo}*`,
@@ -208,7 +233,7 @@ export function buildDispatchEmailHtml({
         : 'Treinamento Obrigatório'
       : ''
   );
-  const safeAppUrl = escapeHtml(sanitizeHttpUrl(appUrl) || '#');
+  const safeAppUrl = escapeHtml(appUrl ? resolveTrainingAppUrl(appUrl) : '#');
 
   const text = [
     `Olá, ${recipientName || 'Colaborador(a)'}!`,
@@ -817,8 +842,13 @@ export async function resolveDirectLeaderIds({ supabaseAdmin, employeeId, compan
       .eq('Idf_Empresa', companyId)
       .eq('Flg_Ativo', true);
 
-    if (managers && managers.length > 0) {
-      return managers;
+    const sectorManagers = (managers || []).filter((m) => {
+      const perfil = String(m?.Tpo_Perfil || '').toLowerCase();
+      return perfil !== 'rh' && perfil !== 'admin' && m?.Flg_Gestor_Master !== true;
+    });
+
+    if (sectorManagers.length > 0) {
+      return sectorManagers;
     }
   }
 
@@ -827,7 +857,8 @@ export async function resolveDirectLeaderIds({ supabaseAdmin, employeeId, compan
     .select('Idf_Colaborador, Nme_Colaborador, Eml_Corporativo, Eml_Secundario, Tpo_Cargo, Des_Departamento, Des_Avatar_Url, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa')
     .eq('Idf_Empresa', companyId)
     .eq('Flg_Ativo', true)
-    .or('Tpo_Perfil.in.(gestor,rh,admin),Flg_Gestor_Master.eq.true')
+    .eq('Tpo_Perfil', 'gestor')
+    .eq('Flg_Gestor_Master', false)
     .limit(5);
 
   return fallbackManagers || [];

@@ -1,4 +1,8 @@
 import type { Employee } from '@/types';
+import {
+  parseTeamGroupFilterValue,
+  type TeamSubGroup,
+} from '@/shared/utils/teamGroupUtils';
 import type { Training, TrainingEnrollment, TrainingModality, TrainingProgram } from '../types/training';
 import type {
   DepartmentDevelopmentHoursMetric,
@@ -108,12 +112,22 @@ function doesEnrollmentMatchLeader(
   enrollment: TrainingEnrollment,
   leaderId: string,
   employeeMap: Map<string, Employee>,
-  linksByEmployee: Map<string, string[]>
+  linksByEmployee: Map<string, string[]>,
+  subTeams?: TeamSubGroup[]
 ): boolean {
-  if (leaderId === 'all') return true;
-  if (enrollment.leaderApproverId === leaderId) return true;
+  const parsed = parseTeamGroupFilterValue(leaderId);
+  if (parsed.kind === 'all') return true;
+  if (parsed.kind === 'subteam') {
+    const st = (subTeams || []).find((item) => item && item.id === parsed.id);
+    if (!st) return false;
+    return (st.memberIds || []).includes(enrollment.employeeId);
+  }
   const managers = resolveEmployeeManagerIds(enrollment.employeeId, employeeMap, linksByEmployee);
-  return managers.includes(leaderId);
+  if (parsed.kind === 'unassigned') {
+    return managers.length === 0;
+  }
+  if (enrollment.leaderApproverId === parsed.id) return true;
+  return managers.includes(parsed.id);
 }
 
 function computeTrainingHoursToFill(
@@ -162,6 +176,7 @@ export function computeTrainingAnalytics(input: TrainingAnalyticsInput): Trainin
     employees,
     dispatches = [],
     managerLinks = [],
+    subTeams = [],
     filters,
     now = new Date(),
   } = input;
@@ -203,7 +218,7 @@ export function computeTrainingAnalytics(input: TrainingAnalyticsInput): Trainin
       const dept = getEmployeeDept(e.employeeId, e.employeeDepartment);
       if (dept !== filters.department) return false;
     }
-    if (!doesEnrollmentMatchLeader(e, filters.leaderId, employeeMap, linksByEmployee)) {
+    if (!doesEnrollmentMatchLeader(e, filters.leaderId, employeeMap, linksByEmployee, subTeams)) {
       return false;
     }
     return true;
