@@ -28,16 +28,18 @@ import {
   getApprovedTimeOffsForDate,
 } from '@/modules/requests/domain/timeOffDomain';
 import { getSchedulableEmployees } from '@/shared/utils/employeeUtils';
+import { logAuditEvent } from '@/modules/audit/services/auditService';
+import { buildBulkShiftsSummary } from '@/modules/audit/domain/auditDomain';
 
 interface OrbitCalendarViewProps {
   employees: Employee[];
   shifts: Shift[];
   requests?: TimeOffRequest[];
   justifications?: AbsenceJustification[];
-  onAddShift: (shift: Partial<Shift>) => void;
+  onAddShift: (shift: Partial<Shift>, options?: { skipAudit?: boolean }) => void;
   onUpdateShift: (shift: Shift, notifyEmployee?: boolean, changeReason?: string) => void;
   onDeleteShift: (id: string) => void;
-  onDeleteShiftsBulk?: (ids: string[]) => void;
+  onDeleteShiftsBulk?: (ids: string[], options?: { skipAudit?: boolean }) => void;
   onAddEmployee: () => void;
   onPublishTrainingFromShift?: (payload: OrbitTrainingPublishPayload) => void | Promise<void>;
   theme?: 'light' | 'dark';
@@ -441,6 +443,7 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
 
     let addedCount = 0;
     let skippedCount = 0;
+    const addedShifts: Array<Pick<Shift, 'date' | 'employeeId' | 'startTime' | 'endTime' | 'title'>> = [];
     const currentShiftPool = [...shifts];
 
     selectedEmployeeIds.forEach(empId => {
@@ -477,11 +480,36 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
           } as Shift;
 
           currentShiftPool.push(newShift);
-          onAddShift(candidateShift);
+          addedShifts.push({
+            date: newShift.date,
+            employeeId: newShift.employeeId,
+            startTime: newShift.startTime,
+            endTime: newShift.endTime,
+            title: newShift.title,
+          });
+          onAddShift(candidateShift, { skipAudit: true });
           addedCount++;
         }
       });
     });
+
+    if (addedShifts.length > 0) {
+      const bulkAudit = buildBulkShiftsSummary({
+        operation: 'criar',
+        shifts: addedShifts,
+        employeesList: employees,
+        templateName: template.name,
+      });
+      void logAuditEvent({
+        actor: activeEmployee,
+        module: 'escalas',
+        action: 'criar',
+        entityName: 'lote_turnos',
+        targetName: bulkAudit.targetName,
+        summary: bulkAudit.summary,
+        metadata: bulkAudit.metadata,
+      });
+    }
 
     if (skippedCount > 0) {
       alert(`Modelo aplicado com sucesso: ${addedCount} turno(s) adicionados.\n${skippedCount} turno(s) foram ignorados por gerarem conflito de horário ou coincidirem com ausência/férias aprovadas.`);

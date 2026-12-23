@@ -43,6 +43,7 @@ interface ManagerTimeBankPanelProps {
   justifications?: AbsenceJustification[];
   timeBankMovements?: TimeBankMovement[];
   isDark: boolean;
+  isRh?: boolean;
   onCreateManualMovement?: (payload: {
     employeeId: string;
     type: TimeBankMovementType;
@@ -61,6 +62,7 @@ export const ManagerTimeBankPanel: React.FC<ManagerTimeBankPanelProps> = ({
   justifications = [],
   timeBankMovements = [],
   isDark,
+  isRh = false,
   onCreateManualMovement,
   onNavigateToApprovals,
 }) => {
@@ -139,6 +141,7 @@ export const ManagerTimeBankPanel: React.FC<ManagerTimeBankPanelProps> = ({
   }, [ledger.summaries, statementEmployeeId]);
 
   const openManualModalForEmployee = (empId?: string, presetBalanceMinutes?: number) => {
+    if (isRh || !onCreateManualMovement) return;
     const targetId = empId || employees[0]?.id || '';
     setManualEmpId(targetId);
     if (presetBalanceMinutes && presetBalanceMinutes > 0) {
@@ -163,6 +166,7 @@ export const ManagerTimeBankPanel: React.FC<ManagerTimeBankPanelProps> = ({
 
   const handleSubmitManual = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isRh || !onCreateManualMovement) return;
     if (!manualEmpId) {
       showPolishedToast({
         title: 'Selecione um colaborador',
@@ -403,7 +407,20 @@ export const ManagerTimeBankPanel: React.FC<ManagerTimeBankPanelProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {onCreateManualMovement && (
+          {isRh && (
+            <span
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold border ${
+                isDark
+                  ? 'bg-amber-500/10 border-amber-500/25 text-amber-300'
+                  : 'bg-amber-50 border-amber-200 text-amber-800'
+              }`}
+              title="Perfil RH possui acesso somente consulta e exportação no Banco de Horas"
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span>Modo Consulta RH</span>
+            </span>
+          )}
+          {!isRh && onCreateManualMovement && (
             <button
               type="button"
               onClick={() => openManualModalForEmployee()}
@@ -606,7 +623,7 @@ export const ManagerTimeBankPanel: React.FC<ManagerTimeBankPanelProps> = ({
                           <History className="w-3 h-3 text-[#F59242]" />
                           <span>Extrato ({row.movements.length})</span>
                         </button>
-                        {onCreateManualMovement && (
+                        {!isRh && onCreateManualMovement && (
                           <button
                             type="button"
                             onClick={() =>

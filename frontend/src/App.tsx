@@ -21,6 +21,12 @@ import {
 } from '@/modules/shifts/components/ShiftDetailModal';
 import { EmployeeTrainingView } from '@/modules/training/components/EmployeeTrainingView';
 import { fetchTrainingInfoForShift } from '@/modules/training/services/trainingService';
+import { logAuditEvent } from '@/modules/audit/services/auditService';
+import {
+  buildBulkShiftsSummary,
+  buildEmployeeUpdateDiff,
+  buildShiftUpdateDiff,
+} from '@/modules/audit/domain/auditDomain';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
 import { 
   ShiftSwapModal 
@@ -163,15 +169,21 @@ import { type BrandingSource, type CompanyBrandingConfig } from '@/modules/brand
 import {
   DEFAULT_PONTUAL_BRANDING,
   buildBrandingCssVariables,
+  canEditManagerTeamBranding,
+  canEditTeamBranding,
+  getCustomBrandHeaderName,
   getFontOption,
-  isDefaultPontualBranding,
+  hasCustomVisualTheme,
   resolveEffectiveBranding,
   sanitizeBrandingConfig,
 } from '@/modules/branding/domain/brandingDomain';
 import {
   loadCachedCompanyBranding,
+  loadCachedManagerTeamBranding,
   loadCachedTeamBranding,
+  loadCachedUserInheritedManagerBranding,
   resetCompanyBrandingSupabase,
+  resetManagerTeamBrandingSupabase,
   resetTeamBrandingSupabase,
   resolveUserBrandingSupabase,
   saveCompanyBrandingSupabase,
@@ -196,7 +208,7 @@ function toBrandRuntimeState(config: CompanyBrandingConfig): BrandRuntimeState {
     googleFontQuery: font.googleFontQuery,
     cssVariablesLight: buildBrandingCssVariables(safe, 'light'),
     cssVariablesDark: buildBrandingCssVariables(safe, 'dark'),
-    isCustom: !isDefaultPontualBranding(safe),
+    isCustom: hasCustomVisualTheme(safe),
   };
 }
 
@@ -387,30 +399,51 @@ function AppContent() {
     };
   });
   const [shifts, setShifts] = useState<Shift[]>([]);
+  const activeManagerIdsKey = (activeEmployee?.managerIds || []).join(',');
+  const [managerTeamBranding, setManagerTeamBranding] = useState<CompanyBrandingConfig | null>(() => {
+    if (canEditTeamBranding(activeEmployee)) return null;
+    if (canEditManagerTeamBranding(activeEmployee)) {
+      return loadCachedManagerTeamBranding(activeEmployee?.id);
+    }
+    return loadCachedUserInheritedManagerBranding(activeEmployee?.id);
+  });
+  const [teamBranding, setTeamBranding] = useState<CompanyBrandingConfig | null>(() =>
+    loadCachedTeamBranding(activeEmployee?.companyId)
+  );
   const [companyBranding, setCompanyBranding] = useState<CompanyBrandingConfig>(() => {
+    const cachedManagerTeam = canEditTeamBranding(activeEmployee)
+      ? null
+      : canEditManagerTeamBranding(activeEmployee)
+        ? loadCachedManagerTeamBranding(activeEmployee?.id)
+        : loadCachedUserInheritedManagerBranding(activeEmployee?.id);
     const effective = resolveEffectiveBranding({
       individual: loadCachedCompanyBranding(activeEmployee?.id),
+      managerTeam: cachedManagerTeam,
       company: loadCachedTeamBranding(activeEmployee?.companyId),
       userId: activeEmployee?.id,
     });
     return effective.config;
   });
-  const [teamBranding, setTeamBranding] = useState<CompanyBrandingConfig | null>(() =>
-    loadCachedTeamBranding(activeEmployee?.companyId)
-  );
   const [brandingSource, setBrandingSource] = useState<BrandingSource>(() => {
+    const cachedManagerTeam = canEditTeamBranding(activeEmployee)
+      ? null
+      : canEditManagerTeamBranding(activeEmployee)
+        ? loadCachedManagerTeamBranding(activeEmployee?.id)
+        : loadCachedUserInheritedManagerBranding(activeEmployee?.id);
     const effective = resolveEffectiveBranding({
       individual: loadCachedCompanyBranding(activeEmployee?.id),
+      managerTeam: cachedManagerTeam,
       company: loadCachedTeamBranding(activeEmployee?.companyId),
       userId: activeEmployee?.id,
     });
     return effective.source;
   });
 
-  // Sincronização White Label (Individual > Tema da Empresa/RH > Padrão Pontual)
+  // Sincronização White Label Opção C (Individual > Equipe do Gestor > Empresa/RH > Padrão Pontual)
   useEffect(() => {
     if (!isAuthenticated || !activeEmployee?.id) {
       clearBranding();
+      setManagerTeamBranding(null);
       setTeamBranding(null);
       setBrandingSource('default');
       return;
@@ -418,22 +451,38 @@ function AppContent() {
 
     const userId = activeEmployee.id;
     const companyId = activeEmployee.companyId || null;
+    const isRhOrMaster = canEditTeamBranding(activeEmployee);
+    const isSectorManager = canEditManagerTeamBranding(activeEmployee);
     const cachedIndividual = loadCachedCompanyBranding(userId);
+    const cachedManagerTeam = isRhOrMaster
+      ? null
+      : isSectorManager
+        ? loadCachedManagerTeamBranding(userId)
+        : loadCachedUserInheritedManagerBranding(userId);
     const cachedCompany = companyId ? loadCachedTeamBranding(companyId) : null;
     const initialEffective = resolveEffectiveBranding({
       individual: cachedIndividual,
+      managerTeam: cachedManagerTeam,
       company: cachedCompany,
       userId,
     });
 
+    setManagerTeamBranding(cachedManagerTeam);
     setTeamBranding(cachedCompany);
     setCompanyBranding(initialEffective.config);
     setBrandingSource(initialEffective.source);
     setBranding(toBrandRuntimeState(initialEffective.config));
 
     let cancelled = false;
-    resolveUserBrandingSupabase({ userId, companyId }).then((remote) => {
+    resolveUserBrandingSupabase({
+      userId,
+      companyId,
+      isSectorManager,
+      isRhOrMaster,
+      managerIds: activeEmployee.managerIds,
+    }).then((remote) => {
       if (cancelled) return;
+      setManagerTeamBranding(remote.managerTeam);
       setTeamBranding(remote.company);
       setCompanyBranding(remote.config);
       setBrandingSource(remote.source);
@@ -443,12 +492,22 @@ function AppContent() {
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated, activeEmployee?.id, activeEmployee?.companyId, setBranding, clearBranding]);
+  }, [
+    isAuthenticated,
+    activeEmployee?.id,
+    activeEmployee?.companyId,
+    activeEmployee?.roleType,
+    activeEmployee?.isRh,
+    activeEmployee?.isMasterManager,
+    activeManagerIdsKey,
+    setBranding,
+    clearBranding,
+  ]);
 
   const customHeaderLogo = !isDark
     ? branding?.logoLightUrl || branding?.logoDarkUrl || null
     : branding?.logoDarkUrl || branding?.logoLightUrl || null;
-  const brandHeaderName = branding?.appName?.trim() || 'Pontual';
+  const customHeaderBrandName = getCustomBrandHeaderName(branding?.appName);
 
   useEffect(() => {
     setHeaderLogoError(false);
@@ -650,8 +709,28 @@ function AppContent() {
     if (!window.confirm('Deseja realmente cancelar e excluir esta solicitação? Esta ação é definitiva.')) {
       return;
     }
+    const target = requests.find(r => r.id === id);
     setRequests(prev => prev.filter(r => r.id !== id));
     await deleteSolicitacaoSupabase(id);
+    if (target) {
+      const label = target.type === 'swap' ? 'troca de turno' : getTimeOffTypeMeta(target.timeOffType).label;
+      void logAuditEvent({
+        actor: activeEmployee,
+        module: 'aprovacoes',
+        action: 'excluir',
+        entityName: 'solicitacao',
+        entityId: id,
+        targetName: target.employeeName || 'Colaborador',
+        summary: `Excluiu solicitação de ${label} (${target.type === 'swap' ? target.date : formatTimeOffPeriodBR(target.date, target.endDate)}) de ${target.employeeName || 'colaborador'}.`,
+        before: {
+          tipo: label,
+          data: target.date,
+          endDate: target.endDate || null,
+          status: target.status,
+          motivo: target.reason || null,
+        },
+      });
+    }
     showToast('Solicitação excluída', 'A sua solicitação foi removida com sucesso.', 'info');
   };
 
@@ -665,8 +744,32 @@ function AppContent() {
         return;
       }
     }
+    const existing = requests.find(r => r.id === id);
     setRequests(prev => prev.map(r => r.id === id ? { ...r, ...updates } : r));
     await updateSolicitacaoSupabase(id, updates);
+    if (existing) {
+      void logAuditEvent({
+        actor: activeEmployee,
+        module: 'aprovacoes',
+        action: 'editar',
+        entityName: 'solicitacao',
+        entityId: id,
+        targetName: existing.employeeName || activeEmployee.name,
+        summary: `Editou solicitação de ${existing.type === 'swap' ? 'troca de turno' : getTimeOffTypeMeta(updates.timeOffType || existing.timeOffType).label} (${formatTimeOffPeriodBR(updates.date || existing.date, updates.endDate || existing.endDate)}).`,
+        before: {
+          data: existing.date,
+          endDate: existing.endDate || null,
+          timeOffType: existing.timeOffType || null,
+          reason: existing.reason || null,
+        },
+        after: {
+          data: updates.date ?? existing.date,
+          endDate: updates.endDate ?? existing.endDate ?? null,
+          timeOffType: updates.timeOffType ?? existing.timeOffType ?? null,
+          reason: updates.reason ?? existing.reason ?? null,
+        },
+      });
+    }
     setEditingRequest(null);
     setIsSwapModalOpen(false);
     showToast('Solicitação atualizada', 'As alterações foram salvas com sucesso.', 'success');
@@ -676,8 +779,25 @@ function AppContent() {
     if (!window.confirm('Deseja realmente excluir este atestado/justificativa? Esta ação é definitiva.')) {
       return;
     }
+    const target = justifications.find(j => j.id === id);
     setJustifications(prev => prev.filter(j => j.id !== id));
     await deleteJustificativaSupabase(id);
+    if (target) {
+      void logAuditEvent({
+        actor: activeEmployee,
+        module: 'aprovacoes',
+        action: 'excluir',
+        entityName: 'justificativa',
+        entityId: id,
+        targetName: target.employeeName || 'Colaborador',
+        summary: `Excluiu justificativa/atestado de ${target.employeeName || 'colaborador'} referente a ${target.date}.`,
+        before: {
+          data: target.date,
+          status: target.status,
+          reason: target.reason || null,
+        },
+      });
+    }
     showToast('Atestado excluído', 'O atestado foi removido com sucesso.', 'info');
   };
 
@@ -1311,6 +1431,7 @@ function AppContent() {
   };
 
   const handleUpdateEmployee = async (updated: Employee) => {
+    const prevEmp = employees.find(e => e.id === updated.id);
     setEmployees(prev => prev.map(e => e.id === updated.id ? updated : e));
     if (activeEmployee?.id === updated.id) {
       setActiveEmployee(updated);
@@ -1320,11 +1441,50 @@ function AppContent() {
     } catch (err) {
       console.warn('Erro ao atualizar no Supabase:', err);
     }
+    if (prevEmp) {
+      const diff = buildEmployeeUpdateDiff(prevEmp, updated, employees);
+      if (diff.changed) {
+        void logAuditEvent({
+          actor: activeEmployee,
+          module: 'equipe',
+          action: 'editar',
+          entityName: 'colaborador',
+          entityId: updated.id,
+          targetName: updated.name || prevEmp.name,
+          summary: diff.summary,
+          before: diff.before,
+          after: diff.after,
+        });
+      }
+    }
     showToast('Cadastro Atualizado', `Informações de ${updated.name} foram salvas.`, 'success');
+  };
+
+  const handleUpdateEmployeesBatch = async (
+    updates: Employee[],
+    toastInfo?: { title: string; description: string }
+  ) => {
+    if (!updates || updates.length === 0) return;
+    const updatesById = new Map(updates.map(u => [u.id, u]));
+    setEmployees(prev => prev.map(e => updatesById.get(e.id) || e));
+    if (activeEmployee?.id && updatesById.has(activeEmployee.id)) {
+      setActiveEmployee(updatesById.get(activeEmployee.id)!);
+    }
+    try {
+      await Promise.all(updates.map(u => updateColaboradorSupabase(u)));
+    } catch (err) {
+      console.warn('Erro ao atualizar colaboradores em lote no Supabase:', err);
+    }
+    if (toastInfo) {
+      showToast(toastInfo.title, toastInfo.description, 'success');
+    } else {
+      showToast('Equipes Atualizadas', `${updates.length} colaborador(es) atualizado(s) com sucesso.`, 'success');
+    }
   };
 
   const handleDeactivateEmployee = async (employeeId: string) => {
     const target = employees.find(e => e.id === employeeId);
+    const isGlobalInactivation = Boolean(activeEmployee?.isMasterManager);
     setEmployees(prev => prev.filter(e => e.id !== employeeId));
     setShifts(prev => prev.filter(s => s.employeeId !== employeeId));
     try {
@@ -1332,6 +1492,26 @@ function AppContent() {
     } catch (err) {
       console.warn('Erro ao inativar no Supabase:', err);
     }
+    void logAuditEvent({
+      actor: activeEmployee,
+      module: 'equipe',
+      action: isGlobalInactivation ? 'inativar' : 'desvincular',
+      entityName: 'colaborador',
+      entityId: employeeId,
+      targetName: target?.name || 'Colaborador',
+      summary: isGlobalInactivation
+        ? `Inativou o colaborador ${target?.name || employeeId} na empresa.`
+        : `Desvinculou ${target?.name || employeeId} da própria equipe.`,
+      before: target
+        ? {
+            nome: target.name,
+            cargo: target.role,
+            departamento: target.department,
+            contrato: target.contractType || 'CLT',
+            perfil: target.roleType || 'colaborador',
+          }
+        : null,
+    });
     showToast('Colaborador Desativado', `${target?.name || 'O colaborador'} foi inativado e removido das escalas ativas.`, 'info');
   };
 
@@ -1532,7 +1712,11 @@ function AppContent() {
   };
 
   // Manager Actions
-  const handleAddShift = async (newShiftData: Partial<Shift>) => {
+  const handleAddShift = async (newShiftData: Partial<Shift>, options?: { skipAudit?: boolean }) => {
+    if (isRhUser) {
+      showToast('Acesso Restrito', 'O perfil RH atua em modo consulta e auditoria. A criação de escalas é exclusiva do Gestor.', 'error');
+      return;
+    }
     const created: Shift = {
       id: `shift-${Date.now()}`,
       employeeId: newShiftData.employeeId || employees[0]?.id || 'emp-1',
@@ -1564,6 +1748,26 @@ function AppContent() {
       const finalShift = saved || created;
       setShifts(prev => [...prev, finalShift]);
 
+      if (!options?.skipAudit) {
+        const targetEmp = employees.find(e => e.id === finalShift.employeeId);
+        void logAuditEvent({
+          actor: activeEmployee,
+          module: 'escalas',
+          action: 'criar',
+          entityName: 'turno',
+          entityId: finalShift.id,
+          targetName: targetEmp?.name || 'Colaborador',
+          summary: `Criou turno para ${targetEmp?.name || 'colaborador'} em ${finalShift.date} (${finalShift.startTime} às ${finalShift.endTime} — ${finalShift.title || 'Turno'}).`,
+          after: {
+            data: finalShift.date,
+            inicio: finalShift.startTime,
+            fim: finalShift.endTime,
+            titulo: finalShift.title || null,
+            local: finalShift.workplace || null,
+          },
+        });
+      }
+
       if (finalShift.employeeId) {
         await createNotificationSupabase({
           targetEmployeeId: finalShift.employeeId,
@@ -1580,6 +1784,10 @@ function AppContent() {
   };
 
   const handleUpdateShift = async (updated: Shift, notifyEmployee: boolean = true, changeReason?: string) => {
+    if (isRhUser) {
+      showToast('Acesso Restrito', 'O perfil RH atua em modo consulta e auditoria. A edição de escalas é exclusiva do Gestor.', 'error');
+      return;
+    }
     // Bloqueia sobreposição de horários do colaborador (ignorando o próprio turno em edição)
     const overlapConflict = findShiftOverlapConflict(updated, shifts, employees);
     if (overlapConflict) {
@@ -1594,6 +1802,25 @@ function AppContent() {
       await updateShiftSupabase(updated);
     } catch (err) {
       console.warn('Erro ao atualizar escala no Supabase:', err);
+    }
+
+    if (prevShift) {
+      const targetEmp = employees.find(e => e.id === updated.employeeId);
+      const diff = buildShiftUpdateDiff(prevShift, updated, targetEmp?.name, changeReason);
+      if (diff.changed) {
+        void logAuditEvent({
+          actor: activeEmployee,
+          module: 'escalas',
+          action: 'editar',
+          entityName: 'turno',
+          entityId: updated.id,
+          targetName: targetEmp?.name || 'Colaborador',
+          summary: diff.summary,
+          before: diff.before,
+          after: diff.after,
+          metadata: changeReason?.trim() ? { motivo: changeReason.trim() } : null,
+        });
+      }
     }
 
     if ((notifyEmployee || (prevShift && prevShift.status === 'published')) && updated.status === 'published') {
@@ -1625,20 +1852,67 @@ function AppContent() {
   };
 
   const handleDeleteShift = async (shiftId: string) => {
+    if (isRhUser) {
+      showToast('Acesso Restrito', 'O perfil RH atua em modo consulta e auditoria. A exclusão de escalas é exclusiva do Gestor.', 'error');
+      return;
+    }
+    const deletedShift = shifts.find(s => s.id === shiftId);
     setShifts(prev => prev.filter(s => s.id !== shiftId));
     try {
       await deleteShiftSupabase(shiftId);
     } catch (err) {
       console.warn('Erro ao excluir no Supabase:', err);
     }
+    if (deletedShift) {
+      const targetEmp = employees.find(e => e.id === deletedShift.employeeId);
+      void logAuditEvent({
+        actor: activeEmployee,
+        module: 'escalas',
+        action: 'excluir',
+        entityName: 'turno',
+        entityId: shiftId,
+        targetName: targetEmp?.name || 'Colaborador',
+        summary: `Excluiu turno de ${targetEmp?.name || 'colaborador'} em ${deletedShift.date} (${deletedShift.startTime} às ${deletedShift.endTime} — ${deletedShift.title || 'Turno'}).`,
+        before: {
+          colaborador: targetEmp?.name || deletedShift.employeeId,
+          data: deletedShift.date,
+          inicio: deletedShift.startTime,
+          fim: deletedShift.endTime,
+          titulo: deletedShift.title || null,
+          local: deletedShift.workplace || null,
+          presenca: deletedShift.attendanceStatus,
+        },
+      });
+    }
   };
 
-  const handleDeleteShiftsBulk = async (shiftIdsToDelete: string[]) => {
+  const handleDeleteShiftsBulk = async (shiftIdsToDelete: string[], options?: { skipAudit?: boolean }) => {
+    if (isRhUser) {
+      showToast('Acesso Restrito', 'O perfil RH atua em modo consulta e auditoria. A exclusão de escalas é exclusiva do Gestor.', 'error');
+      return;
+    }
+    const targetShifts = shifts.filter(s => shiftIdsToDelete.includes(s.id));
     setShifts(prev => prev.filter(s => !shiftIdsToDelete.includes(s.id)));
     try {
       await deleteBulkShiftsSupabase(shiftIdsToDelete);
     } catch (err) {
       console.warn('Erro ao excluir lote no Supabase:', err);
+    }
+    if (!options?.skipAudit && targetShifts.length > 0) {
+      const bulkAudit = buildBulkShiftsSummary({
+        operation: 'excluir',
+        shifts: targetShifts,
+        employeesList: employees,
+      });
+      void logAuditEvent({
+        actor: activeEmployee,
+        module: 'escalas',
+        action: 'excluir',
+        entityName: 'lote_turnos',
+        targetName: bulkAudit.targetName,
+        summary: bulkAudit.summary,
+        metadata: bulkAudit.metadata,
+      });
     }
     showToast(
       'Escalas Excluídas',
@@ -1723,6 +1997,10 @@ function AppContent() {
   };
 
   const handleApproveRequest = async (id: string, customFeedback?: string, shiftIdsToRemove?: string[]) => {
+    if (isRhUser) {
+      showToast('Acesso Restrito', 'O perfil RH atua em modo consulta e auditoria. Esta homologação é exclusiva do Gestor.', 'error');
+      return;
+    }
     const feedback = customFeedback || 'Aprovado pelo gestor';
     const target = requests.find(r => r.id === id);
     if (!target) return;
@@ -1740,7 +2018,7 @@ function AppContent() {
     await updateSolicitacaoStatusSupabase(id, 'approved', feedback);
 
     if (shiftIdsToRemove && shiftIdsToRemove.length > 0) {
-      await handleDeleteShiftsBulk(shiftIdsToRemove);
+      await handleDeleteShiftsBulk(shiftIdsToRemove, { skipAudit: true });
     }
 
     // Se for troca de turno com colega substituto definido
@@ -1790,6 +2068,22 @@ function AppContent() {
         });
       }
 
+      void logAuditEvent({
+        actor: activeEmployee,
+        module: 'aprovacoes',
+        action: 'aprovar',
+        entityName: 'solicitacao',
+        entityId: id,
+        targetName: target.employeeName || 'Colaborador',
+        summary: `Aprovou troca de turno de ${target.employeeName || 'colaborador'} com ${target.targetEmployeeName || 'colega'} em ${target.date}. Parecer: "${feedback}".`,
+        metadata: {
+          tipo: 'Troca de Turno',
+          data: target.date,
+          colegaSubstituto: target.targetEmployeeName || target.targetEmployeeId,
+          parecer: feedback,
+        },
+      });
+
       showToast('Troca Homologada', `A escala do dia ${target.date} foi transferida para ${target.targetEmployeeName || 'o colega'} e ambos foram notificados.`, 'success');
       return;
     }
@@ -1818,6 +2112,22 @@ function AppContent() {
       }
     }
 
+    void logAuditEvent({
+      actor: activeEmployee,
+      module: 'aprovacoes',
+      action: 'aprovar',
+      entityName: 'solicitacao',
+      entityId: id,
+      targetName: target.employeeName || 'Colaborador',
+      summary: `Aprovou solicitação de ${timeOffMeta.label} (${periodText}) de ${target.employeeName || 'colaborador'}${debitedTimeBankMsg}. Parecer: "${feedback}".`,
+      metadata: {
+        tipo: timeOffMeta.label,
+        periodo: periodText,
+        parecer: feedback,
+        ...(shiftIdsToRemove && shiftIdsToRemove.length > 0 ? { turnosRemovidos: shiftIdsToRemove.length } : {}),
+      },
+    });
+
     if (target?.employeeId) {
       await createNotificationSupabase({
         targetEmployeeId: target.employeeId,
@@ -1836,10 +2146,28 @@ function AppContent() {
   };
 
   const handleRejectRequest = async (id: string, customFeedback?: string) => {
+    if (isRhUser) {
+      showToast('Acesso Restrito', 'O perfil RH atua em modo consulta e auditoria. Esta homologação é exclusiva do Gestor.', 'error');
+      return;
+    }
     const feedback = customFeedback || 'Recusado pelo gestor';
     const target = requests.find(r => r.id === id);
     setRequests(prev => prev.map(r => r.id === id ? { ...r, status: 'rejected', managerNotes: feedback } : r));
     await updateSolicitacaoStatusSupabase(id, 'rejected', feedback);
+    if (target) {
+      const label = target.type === 'swap' ? 'troca de turno' : getTimeOffTypeMeta(target.timeOffType).label;
+      const periodText = target.type === 'swap' ? target.date : formatTimeOffPeriodBR(target.date, target.endDate);
+      void logAuditEvent({
+        actor: activeEmployee,
+        module: 'aprovacoes',
+        action: 'recusar',
+        entityName: 'solicitacao',
+        entityId: id,
+        targetName: target.employeeName || 'Colaborador',
+        summary: `Recusou solicitação de ${label} (${periodText}) de ${target.employeeName || 'colaborador'}. Motivo: "${feedback}".`,
+        metadata: { tipo: label, periodo: periodText, parecer: feedback },
+      });
+    }
     if (target?.employeeId) {
       const label = target.type === 'swap' ? 'troca de turno' : getTimeOffTypeMeta(target.timeOffType).label;
       const periodText = target.type === 'swap' ? target.date : formatTimeOffPeriodBR(target.date, target.endDate);
@@ -1857,6 +2185,10 @@ function AppContent() {
     payload: Partial<TimeOffRequest>,
     shiftIdsToRemove: string[] = []
   ) => {
+    if (isRhUser) {
+      showToast('Acesso Restrito', 'O perfil RH atua em modo consulta e auditoria. O lançamento de folgas/afastamentos é exclusivo do Gestor.', 'error');
+      return;
+    }
     const targetEmp = employees.find(e => e.id === payload.employeeId);
     const category = resolveTimeOffCategory(payload.timeOffType);
     const conflictingShiftsForDebit =
@@ -1902,7 +2234,7 @@ function AppContent() {
     }
 
     if (shiftIdsToRemove.length > 0) {
-      await handleDeleteShiftsBulk(shiftIdsToRemove);
+      await handleDeleteShiftsBulk(shiftIdsToRemove, { skipAudit: true });
     }
 
     let debitedTimeBankMsg = '';
@@ -1924,6 +2256,22 @@ function AppContent() {
         debitedTimeBankMsg = ` (-${formatMinutesToHoursString(debitMin)} debitadas do Banco de Horas)`;
       }
     }
+
+    void logAuditEvent({
+      actor: activeEmployee,
+      module: 'aprovacoes',
+      action: 'lancar',
+      entityName: 'solicitacao',
+      entityId: effectiveReq.id,
+      targetName: targetEmp?.name || payload.employeeName || 'Colaborador',
+      summary: `Lançou ${meta.label} (${periodText}, ${effectiveReq.daysCount} dia(s)) para ${targetEmp?.name || payload.employeeName || 'colaborador'}${debitedTimeBankMsg}.`,
+      after: {
+        tipo: meta.label,
+        periodo: periodText,
+        daysCount: effectiveReq.daysCount,
+        ...(shiftIdsToRemove.length > 0 ? { turnosRemovidos: shiftIdsToRemove.length } : {}),
+      },
+    });
 
     if (targetEmp?.id) {
       await createNotificationSupabase({
@@ -1948,6 +2296,10 @@ function AppContent() {
     updates: Partial<TimeOffRequest>,
     shiftIdsToRemove: string[] = []
   ) => {
+    if (isRhUser) {
+      showToast('Acesso Restrito', 'O perfil RH atua em modo consulta e auditoria. O ajuste de períodos é exclusivo do Gestor.', 'error');
+      return;
+    }
     const existing = requests.find(r => r.id === id);
     const nextStart = updates.date || existing?.date || getTodayDateString();
     const nextEnd = updates.endDate || existing?.endDate || nextStart;
@@ -1965,11 +2317,30 @@ function AppContent() {
     await updateSolicitacaoSupabase(id, mergedUpdates);
 
     if (shiftIdsToRemove.length > 0) {
-      await handleDeleteShiftsBulk(shiftIdsToRemove);
+      await handleDeleteShiftsBulk(shiftIdsToRemove, { skipAudit: true });
     }
 
     const meta = getTimeOffTypeMeta(nextCategory);
     const periodText = formatTimeOffPeriodBR(nextStart, nextEnd);
+    void logAuditEvent({
+      actor: activeEmployee,
+      module: 'aprovacoes',
+      action: 'editar',
+      entityName: 'solicitacao',
+      entityId: id,
+      targetName: existing?.employeeName || 'Colaborador',
+      summary: `Atualizou período de ${meta.label} de ${existing?.employeeName || 'colaborador'} para ${periodText}.`,
+      before: existing
+        ? { data: existing.date, endDate: existing.endDate || null, timeOffType: existing.timeOffType || null }
+        : null,
+      after: {
+        data: nextStart,
+        endDate: nextEnd,
+        timeOffType: nextCategory || null,
+        daysCount: nextDays,
+        ...(shiftIdsToRemove.length > 0 ? { turnosRemovidos: shiftIdsToRemove.length } : {}),
+      },
+    });
     if (existing?.employeeId) {
       await createNotificationSupabase({
         targetEmployeeId: existing.employeeId,
@@ -1994,6 +2365,10 @@ function AppContent() {
     silentToast: boolean = false,
     overtimeDestination?: OvertimeDestination
   ) => {
+    if (isRhUser) {
+      showToast('Acesso Restrito', 'O perfil RH atua em modo consulta e auditoria. Esta homologação é exclusiva do Gestor.', 'error');
+      return;
+    }
     const feedback = customFeedback || 'Homologado pelo RH';
     const target = justifications.find(j => j.id === id);
     setJustifications(prev => prev.map(j => j.id === id ? { ...j, status: 'approved', managerNotes: feedback } : j));
@@ -2080,6 +2455,28 @@ function AppContent() {
     }
 
     if (target?.employeeId) {
+      const justificationLabel = isOvertimeTarget
+        ? 'hora extra'
+        : isForgetfulnessTarget
+          ? 'esquecimento de ponto'
+          : isTimeDeviationTarget
+            ? 'justificativa de horário'
+            : 'atestado/ausência';
+      void logAuditEvent({
+        actor: activeEmployee,
+        module: 'aprovacoes',
+        action: 'aprovar',
+        entityName: 'justificativa',
+        entityId: id,
+        targetName: target.employeeName || 'Colaborador',
+        summary: `Aprovou ${justificationLabel} de ${target.employeeName || 'colaborador'} (${target.date})${resolvedOvertimeDest ? ` com destino ${formatOvertimeDestinationLabel(resolvedOvertimeDest)}` : ''}. Parecer: "${feedback}".`,
+        metadata: {
+          tipo: justificationLabel,
+          data: target.date,
+          parecer: feedback,
+          ...(resolvedOvertimeDest ? { destinoHe: formatOvertimeDestinationLabel(resolvedOvertimeDest) } : {}),
+        },
+      });
       await createNotificationSupabase({
         targetEmployeeId: target.employeeId,
         title: isOvertimeTarget
@@ -2113,6 +2510,10 @@ function AppContent() {
     destination: OvertimeDestination,
     customFeedback?: string
   ) => {
+    if (isRhUser) {
+      showToast('Acesso Restrito', 'O perfil RH atua em modo consulta e auditoria. A homologação de hora extra é exclusiva do Gestor.', 'error');
+      return;
+    }
     const targetShift = shifts.find(s => s.id === shiftId);
     if (!targetShift) return;
 
@@ -2151,6 +2552,21 @@ function AppContent() {
     }
 
     const destLabel = formatOvertimeDestinationLabel(destination);
+    void logAuditEvent({
+      actor: activeEmployee,
+      module: 'banco_horas',
+      action: 'aprovar',
+      entityName: 'hora_extra',
+      entityId: shiftId,
+      targetName: targetEmp?.name || 'Colaborador',
+      summary: `Homologou hora extra de ${targetEmp?.name || 'colaborador'} em ${formatDateBR(targetShift.date)} (+${classified.overtimeMinutes} min) para ${destLabel}.`,
+      metadata: {
+        data: targetShift.date,
+        minutos: classified.overtimeMinutes,
+        destinoHe: destLabel,
+        ...(customFeedback ? { parecer: customFeedback } : {}),
+      },
+    });
     await createNotificationSupabase({
       targetEmployeeId: targetShift.employeeId,
       title: 'Hora Extra Homologada',
@@ -2160,6 +2576,10 @@ function AppContent() {
   };
 
   const handleRejectJustification = async (id: string, customFeedback?: string, silentToast: boolean = false) => {
+    if (isRhUser) {
+      showToast('Acesso Restrito', 'O perfil RH atua em modo consulta e auditoria. Esta homologação é exclusiva do Gestor.', 'error');
+      return;
+    }
     const feedback = customFeedback || 'Não homologado';
     const target = justifications.find(j => j.id === id);
     setJustifications(prev => prev.map(j => j.id === id ? { ...j, status: 'rejected', managerNotes: feedback } : j));
@@ -2238,6 +2658,23 @@ function AppContent() {
     }
 
     if (target?.employeeId) {
+      const justificationLabel = isOvertimeTarget
+        ? 'hora extra'
+        : isForgetfulnessTarget
+          ? 'esquecimento de ponto'
+          : isTimeDeviationTarget
+            ? 'justificativa de horário'
+            : 'atestado/ausência';
+      void logAuditEvent({
+        actor: activeEmployee,
+        module: 'aprovacoes',
+        action: 'recusar',
+        entityName: 'justificativa',
+        entityId: id,
+        targetName: target.employeeName || 'Colaborador',
+        summary: `Recusou ${justificationLabel} de ${target.employeeName || 'colaborador'} (${target.date}). Motivo: "${feedback}".`,
+        metadata: { tipo: justificationLabel, data: target.date, parecer: feedback },
+      });
       await createNotificationSupabase({
         targetEmployeeId: target.employeeId,
         title: isTimeDeviationTarget ? 'Justificativa Recusada' : 'Atestado Recusado',
@@ -2261,6 +2698,10 @@ function AppContent() {
     kind: 'delay' | 'early_leave',
     customFeedback?: string
   ) => {
+    if (isRhUser) {
+      showToast('Acesso Restrito', 'O perfil RH atua em modo consulta e auditoria. O débito no Banco de Horas é exclusivo do Gestor.', 'error');
+      return;
+    }
     const targetShift = shifts.find(s => s.id === shiftId);
     if (!targetShift) return;
 
@@ -2301,6 +2742,21 @@ function AppContent() {
         createdById: activeEmployee?.id,
       });
       appendTimeBankMovement(savedMov);
+      void logAuditEvent({
+        actor: activeEmployee,
+        module: 'banco_horas',
+        action: 'lancar',
+        entityName: 'banco_horas',
+        entityId: savedMov?.id || shiftId,
+        targetName: targetEmp?.name || 'Colaborador',
+        summary: `Confirmou débito no Banco de Horas de ${targetEmp?.name || 'colaborador'} (-${debitMin} min) referente a ${kind === 'early_leave' ? 'saída antecipada' : 'atraso'} em ${formatDateBR(targetShift.date)}.`,
+        metadata: {
+          movimento: kind === 'early_leave' ? 'debito_saida_antecipada' : 'debito_atraso',
+          minutos: -debitMin,
+          dataReferencia: refIso,
+          ...(customFeedback ? { motivo: customFeedback } : {}),
+        },
+      });
     }
   };
 
@@ -2312,6 +2768,10 @@ function AppContent() {
     reason: string;
     destination?: OvertimeDestination;
   }) => {
+    if (isRhUser) {
+      showToast('Acesso Restrito', 'O perfil RH atua em modo consulta no Banco de Horas. Ajustes manuais e baixas são exclusivos do Gestor.', 'error');
+      return;
+    }
     const targetEmp = employees.find(e => e.id === payload.employeeId);
     const refIso = normalizeDateToISO(payload.referenceDate) || getTodayDateString();
     const expiryMonths = Math.max(1, Math.min(12, Number(targetEmp?.timeBankExpiryMonths) || DEFAULT_TIME_BANK_EXPIRY_MONTHS));
@@ -2329,6 +2789,23 @@ function AppContent() {
       createdById: activeEmployee?.id,
     });
     appendTimeBankMovement(saved);
+
+    const signedStrAudit = `${payload.minutes >= 0 ? '+' : '-'}${formatMinutesToHoursString(Math.abs(payload.minutes))}`;
+    void logAuditEvent({
+      actor: activeEmployee,
+      module: 'banco_horas',
+      action: 'lancar',
+      entityName: 'banco_horas',
+      entityId: saved?.id || payload.employeeId,
+      targetName: targetEmp?.name || 'Colaborador',
+      summary: `Lançou ${payload.type === 'pagamento_folha' ? 'baixa para folha' : 'movimento manual'} (${signedStrAudit}) no Banco de Horas de ${targetEmp?.name || 'colaborador'} em ${formatDateBR(refIso)}. Motivo: "${payload.reason}".`,
+      metadata: {
+        movimento: payload.type,
+        minutos: Math.trunc(payload.minutes),
+        dataReferencia: refIso,
+        motivo: payload.reason,
+      },
+    });
 
     if (targetEmp?.id) {
       const signedStr = `${payload.minutes >= 0 ? '+' : '-'}${formatMinutesToHoursString(Math.abs(payload.minutes))}`;
@@ -2358,6 +2835,21 @@ function AppContent() {
     const target = pjReports.find(p => p.id === id);
     setPjReports(prev => prev.map(p => p.id === id ? { ...p, status: 'approved', managerFeedback: feedback } : p));
     await updatePjReportStatusSupabase(id, 'approved', feedback);
+    const targetEmpPj = employees.find(e => e.id === target?.employeeId);
+    void logAuditEvent({
+      actor: activeEmployee,
+      module: 'pj',
+      action: 'aprovar',
+      entityName: 'relatorio_pj',
+      entityId: id,
+      targetName: targetEmpPj?.name || target?.employeeName || 'Prestador PJ',
+      summary: `Homologou relatório PJ de ${targetEmpPj?.name || target?.employeeName || 'prestador PJ'} (período "${target?.period || '—'}", ${target?.hoursWorked ?? 0}h).`,
+      metadata: {
+        periodo: target?.period || null,
+        horas: target?.hoursWorked ?? 0,
+        parecer: feedback,
+      },
+    });
     if (target?.employeeId) {
       await createNotificationSupabase({
         targetEmployeeId: target.employeeId,
@@ -2380,6 +2872,21 @@ function AppContent() {
     const target = pjReports.find(p => p.id === id);
     setPjReports(prev => prev.map(p => p.id === id ? { ...p, status: 'rejected', managerFeedback: feedback } : p));
     await updatePjReportStatusSupabase(id, 'rejected', feedback);
+    const targetEmpPj = employees.find(e => e.id === target?.employeeId);
+    void logAuditEvent({
+      actor: activeEmployee,
+      module: 'pj',
+      action: 'recusar',
+      entityName: 'relatorio_pj',
+      entityId: id,
+      targetName: targetEmpPj?.name || target?.employeeName || 'Prestador PJ',
+      summary: `Solicitou ajustes no relatório PJ de ${targetEmpPj?.name || target?.employeeName || 'prestador PJ'} (período "${target?.period || '—'}"). Motivo: "${feedback}".`,
+      metadata: {
+        periodo: target?.period || null,
+        horas: target?.hoursWorked ?? 0,
+        parecer: feedback,
+      },
+    });
     if (target?.employeeId) {
       await createNotificationSupabase({
         targetEmployeeId: target.employeeId,
@@ -2472,6 +2979,27 @@ function AppContent() {
       // Salva diretamente na tabela TAB_Colaborador do Supabase e vincula ao gestor ativo (M:N)
       const saved = await createColaboradorSupabase(newEmp, activeEmployee?.id);
       setEmployees(prev => [...prev, saved]);
+      void logAuditEvent({
+        actor: activeEmployee,
+        module: 'equipe',
+        action: 'criar',
+        entityName: 'colaborador',
+        entityId: saved.id,
+        targetName: saved.name,
+        summary: `Cadastrou ${saved.name} (${saved.role} • ${saved.department} • ${saved.contractType || 'CLT'}).`,
+        after: {
+          cargo: saved.role,
+          departamento: saved.department,
+          contrato: saved.contractType || 'CLT',
+          perfil: saved.roleType || 'colaborador',
+          ...(saved.contractType === 'PJ'
+            ? {
+                valorHoraPj: saved.hourlyRate ?? null,
+                cotaMensalPj: saved.monthlyHoursQuota ?? null,
+              }
+            : {}),
+        },
+      });
     } catch (err: any) {
       console.warn('Erro ao salvar colaborador:', err);
       // Se for erro de duplicidade de e-mail, NÃO salva localmente e propaga o erro!
@@ -2561,6 +3089,16 @@ function AppContent() {
     );
   }
 
+  const managedTeamMemberCount = (() => {
+    const directCount = employees.filter(
+      (e) => e.id !== activeEmployee?.id && (e.managerIds || []).includes(activeEmployee?.id)
+    ).length;
+    if (directCount === 0 && canEditManagerTeamBranding(activeEmployee)) {
+      return Math.max(0, employees.length - 1);
+    }
+    return directCount;
+  })();
+
   return (
     <div className={`min-h-screen flex flex-col font-sans transition-colors duration-200 selection:bg-[#BBF7D0] selection:text-[#166534] ${
       isManagerLight ? 'bg-[#f8fafc] text-slate-900' : 'bg-[#0B0B0E] text-slate-100'
@@ -2574,26 +3112,40 @@ function AppContent() {
         <button
           type="button"
           onClick={handleNavigateHome}
-          className="flex items-center gap-3 cursor-pointer hover:opacity-80 active:scale-95 transition-all text-left bg-transparent border-0 p-0 focus:outline-none"
-          title="Ir para o Painel Inicial"
-          aria-label="Ir para o Painel Inicial"
+          className="flex items-center gap-2.5 sm:gap-3 min-w-0 cursor-pointer hover:opacity-80 active:scale-95 transition-all text-left bg-transparent border-0 p-0 focus:outline-none"
+          title={customHeaderBrandName ? `Pontual — ${customHeaderBrandName} (Ir para o Painel Inicial)` : 'Ir para o Painel Inicial'}
+          aria-label={customHeaderBrandName ? `Pontual ${customHeaderBrandName} — Ir para o Painel Inicial` : 'Ir para o Painel Inicial'}
         >
           {!headerLogoError ? (
             <img
               src={!isDark ? logoWideDark : logoWideLight}
               alt="Pontual"
-              className="h-6 sm:h-7 w-auto object-contain select-none"
+              className="h-6 sm:h-7 w-auto object-contain select-none shrink-0"
               onError={() => setHeaderLogoError(true)}
             />
           ) : (
-            <span className={`${!isDark ? 'text-slate-900' : 'text-white'} font-extrabold text-sm tracking-tight`}>
+            <span className={`${!isDark ? 'text-slate-900' : 'text-white'} font-extrabold text-sm tracking-tight shrink-0`}>
               Pontual
             </span>
+          )}
+          {customHeaderBrandName && (
+            <>
+              <span
+                aria-hidden="true"
+                className={`h-5 sm:h-6 w-px shrink-0 ${!isDark ? 'bg-slate-300' : 'bg-white/20'}`}
+              />
+              <span
+                className={`font-extrabold text-sm sm:text-base tracking-tight truncate max-w-[140px] sm:max-w-[260px] md:max-w-[380px] ${!isDark ? 'text-slate-900' : 'text-white'}`}
+                title={customHeaderBrandName}
+              >
+                {customHeaderBrandName}
+              </span>
+            </>
           )}
         </button>
 
         {/* Right: Perfil (mobile) + Tema + Sair (desktop) */}
-        <div className="flex items-center gap-2 sm:gap-2.5 ml-auto">
+        <div className="flex items-center gap-2 sm:gap-2.5 ml-auto shrink-0">
           {/* Foto de Perfil — Apenas no Mobile (no desktop já fica na barra lateral) */}
           <button
             type="button"
@@ -2670,6 +3222,7 @@ function AppContent() {
             onDeleteShiftsBulk={handleDeleteShiftsBulk}
             onAddEmployee={handleAddEmployee}
             onUpdateEmployee={handleUpdateEmployee}
+            onUpdateEmployeesBatch={handleUpdateEmployeesBatch}
             onDeactivateEmployee={handleDeactivateEmployee}
             onOpenRequests={() => setIsManagerRequestsModalOpen(true)}
             onOpenChat={() => setIsChatModalOpen(true)}
@@ -3624,6 +4177,8 @@ function AppContent() {
             currentUser={activeEmployee}
             initialConfig={companyBranding}
             brandingSource={brandingSource}
+            managerTeamBranding={managerTeamBranding}
+            managedTeamMemberCount={managedTeamMemberCount}
             teamBranding={teamBranding}
             teamMemberCount={employees.length}
             onPreviewConfig={(previewCfg) => {
@@ -3641,19 +4196,52 @@ function AppContent() {
                 rimVariant: warning ? 'default' : 'success',
               });
             }}
+            onSavedManagerTeamConfig={(savedManagerTeamCfg, options) => {
+              setManagerTeamBranding(savedManagerTeamCfg);
+              setCompanyBranding(savedManagerTeamCfg);
+              setBrandingSource('manager_team');
+              setBranding(toBrandRuntimeState(savedManagerTeamCfg));
+              showPolishedToast({
+                title: 'Tema aplicado para a sua equipe!',
+                description:
+                  options.warning ||
+                  (options.overwriteOverrides
+                    ? 'O novo tema virou padrão da sua equipe e substituiu os temas individuais dos seus liderados.'
+                    : 'Definido como padrão apenas para os colaboradores vinculados a você. Outros setores e personalizações individuais foram preservados.'),
+                rimVariant: options.warning ? 'default' : 'success',
+              });
+            }}
             onSavedTeamConfig={(savedTeamCfg, options) => {
               setTeamBranding(savedTeamCfg);
               setCompanyBranding(savedTeamCfg);
               setBrandingSource('company');
               setBranding(toBrandRuntimeState(savedTeamCfg));
               showPolishedToast({
-                title: 'Tema aplicado para toda a equipe!',
+                title: 'Tema aplicado para toda a empresa!',
                 description:
                   options.warning ||
                   (options.overwriteOverrides
-                    ? 'O novo tema substituiu o padrão da empresa e os temas individuais anteriores.'
-                    : 'Definido como padrão da sua empresa. Quem já personalizou individualmente mantém o próprio tema e qualquer pessoa pode trocar quando quiser.'),
+                    ? 'O novo tema substituiu o padrão da empresa, temas de equipes e temas individuais anteriores.'
+                    : 'Definido como padrão da sua empresa. Equipes e perfis que já personalizaram mantêm seus próprios temas e qualquer pessoa pode trocar quando quiser.'),
                 rimVariant: options.warning ? 'default' : 'success',
+              });
+            }}
+            onUseManagerTeamConfig={async () => {
+              const userId = activeEmployee?.id || 'default';
+              await resetCompanyBrandingSupabase(userId);
+              const effective = resolveEffectiveBranding({
+                individual: null,
+                managerTeam: managerTeamBranding,
+                company: teamBranding,
+                userId,
+              });
+              setCompanyBranding(effective.config);
+              setBrandingSource(effective.source);
+              setBranding(toBrandRuntimeState(effective.config));
+              showPolishedToast({
+                title: 'Tema da equipe aplicado',
+                description: 'Seu perfil voltou a usar a identidade visual definida pelo gestor da sua equipe.',
+                rimVariant: 'success',
               });
             }}
             onUseTeamConfig={async () => {
@@ -3661,6 +4249,7 @@ function AppContent() {
               await resetCompanyBrandingSupabase(userId);
               const effective = resolveEffectiveBranding({
                 individual: null,
+                managerTeam: managerTeamBranding,
                 company: teamBranding,
                 userId,
               });
@@ -3670,6 +4259,29 @@ function AppContent() {
               showPolishedToast({
                 title: 'Tema da empresa aplicado',
                 description: 'Seu perfil voltou a usar a identidade visual definida pelo RH.',
+                rimVariant: 'success',
+              });
+            }}
+            onResetManagerTeamConfig={async () => {
+              const userId = activeEmployee?.id || 'default';
+              await resetManagerTeamBrandingSupabase(activeEmployee?.id);
+              setManagerTeamBranding(null);
+              if (brandingSource === 'manager_team') {
+                const effective = resolveEffectiveBranding({
+                  individual: null,
+                  managerTeam: null,
+                  company: teamBranding,
+                  userId,
+                });
+                setCompanyBranding(effective.config);
+                setBrandingSource(effective.source);
+                setBranding(toBrandRuntimeState(effective.config));
+              }
+              showPolishedToast({
+                title: 'Tema da equipe removido',
+                description: teamBranding
+                  ? 'Sua equipe voltou a herdar o tema padrão da empresa (definido pelo RH).'
+                  : 'Sua equipe voltou ao padrão original da Pontual.',
                 rimVariant: 'success',
               });
             }}
@@ -3691,8 +4303,8 @@ function AppContent() {
             }}
             onResetConfig={async () => {
               const userId = activeEmployee?.id || 'default';
-              if (teamBranding) {
-                // Salva o padrão Pontual como escolha individual para não reverter ao tema da empresa
+              if (managerTeamBranding || teamBranding) {
+                // Salva o padrão Pontual como escolha individual para não reverter ao tema da equipe ou da empresa
                 const defaultIndividual = sanitizeBrandingConfig(DEFAULT_PONTUAL_BRANDING, userId);
                 await saveCompanyBrandingSupabase({
                   companyId: userId,
@@ -3710,7 +4322,7 @@ function AppContent() {
               }
               showPolishedToast({
                 title: 'Tema padrão da Pontual restaurado com sucesso',
-                description: 'Cores, ícone e tipografia voltaram ao padrão original no seu perfil.',
+                description: 'Nome, cores, ícone e tipografia voltaram ao padrão original no seu perfil.',
                 rimVariant: 'success',
               });
             }}

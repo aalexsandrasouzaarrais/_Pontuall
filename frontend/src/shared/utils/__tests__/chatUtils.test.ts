@@ -18,13 +18,17 @@ vi.mock('@/shared/services/webPushService', () => ({
 }));
 
 import {
+  PUBLIC_CHANNEL_MEMBER_TOKEN,
   buildChatPushNotification,
+  canUserAccessGroupChannel,
   getScopedChatChannel,
   getScopedDirectChannel,
   getDisplayChatChannel,
   getChatLastReadStorageKey,
+  isPublicCompanyChannel,
   isSystemControlMessage,
   isMessageRelevantForUser,
+  normalizeChannelMembers,
   parseChatFormattedLines,
   sendChatMessageToSupabase,
 } from '@/shared/utils/chatUtils';
@@ -397,5 +401,130 @@ describe('Fase C — Chat Multi-Tenant Isolation & Helpers', () => {
       },
       { type: 'text', value: '.' },
     ]);
+  });
+
+  describe('Privacidade Fail-Closed de Grupos (RH & Membros Explícitos)', () => {
+    it('normaliza listas de membros em array, JSON string ou nulo', () => {
+      expect(normalizeChannelMembers([' user-1 ', 'user-2', 'user-1', ''])).toEqual([
+        'user-1',
+        'user-2',
+      ]);
+      expect(normalizeChannelMembers('["u1","u2","u1"]')).toEqual(['u1', 'u2']);
+      expect(normalizeChannelMembers([])).toEqual([]);
+      expect(normalizeChannelMembers(null)).toBeUndefined();
+      expect(normalizeChannelMembers(undefined)).toBeUndefined();
+      expect(normalizeChannelMembers('invalido')).toBeUndefined();
+    });
+
+    it('identifica corretamente canais públicos vs. grupos restritos', () => {
+      expect(
+        isPublicCompanyChannel({ id: 'grupo_treino_abc', members: [PUBLIC_CHANNEL_MEMBER_TOKEN] })
+      ).toBe(true);
+      expect(isPublicCompanyChannel({ id: 'grupo_123', visibility: 'public' })).toBe(true);
+      // Compatibilidade controlada apenas para o canal legado #Treinamentos Ao Vivo
+      expect(isPublicCompanyChannel({ id: 'grupo_treinamentos', members: undefined })).toBe(true);
+      // Qualquer outro grupo sem members NÃO é público (Fail-Closed)
+      expect(isPublicCompanyChannel({ id: 'grupo_123', members: undefined })).toBe(false);
+      expect(isPublicCompanyChannel({ id: 'grupo_treino_abc', members: [] })).toBe(false);
+      expect(isPublicCompanyChannel({ id: 'grupo_treino_abc', members: ['u1', 'u2'] })).toBe(false);
+    });
+
+    it('aplica Fail-Closed no acesso a grupos para RH e colaboradores não incluídos', () => {
+      const rhId = 'rh-1';
+      const gestorId = 'gestor-1';
+      const colabId = 'colab-1';
+
+      // Canal público: RH e colaboradores acessam
+      expect(
+        canUserAccessGroupChannel(
+          { id: 'grupo_treinamentos', members: [PUBLIC_CHANNEL_MEMBER_TOKEN] },
+          rhId
+        )
+      ).toBe(true);
+      expect(
+        canUserAccessGroupChannel(
+          { id: 'grupo_treinamentos', members: [PUBLIC_CHANNEL_MEMBER_TOKEN] },
+          colabId
+        )
+      ).toBe(true);
+
+      // Grupo restrito: apenas membros explicitamente incluídos
+      const restricted = { id: 'grupo_treino_xyz', members: [gestorId, colabId] };
+      expect(canUserAccessGroupChannel(restricted, gestorId)).toBe(true);
+      expect(canUserAccessGroupChannel(restricted, colabId)).toBe(true);
+      expect(canUserAccessGroupChannel(restricted, rhId)).toBe(false);
+
+      // Grupo sem members (null/undefined/vazio): bloqueado para todos (inclusive RH)
+      expect(canUserAccessGroupChannel({ id: 'grupo_privado', members: null }, rhId)).toBe(false);
+      expect(canUserAccessGroupChannel({ id: 'grupo_privado', members: [] }, rhId)).toBe(false);
+      expect(canUserAccessGroupChannel({ id: 'grupo_privado' }, gestorId)).toBe(false);
+
+      // Canais legados descontinuados sempre bloqueados
+      expect(canUserAccessGroupChannel({ id: 'geral', members: [PUBLIC_CHANNEL_MEMBER_TOKEN] }, rhId)).toBe(false);
+      expect(canUserAccessGroupChannel({ id: 'escalas', members: [rhId] }, rhId)).toBe(false);
+      expect(canUserAccessGroupChannel({ id: 'gestao', members: [rhId] }, rhId)).toBe(false);
+    });
+
+    it('não vaza badge de mensagens não lidas em grupos privados fora de allowedGroupIds', () => {
+      const rhId = 'rh-1';
+      const companyId = 'acme';
+      const allowedOnlyPublic = new Set(['grupo_treinamentos', 'cmp_acme__grupo_treinamentos']);
+
+      // Mensagem em grupo privado onde RH não foi incluído -> false
+      expect(
+        isMessageRelevantForUser(
+          {
+            channel: 'cmp_acme__grupo_privado_99',
+            sender_id: 'gestor-1',
+            text: 'Assunto restrito',
+          },
+          rhId,
+          companyId,
+          allowedOnlyPublic
+        )
+      ).toBe(false);
+
+      // Sem allowedGroupIds nem localStorage -> grupo privado desconhecido é false (Fail-Closed)
+      expect(
+        isMessageRelevantForUser(
+          {
+            channel: 'cmp_acme__grupo_privado_99',
+            sender_id: 'gestor-1',
+            text: 'Assunto restrito sem cache',
+          },
+          rhId,
+          companyId
+        )
+      ).toBe(false);
+
+      // Canal público legado -> true para RH
+      expect(
+        isMessageRelevantForUser(
+          {
+            channel: 'cmp_acme__grupo_treinamentos',
+            sender_id: 'gestor-1',
+            text: 'Nova turma aberta!',
+          },
+          rhId,
+          companyId,
+          allowedOnlyPublic
+        )
+      ).toBe(true);
+
+      // Quando o grupo privado está em allowedGroupIds -> true
+      const allowedWithPrivate = new Set(['grupo_privado_99', 'cmp_acme__grupo_privado_99']);
+      expect(
+        isMessageRelevantForUser(
+          {
+            channel: 'cmp_acme__grupo_privado_99',
+            sender_id: 'gestor-1',
+            text: 'Você foi adicionado!',
+          },
+          rhId,
+          companyId,
+          allowedWithPrivate
+        )
+      ).toBe(true);
+    });
   });
 });

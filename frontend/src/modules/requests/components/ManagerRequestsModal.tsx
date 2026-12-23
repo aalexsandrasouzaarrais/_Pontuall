@@ -149,36 +149,48 @@ export const ManagerRequestsModal: React.FC<ManagerRequestsModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0 flex-wrap justify-end">
-                      <button
-                        onClick={() => onRejectRequest(req.id)}
-                        className="px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 transition-colors cursor-pointer"
-                      >
-                        Recusar
-                      </button>
-                      {conflictingShifts.length > 0 ? (
-                        <button
-                          onClick={() =>
-                            onApproveRequest(
-                              req.id,
-                              undefined,
-                              conflictingShifts.map((s) => s.id)
-                            )
-                          }
-                          className="px-3 py-1 rounded-lg text-xs font-bold bg-[#E2F952] hover:bg-[#D4F639] text-black font-black transition-colors cursor-pointer"
-                          title="Aprovar folga e remover os turnos escalados neste período"
+                    {isRh ? (
+                      <div className="self-end sm:self-center shrink-0">
+                        <span
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/25"
+                          title="A homologação de solicitações é de alçada exclusiva do Gestor responsável"
                         >
-                          Aprovar e Desescalar ({conflictingShifts.length})
-                        </button>
-                      ) : (
+                          <Clock className="w-3.5 h-3.5 text-amber-400" />
+                          <span>Aguardando Gestor</span>
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0 flex-wrap justify-end">
                         <button
-                          onClick={() => onApproveRequest(req.id)}
-                          className="px-3 py-1 rounded-lg text-xs font-bold bg-[#E2F952] hover:bg-[#D4F639] text-black font-black transition-colors cursor-pointer"
+                          onClick={() => onRejectRequest(req.id)}
+                          className="px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 transition-colors cursor-pointer"
                         >
-                          Aprovar
+                          Recusar
                         </button>
-                      )}
-                    </div>
+                        {conflictingShifts.length > 0 ? (
+                          <button
+                            onClick={() =>
+                              onApproveRequest(
+                                req.id,
+                                undefined,
+                                conflictingShifts.map((s) => s.id)
+                              )
+                            }
+                            className="px-3 py-1 rounded-lg text-xs font-bold bg-[#E2F952] hover:bg-[#D4F639] text-black font-black transition-colors cursor-pointer"
+                            title="Aprovar folga e remover os turnos escalados neste período"
+                          >
+                            Aprovar e Desescalar ({conflictingShifts.length})
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => onApproveRequest(req.id)}
+                            className="px-3 py-1 rounded-lg text-xs font-bold bg-[#E2F952] hover:bg-[#D4F639] text-black font-black transition-colors cursor-pointer"
+                          >
+                            Aprovar
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                   );
                 })}
@@ -224,20 +236,32 @@ export const ManagerRequestsModal: React.FC<ManagerRequestsModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0">
-                      <button
-                        onClick={() => onRejectJustification(just.id)}
-                        className="px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 transition-colors cursor-pointer"
-                      >
-                        Recusar
-                      </button>
-                      <button
-                        onClick={() => onApproveJustification(just.id)}
-                        className="px-3 py-1 rounded-lg text-xs font-bold bg-[#E2F952] hover:bg-[#D4F639] text-black font-black transition-colors cursor-pointer"
-                      >
-                        Homologar
-                      </button>
-                    </div>
+                    {isRh ? (
+                      <div className="self-end sm:self-center shrink-0">
+                        <span
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/25"
+                          title="A homologação de atestados e justificativas é de alçada exclusiva do Gestor responsável"
+                        >
+                          <Clock className="w-3.5 h-3.5 text-amber-400" />
+                          <span>Aguardando Gestor</span>
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0">
+                        <button
+                          onClick={() => onRejectJustification(just.id)}
+                          className="px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 transition-colors cursor-pointer"
+                        >
+                          Recusar
+                        </button>
+                        <button
+                          onClick={() => onApproveJustification(just.id)}
+                          className="px-3 py-1 rounded-lg text-xs font-bold bg-[#E2F952] hover:bg-[#D4F639] text-black font-black transition-colors cursor-pointer"
+                        >
+                          Homologar
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

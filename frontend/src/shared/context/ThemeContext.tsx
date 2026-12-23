@@ -131,16 +131,6 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         existingFontLink.remove();
       }
 
-      const safeAppName = branding.appName?.trim() || 'Pontual';
-      document.title =
-        safeAppName === 'Pontual'
-          ? DEFAULT_DOCUMENT_TITLE
-          : `${safeAppName} | Gestão de Escalas & Ponto`;
-
-      if (faviconLink) {
-        faviconLink.href = branding.faviconUrl || DEFAULT_FAVICON_HREF;
-      }
-
       if (themeColorMeta) {
         const bgColor = vars['--brand-bg'] || (theme === 'dark' ? '#0f1117' : '#f8fafc');
         themeColorMeta.setAttribute('content', bgColor);
@@ -152,13 +142,19 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (existingFontLink) {
         existingFontLink.remove();
       }
-      document.title = DEFAULT_DOCUMENT_TITLE;
-      if (faviconLink) {
-        faviconLink.href = DEFAULT_FAVICON_HREF;
-      }
       if (themeColorMeta) {
         themeColorMeta.setAttribute('content', theme === 'dark' ? '#0f1117' : '#f8fafc');
       }
+    }
+
+    const safeAppName = branding?.appName?.trim() || 'Pontual';
+    document.title =
+      safeAppName.toLowerCase() === 'pontual'
+        ? DEFAULT_DOCUMENT_TITLE
+        : `${safeAppName} | Gestão de Escalas & Ponto`;
+
+    if (faviconLink) {
+      faviconLink.href = branding?.faviconUrl || DEFAULT_FAVICON_HREF;
     }
   }, [theme, branding]);
 

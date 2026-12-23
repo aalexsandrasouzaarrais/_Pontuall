@@ -13,12 +13,14 @@ import {
   Briefcase,
   BarChart3,
   GraduationCap,
+  ShieldCheck,
 } from 'lucide-react';
 import { useTheme } from '@/shared/context/ThemeContext';
+import { isRhAuditor } from '@/modules/audit/domain/auditDomain';
 import logoPainel from '@/assets/logo-painel.png';
 import logoColaboradorLight from '@/assets/logo-colaborador-light.png';
 
-export type ManagerTabId = 'escala' | 'orbit' | 'dashboard' | 'treinamentos' | 'aprovacoes' | 'pj_entregas' | 'relatorios' | 'tarefas' | 'chat' | 'colaboradores';
+export type ManagerTabId = 'escala' | 'orbit' | 'dashboard' | 'treinamentos' | 'aprovacoes' | 'pj_entregas' | 'relatorios' | 'tarefas' | 'chat' | 'colaboradores' | 'auditoria';
 
 interface SidebarItem {
   id: ManagerTabId;
@@ -45,6 +47,7 @@ interface ManagerSidebarProps {
     avatar: string;
     role?: string;
     isRh?: boolean;
+    isMasterManager?: boolean;
     roleType?: 'rh' | 'gestor' | 'colaborador';
   };
   theme?: 'light' | 'dark';
@@ -73,7 +76,7 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
   const isCustomBrand = Boolean(branding?.isCustom);
   const isPresetBrand = Boolean(branding?.isCustom && branding?.presetId);
   const isCustomOnlyBrand = Boolean(branding?.isCustom && !branding?.presetId);
-  const brandAppName = 'Pontual';
+  const brandAppName = branding?.appName?.trim() || 'Pontual';
   const customLogoExpanded = branding?.faviconUrl || null;
   const customLogoCollapsed = branding?.faviconUrl || null;
 
@@ -139,6 +142,16 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
       icon: <MessageSquare className="w-5 h-5" />,
       badge: unreadChatCount && unreadChatCount > 0 ? unreadChatCount : undefined,
     },
+    ...(isRhAuditor(currentUser)
+      ? [
+          {
+            id: 'auditoria' as ManagerTabId,
+            label: 'Auditoria RH',
+            shortLabel: 'Auditoria',
+            icon: <ShieldCheck className="w-5 h-5" />,
+          },
+        ]
+      : []),
   ];
 
   const [isMobile, setIsMobile] = React.useState(() => {
@@ -339,13 +352,18 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
 
         <div
           className={`flex flex-col whitespace-nowrap overflow-hidden pl-2 pr-3 transition-all duration-300 ${
-            isActuallyCollapsed ? 'opacity-0 -translate-x-2 pointer-events-none max-w-0' : 'opacity-100 translate-x-0'
+            isActuallyCollapsed
+              ? 'opacity-0 -translate-x-2 pointer-events-none max-w-0'
+              : 'min-w-0 flex-1 opacity-100 translate-x-0'
           }`}
         >
-          <span className={`font-extrabold text-sm tracking-tight leading-tight truncate ${isLightTheme ? 'text-slate-900' : 'text-white'}`}>
+          <span
+            className={`font-extrabold text-sm tracking-tight leading-tight truncate ${isLightTheme ? 'text-slate-900' : 'text-white'}`}
+            title={brandAppName}
+          >
             {brandAppName}
           </span>
-          <span className="text-[9px] font-bold text-[#F89847] uppercase tracking-wider">
+          <span className="text-[9px] font-bold text-[#F89847] uppercase tracking-wider truncate">
             {currentUser?.isRh || currentUser?.roleType === 'rh' ? 'RH & ADMINISTRAÇÃO GERAL' : 'VISÃO DO GESTOR'}
           </span>
         </div>

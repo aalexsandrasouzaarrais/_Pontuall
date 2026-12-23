@@ -39,6 +39,14 @@ export default async function handler(req, res) {
     return res.status(auth.status).json({ ok: false, error: auth.error });
   }
 
+  const perfilLower = String(auth.user?.perfil || '').toLowerCase();
+  if (perfilLower === 'rh' || auth.user?.isMasterManager === true) {
+    return res.status(403).json({
+      ok: false,
+      error: 'Perfil RH possui acesso somente consulta e People Analytics em Treinamentos.',
+    });
+  }
+
   const companyId = auth.user?.companyId;
   if (!companyId || !isUuid(companyId)) {
     return res.status(403).json({ ok: false, error: 'Gestor sem organização vinculada.' });
@@ -69,6 +77,17 @@ export default async function handler(req, res) {
       : [];
     const customNote =
       typeof body.customNote === 'string' ? body.customNote.trim().slice(0, 300) : '';
+    const chatAudience = body.chatAudience === 'selected' ? 'selected' : 'public';
+    const rawChatChannelId =
+      typeof body.chatChannelId === 'string' ? body.chatChannelId.trim() : '';
+    const safeChatChannelId = /^grupo_[a-zA-Z0-9_-]{3,64}$/.test(rawChatChannelId)
+      ? rawChatChannelId
+      : '';
+    const safeChatChannelName =
+      typeof body.chatChannelName === 'string' ? body.chatChannelName.trim().slice(0, 80) : '';
+    const safeChatMemberIds = Array.isArray(body.chatMemberIds)
+      ? body.chatMemberIds.filter((id) => isUuid(id))
+      : [];
 
     const { data: training, error: trainingErr } = await supabaseAdmin
       .from('TAB_Treinamento')
@@ -171,6 +190,21 @@ export default async function handler(req, res) {
     let emailStats;
 
     if (channels.includes('chat')) {
+      const isRestrictedChat = chatAudience === 'selected';
+      const fallbackGroupId = `grupo_treino_${trainingId.replace(/-/g, '').slice(0, 12)}`;
+      const resolvedChannelId = isRestrictedChat
+        ? safeChatChannelId || fallbackGroupId
+        : 'grupo_treinamentos';
+      const resolvedChannelName = isRestrictedChat
+        ? safeChatChannelName || `Treino: ${String(training.Nme_Titulo || 'Turma')}`.slice(0, 60)
+        : 'Treinamentos Ao Vivo';
+      const resolvedChannelDesc = isRestrictedChat
+        ? `Grupo restrito do treinamento ${String(training.Nme_Titulo || '')}`.trim().slice(0, 140)
+        : 'Divulgação de turmas de treinamento';
+      const resolvedChannelMembers = isRestrictedChat
+        ? Array.from(new Set([...safeChatMemberIds, auth.user.sub].filter((id) => isUuid(id))))
+        : ['__PUBLIC__'];
+
       const chatOk = await insertChatMessageDual({
         supabaseAdmin,
         companyId,
@@ -180,6 +214,10 @@ export default async function handler(req, res) {
         senderAvatar: senderRow?.Des_Avatar_Url || '',
         recipientId: null,
         text: copy.chatCardText,
+        channelId: resolvedChannelId,
+        channelName: resolvedChannelName,
+        channelDesc: resolvedChannelDesc,
+        channelMembers: resolvedChannelMembers,
       });
       if (chatOk) channelsSent.push('chat');
     }

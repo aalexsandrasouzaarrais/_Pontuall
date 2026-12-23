@@ -7,9 +7,12 @@ import {
   CompanyBrandingConfig,
   ContrastEvaluation,
   ContrastWarning,
+  ManagedBrandingScope,
+  ManagerLinkCandidate,
 } from '../types/branding';
 
 export const HEX_COLOR_REGEX = /^#[0-9A-Fa-f]{6}$/;
+export const MAX_BRAND_APP_NAME_LENGTH = 40;
 
 export const DEFAULT_PONTUAL_PALETTE: BrandPalette = {
   primary: '#9F243C',
@@ -463,6 +466,32 @@ export function sanitizeBrandImageUrl(raw: unknown): string | null {
   return null;
 }
 
+export function normalizeBrandAppName(raw: unknown): string {
+  if (typeof raw !== 'string') return 'Pontual';
+  const cleaned = raw.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, MAX_BRAND_APP_NAME_LENGTH);
+  return cleaned || 'Pontual';
+}
+
+export function getCustomBrandHeaderName(appName?: string | null): string | null {
+  const normalized = normalizeBrandAppName(appName);
+  return normalized.toLowerCase() === 'pontual' ? null : normalized;
+}
+
+export function hasCustomVisualTheme(config: CompanyBrandingConfig | null | undefined): boolean {
+  if (!config) return false;
+  return Boolean(
+    config.presetId ||
+      config.fontFamily !== 'default' ||
+      config.palette.primary.toUpperCase() !== DEFAULT_PONTUAL_PALETTE.primary ||
+      config.palette.secondary.toUpperCase() !== DEFAULT_PONTUAL_PALETTE.secondary ||
+      config.palette.accent.toUpperCase() !== DEFAULT_PONTUAL_PALETTE.accent ||
+      config.palette.background.toUpperCase() !== DEFAULT_PONTUAL_PALETTE.background ||
+      (config.palette.darkBackground || '#0B0B0E').toUpperCase() !==
+        (DEFAULT_PONTUAL_PALETTE.darkBackground || '#0B0B0E') ||
+      config.palette.surface.toUpperCase() !== DEFAULT_PONTUAL_PALETTE.surface
+  );
+}
+
 export function sanitizeBrandingConfig(
   raw: Partial<CompanyBrandingConfig> | null | undefined,
   companyId?: string
@@ -491,15 +520,16 @@ export function sanitizeBrandingConfig(
     surface: normalizeHexColor(rawPalette.surface, basePalette.surface),
   };
 
-  const cleanAppName =
-    typeof raw.appName === 'string' && raw.appName.trim()
-      ? raw.appName.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 40)
-      : 'Pontual';
+  const cleanAppName = normalizeBrandAppName(raw.appName);
 
   const fontOption = getFontOption(raw.fontFamily);
 
+  const cleanManagerId =
+    typeof raw.managerId === 'string' && raw.managerId.trim() ? raw.managerId.trim() : undefined;
+
   return {
     ...(companyId || raw.companyId ? { companyId: companyId || raw.companyId } : {}),
+    ...(cleanManagerId ? { managerId: cleanManagerId } : {}),
     presetId: preset ? preset.id : null,
     appName: cleanAppName,
     palette,
@@ -514,19 +544,11 @@ export function sanitizeBrandingConfig(
 export function isDefaultPontualBranding(config: CompanyBrandingConfig | null | undefined): boolean {
   if (!config) return true;
   return (
-    !config.presetId &&
+    !hasCustomVisualTheme(config) &&
     config.appName === 'Pontual' &&
     !config.logoLightUrl &&
     !config.logoDarkUrl &&
-    !config.faviconUrl &&
-    config.fontFamily === 'default' &&
-    config.palette.primary.toUpperCase() === DEFAULT_PONTUAL_PALETTE.primary &&
-    config.palette.secondary.toUpperCase() === DEFAULT_PONTUAL_PALETTE.secondary &&
-    config.palette.accent.toUpperCase() === DEFAULT_PONTUAL_PALETTE.accent &&
-    config.palette.background.toUpperCase() === DEFAULT_PONTUAL_PALETTE.background &&
-    (config.palette.darkBackground || '#0B0B0E').toUpperCase() ===
-      (DEFAULT_PONTUAL_PALETTE.darkBackground || '#0B0B0E') &&
-    config.palette.surface.toUpperCase() === DEFAULT_PONTUAL_PALETTE.surface
+    !config.faviconUrl
   );
 }
 
@@ -635,7 +657,7 @@ export function canEditCompanyBranding(
 }
 
 /**
- * Define se o usuário pode aplicar/alterar o tema padrão da equipe inteira da empresa.
+ * Define se o usuário pode aplicar/alterar o tema padrão da empresa inteira.
  * Restrito ao perfil RH ou Gestor Master.
  */
 export function canEditTeamBranding(
@@ -646,13 +668,96 @@ export function canEditTeamBranding(
 }
 
 /**
- * Resolve o tema efetivo do usuário respeitando a precedência:
+ * Define se o usuário pode aplicar/alterar o tema padrão da própria equipe (Gestor de Setor).
+ * RH e Gestor Master gerenciam o tema corporativo inteiro (TAB_Empresa_Branding).
+ */
+export function canEditManagerTeamBranding(
+  user?: { id?: string; companyId?: string; isRh?: boolean; roleType?: string; isMasterManager?: boolean } | null
+): boolean {
+  if (!user || canEditTeamBranding(user)) return false;
+  return user.roleType === 'gestor';
+}
+
+export function getManagedBrandingScope(
+  user?: { id?: string; companyId?: string; isRh?: boolean; roleType?: string; isMasterManager?: boolean } | null
+): ManagedBrandingScope {
+  if (canEditTeamBranding(user)) return 'company';
+  if (canEditManagerTeamBranding(user)) return 'manager_team';
+  return null;
+}
+
+/**
+ * Seleciona de forma determinística qual tema de equipe (TAB_Equipe_Branding) prevalece
+ * quando um colaborador possui vínculo M:N com múltiplos gestores.
+ * Ordem de desempate:
+ * 1) Vínculo principal (Flg_Gestor_Principal = true)
+ * 2) Atualização mais recente (Dta_Atualizacao DESC)
+ * 3) Vínculo mais antigo (Dat_Vinculo ASC)
+ * 4) ID do gestor em ordem lexicográfica
+ */
+export function selectEffectiveManagerTeamBranding(params: {
+  managerLinks: ManagerLinkCandidate[];
+  managerBrandings: CompanyBrandingConfig[];
+}): CompanyBrandingConfig | null {
+  const brandingByManager = new Map<string, CompanyBrandingConfig>();
+  for (const cfg of params.managerBrandings) {
+    const cleanId = typeof cfg?.managerId === 'string' ? cfg.managerId.trim() : '';
+    if (!cleanId) continue;
+    brandingByManager.set(cleanId, cfg);
+  }
+
+  if (brandingByManager.size === 0) return null;
+
+  const dedupedLinks = new Map<string, ManagerLinkCandidate>();
+  for (const link of params.managerLinks) {
+    const cleanId = typeof link?.managerId === 'string' ? link.managerId.trim() : '';
+    if (!cleanId || !brandingByManager.has(cleanId)) continue;
+    const existing = dedupedLinks.get(cleanId);
+    if (!existing || (!existing.isPrimary && link.isPrimary)) {
+      dedupedLinks.set(cleanId, {
+        managerId: cleanId,
+        isPrimary: Boolean(link.isPrimary),
+        linkedAt: link.linkedAt || null,
+      });
+    }
+  }
+
+  const candidates = Array.from(dedupedLinks.values()).map((link) => ({
+    link,
+    config: brandingByManager.get(link.managerId)!,
+  }));
+
+  if (candidates.length === 0) return null;
+
+  candidates.sort((a, b) => {
+    const aPrimary = a.link.isPrimary ? 1 : 0;
+    const bPrimary = b.link.isPrimary ? 1 : 0;
+    if (aPrimary !== bPrimary) return bPrimary - aPrimary;
+
+    const aUpdated = Date.parse(a.config.updatedAt || '') || 0;
+    const bUpdated = Date.parse(b.config.updatedAt || '') || 0;
+    if (aUpdated !== bUpdated) return bUpdated - aUpdated;
+
+    const aLinked = Date.parse(a.link.linkedAt || '') || Number.MAX_SAFE_INTEGER;
+    const bLinked = Date.parse(b.link.linkedAt || '') || Number.MAX_SAFE_INTEGER;
+    if (aLinked !== bLinked) return aLinked - bLinked;
+
+    return a.link.managerId.localeCompare(b.link.managerId);
+  });
+
+  return candidates[0].config;
+}
+
+/**
+ * Resolve o tema efetivo do usuário respeitando a precedência em 4 níveis (Opção C):
  * 1) Preferência individual (TAB_Colaborador_Branding)
- * 2) Tema da empresa definido pelo RH (TAB_Empresa_Branding)
- * 3) Tema padrão original da Pontual
+ * 2) Tema da equipe do gestor (TAB_Equipe_Branding)
+ * 3) Tema da empresa definido pelo RH (TAB_Empresa_Branding)
+ * 4) Tema padrão original da Pontual
  */
 export function resolveEffectiveBranding(params: {
   individual?: CompanyBrandingConfig | null;
+  managerTeam?: CompanyBrandingConfig | null;
   company?: CompanyBrandingConfig | null;
   userId?: string;
 }): { config: CompanyBrandingConfig; source: BrandingSource } {
@@ -660,6 +765,13 @@ export function resolveEffectiveBranding(params: {
     return {
       config: sanitizeBrandingConfig(params.individual, params.userId),
       source: 'individual',
+    };
+  }
+
+  if (params.managerTeam) {
+    return {
+      config: sanitizeBrandingConfig(params.managerTeam, params.userId || params.managerTeam.companyId),
+      source: 'manager_team',
     };
   }
 

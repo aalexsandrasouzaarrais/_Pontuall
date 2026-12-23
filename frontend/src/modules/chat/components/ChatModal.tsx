@@ -39,7 +39,10 @@ import {
   getChatLastReadTimestamp,
   getScopedChatChannel,
   getScopedDirectChannel,
-  getDisplayChatChannel
+  getDisplayChatChannel,
+  canUserAccessGroupChannel,
+  isPublicCompanyChannel,
+  normalizeChannelMembers
 } from '@/shared/utils/chatUtils';
 
 interface ChatModalProps {
@@ -294,11 +297,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
   // Filtra apenas os canais aos quais o usuário pertence (inclusive Gestor/RH só vê grupos privados onde está incluído)
   const visibleGroupChannels = useMemo(() => {
-    return teamChannels.filter((c) => {
-      if (c.id === 'geral' || c.id === 'escalas' || c.id === 'gestao') return false;
-      if (!c.members || c.members.length === 0) return true;
-      return c.members.includes(currentEmployee.id);
-    });
+    // Fail-Closed: grupos sem lista de membros explícita não aparecem (exceto canal público da empresa)
+    return teamChannels.filter((c) => canUserAccessGroupChannel(c, currentEmployee?.id));
   }, [teamChannels, currentEmployee.id]);
 
   // Mantém o grupo selecionado válido conforme a lista de grupos visíveis
@@ -327,10 +327,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   // Lista de integrantes do grupo ativo
   const groupMembersList = useMemo(() => {
     if (!activeGroup) return [];
-    if (!activeGroup.members || activeGroup.members.length === 0) {
+    if (isPublicCompanyChannel(activeGroup)) {
       return allEmployeesList;
     }
-    return allEmployeesList.filter(e => activeGroup.members?.includes(e.id));
+    const explicitMembers = normalizeChannelMembers(activeGroup.members) || [];
+    return allEmployeesList.filter(e => explicitMembers.includes(e.id));
   }, [activeGroup, allEmployeesList]);
 
   // Controle inteligente de rolagem: só rola para o final ao trocar de canal ou quando chega uma nova mensagem
@@ -431,7 +432,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
               desc: d.description || '',
               badge: d.badge || 'Equipe',
               unread: 0,
-              members: d.members || undefined,
+              members: normalizeChannelMembers(d.members),
               avatar: d.avatar || undefined,
             });
           });
@@ -642,8 +643,14 @@ export const ChatModal: React.FC<ChatModalProps> = ({
           if (extractedMeta && extractedMeta.id) {
             if (!newMsg.channel || !newMsg.channel.startsWith(expectedPrefix)) return;
             const rawChannelId = extractedMeta.id;
-            const members = extractedMeta.members;
-            if (rawChannelId.startsWith('grupo_') && members && members.length > 0 && !members.includes(currentEmployee.id)) {
+            const members = normalizeChannelMembers(extractedMeta.members);
+            if (rawChannelId.startsWith('grupo_') && !canUserAccessGroupChannel({ id: rawChannelId, members }, currentEmployee?.id)) {
+              setTeamChannels((prev) => {
+                if (!prev.some(p => p.id === rawChannelId)) return prev;
+                const filtered = prev.filter(p => p.id !== rawChannelId);
+                try { localStorage.setItem(`pontuall_team_channels_${companyKey}`, JSON.stringify(filtered)); } catch {}
+                return filtered;
+              });
               return;
             }
             setTeamChannels((prev) => {
@@ -843,9 +850,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     setMessages((prev) => [...prev, optimisticMsg]);
 
     try {
-      const hasExplicitGroupMembers = Boolean(
-        chatType === 'group' && activeGroup?.members && activeGroup.members.length > 0
-      );
+      const isPublicGroup = chatType === 'group' && isPublicCompanyChannel(activeGroup);
+      const explicitGroupMembers =
+        chatType === 'group' && !isPublicGroup
+          ? (normalizeChannelMembers(activeGroup?.members) || []).filter(
+              (id) => id !== '__PUBLIC__'
+            )
+          : [];
       const { error } = await sendChatMessageToSupabase({
         sender_id: currentEmployee.id,
         sender_name: currentEmployee.name,
@@ -859,13 +870,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         push:
           chatType === 'direct'
             ? { enabled: true }
-            : {
-                enabled: true,
-                groupName: activeGroup?.name || null,
-                ...(hasExplicitGroupMembers
-                  ? { recipientIds: activeGroup!.members }
-                  : { broadcastCompany: true }),
-              },
+            : isPublicGroup
+            ? { enabled: true, groupName: activeGroup?.name || null, broadcastCompany: true }
+            : explicitGroupMembers.length > 0
+            ? { enabled: true, groupName: activeGroup?.name || null, recipientIds: explicitGroupMembers }
+            : { enabled: false },
       });
 
       if (error) {
@@ -887,8 +896,10 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
     setIsCreatingGroup(true);
     const channelId = `grupo_${Date.now()}`;
-    const baseMembers = selectedMemberIds.length > 0 ? selectedMemberIds : allEmployeesList.map(e => e.id);
-    const membersList = Array.from(new Set([...baseMembers, currentEmployee.id]));
+    // Somente quem foi explicitamente marcado + quem criou (sem fallback silencioso para "todos")
+    const membersList = Array.from(
+      new Set([...selectedMemberIds, currentEmployee.id].filter((id): id is string => Boolean(id)))
+    );
     const newChan: ChatChannelItem = {
       id: channelId,
       name: newGroupName.trim().toLowerCase().replace(/\s+/g, '-'),
@@ -1117,6 +1128,16 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                         <p className={`text-[10px] truncate mt-0.5 ${
                           isDark ? 'text-slate-400' : 'text-slate-500'
                         }`}>
+                          <span
+                            className={`inline-block mr-1 px-1 py-px rounded text-[8.5px] font-black uppercase tracking-wide align-middle ${
+                              isPublicCompanyChannel(chan)
+                                ? isDark ? 'bg-emerald-500/15 text-emerald-300' : 'bg-emerald-50 text-emerald-700'
+                                : isDark ? 'bg-white/10 text-slate-300' : 'bg-slate-200 text-slate-600'
+                            }`}
+                            title={isPublicCompanyChannel(chan) ? 'Canal público da empresa' : 'Grupo restrito: somente integrantes incluídos'}
+                          >
+                            {isPublicCompanyChannel(chan) ? 'Público' : 'Restrito'}
+                          </span>
                           {chan.desc}
                         </p>
                       </div>
@@ -2222,6 +2243,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                     {selectedMemberIds.length === allEmployeesList.length ? 'Desmarcar todos' : 'Todos'}
                   </button>
                 </div>
+                <p className={`text-[10px] mb-1.5 leading-snug ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                  Somente você e os colaboradores marcados abaixo terão acesso a este grupo (o RH só vê se for marcado).
+                </p>
                 <div className="max-h-36 overflow-y-auto space-y-1 pr-1 border rounded-xl p-2 border-white/10">
                   {allEmployeesList.map((emp) => {
                     const isChecked = selectedMemberIds.includes(emp.id);
