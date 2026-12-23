@@ -1524,7 +1524,7 @@ export const EmployeeMainView: React.FC<EmployeeMainViewProps> = ({
               }`}
             >
               <div
-                className="h-full rounded-full transition-all duration-500 bg-gradient-to-r from-[#96183c] via-[#f89642] to-[#faf0ac]"
+                className="employee-weekly-progress-bar h-full rounded-full transition-all duration-500 bg-gradient-to-r from-[#96183c] via-[#f89642] to-[#faf0ac]"
                 style={{ width: `${progressPercent}%` }}
               />
             </div>
@@ -1582,21 +1582,21 @@ export const EmployeeMainView: React.FC<EmployeeMainViewProps> = ({
                   setIsHistoryOpen(true);
                 }}
                 title="Clique para ver registros de presença"
-                className={`py-3 px-2 rounded-2xl border flex flex-col items-center justify-center transition-all duration-150 cursor-pointer hover:scale-[1.03] active:scale-95 text-left ${
+                className={`freq-card-presencas py-3 px-2 rounded-2xl border flex flex-col items-center justify-center transition-all duration-150 cursor-pointer hover:scale-[1.03] active:scale-95 text-left ${
                   isLightTheme
                     ? 'bg-[#96183c]/10 hover:bg-[#96183c]/15 border-[#96183c]/30'
                     : 'bg-[#96183c]/30 hover:bg-[#96183c]/40 border-[#96183c]/50'
                 }`}
               >
                 <div
-                  className={`text-2xl font-black font-sans ${
+                  className={`freq-card-value text-2xl font-black font-sans ${
                     isLightTheme ? 'text-[#96183c]' : 'text-white'
                   }`}
                 >
                   {presentShifts.length}
                 </div>
                 <div
-                  className={`text-[9px] font-black uppercase tracking-wider mt-0.5 ${
+                  className={`freq-card-label text-[9px] font-black uppercase tracking-wider mt-0.5 ${
                     isLightTheme ? 'text-[#96183c]' : 'text-rose-300'
                   }`}
                 >
@@ -1612,7 +1612,7 @@ export const EmployeeMainView: React.FC<EmployeeMainViewProps> = ({
                   setIsHistoryOpen(true);
                 }}
                 title="Clique para ver e justificar faltas"
-                className={`py-3 px-2 rounded-2xl border flex flex-col items-center justify-center transition-all duration-150 cursor-pointer hover:scale-[1.03] active:scale-95 ${
+                className={`freq-card-faltas py-3 px-2 rounded-2xl border flex flex-col items-center justify-center transition-all duration-150 cursor-pointer hover:scale-[1.03] active:scale-95 ${
                   absentShifts.length > 0 ? 'ring-2 ring-orange-500/40' : ''
                 } ${
                   isLightTheme
@@ -1621,14 +1621,14 @@ export const EmployeeMainView: React.FC<EmployeeMainViewProps> = ({
                 }`}
               >
                 <div
-                  className={`text-2xl font-black font-sans ${
+                  className={`freq-card-value text-2xl font-black font-sans ${
                     isLightTheme ? 'text-[#c2410c]' : 'text-white'
                   }`}
                 >
                   {absentShifts.length}
                 </div>
                 <div
-                  className={`text-[9px] font-black uppercase tracking-wider mt-0.5 ${
+                  className={`freq-card-label text-[9px] font-black uppercase tracking-wider mt-0.5 ${
                     isLightTheme ? 'text-[#c2410c]' : 'text-orange-300'
                   }`}
                 >
@@ -1644,21 +1644,21 @@ export const EmployeeMainView: React.FC<EmployeeMainViewProps> = ({
                   setIsHistoryOpen(true);
                 }}
                 title="Clique para ver atestados e justificativas"
-                className={`py-3 px-2 rounded-2xl border flex flex-col items-center justify-center transition-all duration-150 cursor-pointer hover:scale-[1.03] active:scale-95 ${
+                className={`freq-card-atestados py-3 px-2 rounded-2xl border flex flex-col items-center justify-center transition-all duration-150 cursor-pointer hover:scale-[1.03] active:scale-95 ${
                   isLightTheme
                     ? 'bg-[#faf0ac]/60 hover:bg-[#faf0ac]/80 border-[#f89642]/40'
                     : 'bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/30'
                 }`}
               >
                 <div
-                  className={`text-2xl font-black font-sans ${
+                  className={`freq-card-value text-2xl font-black font-sans ${
                     isLightTheme ? 'text-[#854d0e]' : 'text-white'
                   }`}
                 >
                   {totalAtestadosCount}
                 </div>
                 <div
-                  className={`text-[9px] font-black uppercase tracking-wider mt-0.5 ${
+                  className={`freq-card-label text-[9px] font-black uppercase tracking-wider mt-0.5 ${
                     isLightTheme ? 'text-[#854d0e]' : 'text-amber-300'
                   }`}
                 >

@@ -904,7 +904,7 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
           {categoriesOpen && (
             <div className={`mt-2 space-y-2 pl-1 text-xs ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
               <div className="flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#96183c] inline-block shadow-[0_0_8px_#96183c]" />
+                <span className="w-2.5 h-2.5 rounded-full inline-block legend-dot-presencial" aria-hidden="true" />
                 <span>Operacional / Presencial</span>
               </div>
               <div className="flex items-center gap-2">
@@ -1526,7 +1526,7 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
                                     dayIdx,
                                   });
                                 }}
-                                className={`w-full py-1.5 px-2 mt-0.5 rounded-full text-xs font-semibold text-white transition-all text-center cursor-pointer flex items-center justify-center gap-1.5 border shadow-2xs hover:scale-[1.02] active:scale-95 ${
+                                className={`orbit-more-shifts-btn w-full py-1.5 px-2 mt-0.5 rounded-full text-xs font-semibold text-white transition-all text-center cursor-pointer flex items-center justify-center gap-1.5 border shadow-2xs hover:scale-[1.02] active:scale-95 ${
                                   isDark
                                     ? 'bg-[#4a0e19] border-[#7a1428]/70 hover:border-[#96183c] hover:bg-[#5a1120]'
                                     : 'bg-[#96183c] border-[#96183c] hover:bg-[#801433]'

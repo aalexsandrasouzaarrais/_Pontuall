@@ -22,6 +22,7 @@ import {
   insertNotificationsBatch,
   resolveCollaboratorEmail,
   resolveDirectLeaderIds,
+  resolveTrainingAppUrl,
   sanitizeHttpUrl,
   sendMailBatchTracked,
   sendMailSafe,
@@ -233,7 +234,7 @@ trainingDispatchRoutes.post(
               return perfil !== 'rh' && perfil !== 'admin' && r.Flg_Gestor_Master !== true;
             });
 
-      const appUrl = getTrustedAppUrl();
+      const appUrl = resolveTrainingAppUrl(getTrustedAppUrl());
       const copy = buildDispatchCopy({
         training,
         remainingSeats,

@@ -9,6 +9,9 @@ import {
 import papelVinho from '@/assets/notas/papel-vinho.jpg';
 import papelLaranja from '@/assets/notas/papel-laranja.jpg';
 import papelAmarelo from '@/assets/notas/papel-amarelo.jpg';
+import papelTema1 from '@/assets/notas/papel-tema-1.jpg';
+import papelTema2 from '@/assets/notas/papel-tema-2.jpg';
+import papelTema3 from '@/assets/notas/papel-tema-3.jpg';
 import './PjNotepadSection.css';
 import { sanitizeNoteHtml } from '@/shared/utils/security';
 
@@ -420,6 +423,9 @@ export const PjNotepadSection: React.FC<PjNotepadSectionProps> = ({
             '--tex-vinho': `url(${papelVinho})`,
             '--tex-laranja': `url(${papelLaranja})`,
             '--tex-amarelo': `url(${papelAmarelo})`,
+            '--tex-tema-1': `url(${papelTema1})`,
+            '--tex-tema-2': `url(${papelTema2})`,
+            '--tex-tema-3': `url(${papelTema3})`,
           } as React.CSSProperties
         }
       >

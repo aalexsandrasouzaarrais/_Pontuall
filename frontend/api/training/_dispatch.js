@@ -14,6 +14,7 @@ import {
   insertNotificationsBatch,
   normalizeChannels,
   resolveCollaboratorEmail,
+  resolveTrainingAppUrl,
   SEAT_OCCUPYING_STATUSES,
   sendMailBatchTracked,
   sendMailSafe,
@@ -191,7 +192,7 @@ export default async function handler(req, res) {
             return perfil !== 'rh' && perfil !== 'admin' && r?.Flg_Gestor_Master !== true;
           });
 
-    const appUrl = getTrustedAppUrl();
+    const appUrl = resolveTrainingAppUrl(getTrustedAppUrl());
     const copy = buildDispatchCopy({ training, remainingSeats, appUrl, customNote });
     const channelsSent = [];
     let emailStats;

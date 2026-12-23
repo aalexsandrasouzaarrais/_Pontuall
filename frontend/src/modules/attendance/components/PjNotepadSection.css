@@ -327,3 +327,115 @@ body.light .pj-nota input.pj-titulo {
     padding-left: 22px;
   }
 }
+
+/* ============================================================================
+   Tematização White Label (Temas Prontos e Minha Marca)
+   Mantém o Padrão Pontual (sem data-brand-custom) 100% inalterado.
+   Usa as 3 texturas neutras de ondas/estrelas com blend soft-light e
+   contraste automático de texto por nota.
+   ============================================================================ */
+html[data-brand-custom="true"] .pj-nota:nth-child(3n + 1) {
+  --note-bg: var(--brand-note-1-bg);
+  --note-ink: var(--brand-note-1-text);
+  --note-muted: var(--brand-note-1-muted);
+  --note-border: var(--brand-note-1-border);
+  --note-control: var(--brand-note-1-control);
+  --note-control-hover: var(--brand-note-1-control-hover);
+  --note-veil: var(--brand-note-1-veil);
+  --note-shadow: var(--brand-note-1-shadow);
+  background-color: var(--note-bg);
+  background-image: var(--tex-tema-1);
+  background-blend-mode: soft-light;
+  color: var(--note-ink);
+}
+
+html[data-brand-custom="true"] .pj-nota:nth-child(3n + 2) {
+  --note-bg: var(--brand-note-2-bg);
+  --note-ink: var(--brand-note-2-text);
+  --note-muted: var(--brand-note-2-muted);
+  --note-border: var(--brand-note-2-border);
+  --note-control: var(--brand-note-2-control);
+  --note-control-hover: var(--brand-note-2-control-hover);
+  --note-veil: var(--brand-note-2-veil);
+  --note-shadow: var(--brand-note-2-shadow);
+  background-color: var(--note-bg);
+  background-image: var(--tex-tema-2);
+  background-blend-mode: soft-light;
+  color: var(--note-ink);
+}
+
+html[data-brand-custom="true"] .pj-nota:nth-child(3n) {
+  --note-bg: var(--brand-note-3-bg);
+  --note-ink: var(--brand-note-3-text);
+  --note-muted: var(--brand-note-3-muted);
+  --note-border: var(--brand-note-3-border);
+  --note-control: var(--brand-note-3-control);
+  --note-control-hover: var(--brand-note-3-control-hover);
+  --note-veil: var(--brand-note-3-veil);
+  --note-shadow: var(--brand-note-3-shadow);
+  background-color: var(--note-bg);
+  background-image: var(--tex-tema-3);
+  background-blend-mode: soft-light;
+  color: var(--note-ink);
+}
+
+html[data-brand-custom="true"] .pj-nota::before,
+html[data-brand-custom="true"] .pj-nota:nth-child(3n + 2)::before,
+html[data-brand-custom="true"] .pj-nota:nth-child(3n)::before {
+  background: var(--note-veil);
+  backdrop-filter: saturate(0.86);
+}
+
+html[data-brand-custom="true"] .pj-nota .pj-indicador {
+  background: var(--note-ink);
+  box-shadow: 0 0 0 2.5px var(--note-border);
+}
+
+html[data-brand-custom="true"] .pj-nota input.pj-titulo,
+html[data-brand-custom="true"].light .pj-nota input.pj-titulo,
+html[data-brand-custom="true"].dark .pj-nota input.pj-titulo {
+  color: var(--note-ink) !important;
+  border-bottom-color: var(--note-border) !important;
+  text-shadow: var(--note-shadow);
+}
+
+html[data-brand-custom="true"] .pj-nota input.pj-titulo::placeholder,
+html[data-brand-custom="true"].light .pj-nota input.pj-titulo::placeholder,
+html[data-brand-custom="true"].dark .pj-nota input.pj-titulo::placeholder,
+html[data-brand-custom="true"] .pj-nota .pj-texto::placeholder,
+html[data-brand-custom="true"] .pj-nota .pj-editor:empty::before {
+  color: var(--note-muted) !important;
+}
+
+html[data-brand-custom="true"] .pj-nota .pj-texto,
+html[data-brand-custom="true"] .pj-nota .pj-editor li {
+  color: var(--note-ink) !important;
+  text-shadow: var(--note-shadow);
+}
+
+html[data-brand-custom="true"] .pj-nota .pj-editor li::marker {
+  color: var(--note-ink) !important;
+}
+
+html[data-brand-custom="true"] .pj-nota .pj-botao-lista,
+html[data-brand-custom="true"] .pj-nota .pj-excluir {
+  color: var(--note-ink) !important;
+  background: var(--note-control);
+  border-color: var(--note-border);
+}
+
+html[data-brand-custom="true"] .pj-nota .pj-botao-lista:hover,
+html[data-brand-custom="true"] .pj-nota .pj-botao-lista.ativo,
+html[data-brand-custom="true"] .pj-nota .pj-excluir:hover {
+  background: var(--note-control-hover);
+  border-color: var(--note-ink);
+}
+
+html[data-brand-custom="true"] .pj-nota .pj-nota-rodape {
+  color: var(--note-muted) !important;
+  border-top-color: var(--note-border);
+}
+
+html[data-brand-custom="true"] .pj-vazio {
+  border-color: color-mix(in srgb, var(--brand-highlight) 32%, transparent);
+}

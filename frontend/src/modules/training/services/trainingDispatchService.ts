@@ -28,6 +28,7 @@ import {
   buildTrainingDispatchCopy,
   evaluateDispatchEligibility,
   isPendingAcknowledgmentVisible,
+  resolveTrainingAppUrl,
 } from '../domain/dispatchRules';
 
 function isUuid(value?: string | null): boolean {
@@ -483,8 +484,9 @@ export async function dispatchTrainingAnnouncement(params: {
     targetEmployeeIds,
   });
 
-  const appUrl =
-    typeof window !== 'undefined' && window.location?.origin ? window.location.origin : undefined;
+  const appUrl = resolveTrainingAppUrl(
+    typeof window !== 'undefined' && window.location?.origin ? window.location.origin : undefined
+  );
   const copy = buildTrainingDispatchCopy(training, eligibility, appUrl);
   const fullMessage = customNote ? `${copy.chatCardText}\n\n${customNote}` : copy.chatCardText;
 
