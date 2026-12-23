@@ -3578,10 +3578,17 @@ function AppContent() {
                     </div>
                   ) : (
                     myRequests.map(req => {
+                      const isCustomBrand = Boolean(branding?.isCustom);
                       const isPendingPeer = req.type === 'swap' && req.peerStatus === 'pending';
                       const isAcceptedPeer = req.type === 'swap' && req.peerStatus === 'accepted';
                       const isRejectedPeer = req.type === 'swap' && req.peerStatus === 'rejected';
-                      const accentColor = req.type === 'swap' ? '#F59242' : '#96183c';
+                      const accentColor = isCustomBrand
+                        ? req.type === 'swap'
+                          ? 'var(--brand-accent-text)'
+                          : 'var(--brand-highlight)'
+                        : req.type === 'swap'
+                        ? '#F59242'
+                        : '#96183c';
 
                       const statusLabel =
                         req.status === 'approved'
@@ -3615,7 +3622,19 @@ function AppContent() {
                             <span
                               className="inline-flex items-center gap-1.5 text-[10px] font-bold font-mono px-2.5 py-0.5 rounded-full uppercase tracking-wider"
                               style={
-                                req.type === 'swap'
+                                isCustomBrand
+                                  ? req.type === 'swap'
+                                    ? {
+                                        background: `color-mix(in srgb, var(--brand-accent) ${!isDark ? '16%' : '18%'}, transparent)`,
+                                        color: 'var(--brand-accent-text)',
+                                        border: `1px solid color-mix(in srgb, var(--brand-accent-text) ${!isDark ? '38%' : '42%'}, transparent)`,
+                                      }
+                                    : {
+                                        background: `color-mix(in srgb, var(--brand-primary) ${!isDark ? '12%' : '22%'}, transparent)`,
+                                        color: 'var(--brand-highlight)',
+                                        border: `1px solid color-mix(in srgb, var(--brand-highlight) ${!isDark ? '35%' : '45%'}, transparent)`,
+                                      }
+                                  : req.type === 'swap'
                                   ? {
                                       background: !isDark ? '#fff7ed' : 'rgba(245, 146, 66, 0.14)',
                                       color: !isDark ? '#c2410c' : '#F59242',
@@ -3722,11 +3741,22 @@ function AppContent() {
                             </span>
                           </div>
 
-                          <span className={`shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-md font-mono border ${
-                            !isDark
-                              ? 'text-amber-800 bg-amber-50 border-amber-200'
-                              : 'text-[#F9DE97] bg-[#F59242]/10 border-[#F59242]/20'
-                          }`}>
+                          <span
+                            className={`shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-md font-mono border ${
+                              !isDark
+                                ? 'text-amber-800 bg-amber-50 border-amber-200'
+                                : 'text-[#F9DE97] bg-[#F59242]/10 border-[#F59242]/20'
+                            }`}
+                            style={
+                              isCustomBrand && !isDark
+                                ? {
+                                    color: 'var(--brand-accent-text)',
+                                    backgroundColor: 'color-mix(in srgb, var(--brand-accent) 16%, transparent)',
+                                    borderColor: 'color-mix(in srgb, var(--brand-accent-text) 35%, transparent)',
+                                  }
+                                : undefined
+                            }
+                          >
                             {req.type === 'swap' ? 'Troca' : getTimeOffTypeMeta(req.timeOffType).groupLabel}
                           </span>
                         </div>
@@ -3872,6 +3902,8 @@ function AppContent() {
                     </div>
                   ) : (
                     myJustifications.map(just => {
+                      const isCustomBrand = Boolean(branding?.isCustom);
+                      const justAccentColor = isCustomBrand ? 'var(--brand-highlight)' : '#96183c';
                       const statusLabel =
                         just.status === 'approved'
                           ? 'Homologado'
@@ -3889,7 +3921,7 @@ function AppContent() {
                         }`}
                         style={{
                           boxShadow: !isDark ? '0 2px 10px rgba(0,0,0,0.04)' : '0 4px 16px rgba(0,0,0,0.35)',
-                          borderLeft: '3px solid #96183c',
+                          borderLeft: `3px solid ${justAccentColor}`,
                         }}
                       >
                         {/* Top Header: Badge, Status Tag & Actions */}
@@ -3897,13 +3929,24 @@ function AppContent() {
                           <div className="flex items-center gap-2 flex-wrap">
                             <span
                               className="inline-flex items-center gap-1.5 text-[10px] font-bold font-mono px-2.5 py-0.5 rounded-full uppercase tracking-wider"
-                              style={{
-                                background: !isDark ? '#fff1f2' : 'rgba(150, 24, 60, 0.22)',
-                                color: !isDark ? '#96183c' : '#F9DE97',
-                                border: !isDark ? '1px solid #fecdd3' : '1px solid rgba(150, 24, 60, 0.4)',
-                              }}
+                              style={
+                                isCustomBrand
+                                  ? {
+                                      background: `color-mix(in srgb, var(--brand-primary) ${!isDark ? '12%' : '22%'}, transparent)`,
+                                      color: 'var(--brand-highlight)',
+                                      border: `1px solid color-mix(in srgb, var(--brand-highlight) ${!isDark ? '35%' : '45%'}, transparent)`,
+                                    }
+                                  : {
+                                      background: !isDark ? '#fff1f2' : 'rgba(150, 24, 60, 0.22)',
+                                      color: !isDark ? '#96183c' : '#F9DE97',
+                                      border: !isDark ? '1px solid #fecdd3' : '1px solid rgba(150, 24, 60, 0.4)',
+                                    }
+                              }
                             >
-                              <span className="w-1.5 h-1.5 rounded-full bg-[#96183c]" />
+                              <span
+                                className="w-1.5 h-1.5 rounded-full"
+                                style={{ background: justAccentColor }}
+                              />
                               Atestado
                             </span>
 
@@ -4003,6 +4046,15 @@ function AppContent() {
                                         ? 'text-amber-800 bg-amber-50 border-amber-200'
                                         : 'text-[#F9DE97] bg-[#F59242]/10 border-[#F59242]/20'
                                     }`}
+                                    style={
+                                      isCustomBrand && !isDark
+                                        ? {
+                                            color: 'var(--brand-accent-text)',
+                                            backgroundColor: 'color-mix(in srgb, var(--brand-accent) 16%, transparent)',
+                                            borderColor: 'color-mix(in srgb, var(--brand-accent-text) 35%, transparent)',
+                                          }
+                                        : undefined
+                                    }
                                   >
                                     Visualizar
                                   </button>
