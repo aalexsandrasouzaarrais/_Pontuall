@@ -979,18 +979,27 @@ export async function resolveDirectLeaderIds(
       .eq('Idf_Empresa', companyId)
       .eq('Flg_Ativo', true);
 
-    if (managers && managers.length > 0) {
-      return managers as CollaboratorContactRow[];
+    const sectorManagers = (managers || []).filter(
+      (m: any) =>
+        m &&
+        String(m.Tpo_Perfil || '').toLowerCase() !== 'rh' &&
+        String(m.Tpo_Perfil || '').toLowerCase() !== 'admin' &&
+        m.Flg_Gestor_Master !== true
+    );
+
+    if (sectorManagers.length > 0) {
+      return sectorManagers as CollaboratorContactRow[];
     }
   }
 
-  // Fallback para gestores/RH ativos da mesma empresa caso nao exista vinculo explicito
+  // Fallback apenas para gestores de setor ativos da mesma empresa (RH não aprova inscrições)
   const { data: fallbackManagers } = await supabaseAdmin
     .from('TAB_Colaborador')
     .select('Idf_Colaborador, Nme_Colaborador, Eml_Corporativo, Eml_Secundario, Tpo_Cargo, Des_Departamento, Des_Avatar_Url, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa')
     .eq('Idf_Empresa', companyId)
     .eq('Flg_Ativo', true)
-    .or('Tpo_Perfil.in.(gestor,rh,admin),Flg_Gestor_Master.eq.true')
+    .eq('Tpo_Perfil', 'gestor')
+    .eq('Flg_Gestor_Master', false)
     .limit(5);
 
   return (fallbackManagers || []) as CollaboratorContactRow[];

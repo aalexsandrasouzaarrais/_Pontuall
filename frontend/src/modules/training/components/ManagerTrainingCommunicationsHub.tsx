@@ -6,6 +6,7 @@ import {
   subscribeToWebPush,
 } from '@/shared/services/webPushService';
 import { showPolishedToast } from '@/components/ui/halo-toast';
+import type { ManagerGroupMetaMap, TeamSubGroup } from '@/shared/utils/teamGroupUtils';
 import type { Training, TrainingDispatch, TrainingEnrollment } from '../types/training';
 import type { ManagerEmployeeLink } from '../types/trainingDispatchAnalytics';
 import { getTrainingAnalyticsDatasetSupabase } from '../services/trainingDispatchService';
@@ -20,6 +21,8 @@ interface ManagerTrainingCommunicationsHubProps {
   activeEmployee?: Employee;
   isDark: boolean;
   isRh?: boolean;
+  groupMetaByManagerId?: ManagerGroupMetaMap;
+  subTeams?: TeamSubGroup[];
   onShiftCreated?: (shift: Shift) => void;
   onNavigateToCalendar?: () => void;
 }
@@ -39,6 +42,8 @@ export const ManagerTrainingCommunicationsHub: React.FC<
   activeEmployee,
   isDark,
   isRh,
+  groupMetaByManagerId = {},
+  subTeams = [],
   onShiftCreated,
   onNavigateToCalendar,
 }) => {
@@ -226,6 +231,8 @@ export const ManagerTrainingCommunicationsHub: React.FC<
                 dispatches={dispatches}
                 employees={employees}
                 managerLinks={managerLinks}
+                groupMetaByManagerId={groupMetaByManagerId}
+                subTeams={subTeams}
                 isDark={isDark}
                 onSelectTrainingForDispatch={
                   isRh

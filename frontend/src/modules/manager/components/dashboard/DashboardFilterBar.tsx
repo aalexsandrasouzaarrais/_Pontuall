@@ -7,6 +7,7 @@ import {
   Users,
   Building2,
   Briefcase,
+  Layers,
   X,
 } from 'lucide-react';
 import { ContractType, Employee } from '@/types';
@@ -16,6 +17,12 @@ import {
   PeriodPreset,
   resolveDateRangeFromPreset,
 } from '@/shared/utils/attendanceAnalytics';
+import {
+  TeamGroupFilterOption,
+  TeamSubGroup,
+  matchesTeamGroupFilter,
+} from '@/shared/utils/teamGroupUtils';
+import { TeamGroupFilterSelect } from '@/shared/components/TeamGroupFilterSelect';
 
 interface DashboardFilterBarProps {
   filters: DashboardFilters;
@@ -24,6 +31,8 @@ interface DashboardFilterBarProps {
   onExportCsv: () => void;
   departments: string[];
   employees: Employee[];
+  groupOptions?: TeamGroupFilterOption[];
+  subTeams?: TeamSubGroup[];
   isDark: boolean;
   totalMatchingRows: number;
 }
@@ -81,12 +90,17 @@ export const DashboardFilterBar: React.FC<DashboardFilterBarProps> = ({
   onExportCsv,
   departments,
   employees,
+  groupOptions = [],
+  subTeams = [],
   isDark,
   totalMatchingRows,
 }) => {
   const selectableEmployees = useMemo(() => {
     return employees
       .filter((e) => {
+        if (!matchesTeamGroupFilter(e, filters.groupFilter, employees, subTeams)) {
+          return false;
+        }
         if (filters.department !== 'all' && (e.department || 'Geral') !== filters.department) {
           return false;
         }
@@ -96,7 +110,7 @@ export const DashboardFilterBar: React.FC<DashboardFilterBarProps> = ({
         return true;
       })
       .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pt-BR'));
-  }, [employees, filters.department, filters.contractType]);
+  }, [employees, filters.department, filters.contractType, filters.groupFilter, subTeams]);
 
   const handlePresetClick = (preset: PeriodPreset) => {
     const resolved = resolveDateRangeFromPreset(
@@ -142,12 +156,33 @@ export const DashboardFilterBar: React.FC<DashboardFilterBarProps> = ({
     });
   };
 
+  const handleGroupChange = (nextGroup: string) => {
+    let nextEmpId = filters.employeeId;
+    if (nextEmpId !== 'all' && nextGroup !== 'all') {
+      const target = employees.find((e) => e.id === nextEmpId);
+      if (!matchesTeamGroupFilter(target, nextGroup, employees, subTeams)) {
+        nextEmpId = 'all';
+      }
+    }
+    onChange({
+      ...filters,
+      groupFilter: nextGroup,
+      employeeId: nextEmpId,
+    });
+  };
+
   const hasSecondaryFilters =
+    Boolean(filters.groupFilter && filters.groupFilter !== 'all') ||
     filters.department !== 'all' ||
     filters.employeeId !== 'all' ||
     filters.contractType !== 'all' ||
     filters.occurrenceFocus !== 'all' ||
     filters.periodPreset !== '30d';
+
+  const selectedGroupLabel =
+    filters.groupFilter && filters.groupFilter !== 'all'
+      ? groupOptions.find((o) => o.value === filters.groupFilter)?.shortLabel || 'Equipe'
+      : '';
 
   const selectedEmployeeName =
     filters.employeeId !== 'all'
@@ -272,8 +307,22 @@ export const DashboardFilterBar: React.FC<DashboardFilterBarProps> = ({
         </div>
       </div>
 
-      {/* Linha 2: Dropdowns de Setor, Colaborador, Regime */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+      {/* Linha 2: Dropdowns de Grupo/Equipe, Setor, Colaborador, Regime */}
+      <div className={`grid grid-cols-1 sm:grid-cols-2 ${groupOptions.length > 0 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-2.5`}>
+        {groupOptions.length > 0 && (
+          <div className="flex items-center gap-2">
+            <Layers className={`w-4 h-4 shrink-0 ${isDark ? 'text-slate-400' : 'text-slate-500'}`} />
+            <TeamGroupFilterSelect
+              value={filters.groupFilter || 'all'}
+              onChange={handleGroupChange}
+              options={groupOptions}
+              isDark={isDark}
+              ariaLabel="Filtrar por grupo ou equipe"
+              className={`w-full ${selectClass}`}
+            />
+          </div>
+        )}
+
         <div className="flex items-center gap-2">
           <Building2 className={`w-4 h-4 shrink-0 ${isDark ? 'text-slate-400' : 'text-slate-500'}`} />
           <select
@@ -365,6 +414,20 @@ export const DashboardFilterBar: React.FC<DashboardFilterBarProps> = ({
 
         {hasSecondaryFilters && (
           <div className="flex flex-wrap items-center gap-1.5">
+            {filters.groupFilter && filters.groupFilter !== 'all' && (
+              <button
+                type="button"
+                onClick={() => handleGroupChange('all')}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border cursor-pointer ${
+                  isDark
+                    ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                    : 'bg-sky-50 text-sky-700 border-sky-200'
+                }`}
+              >
+                <span>Equipe: {selectedGroupLabel}</span>
+                <X className="w-3 h-3" />
+              </button>
+            )}
             {filters.department !== 'all' && (
               <button
                 type="button"

@@ -84,6 +84,7 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
     setLogoError(false);
   }, [customLogoExpanded, customLogoCollapsed, isLightTheme]);
 
+  const isRhUser = isRhAuditor(currentUser);
   const navItems: SidebarItem[] = [
     {
       id: 'orbit',
@@ -114,14 +115,14 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
       label: 'Aprovações & Faltas',
       shortLabel: 'Aprovações',
       icon: <CheckCircle2 className="w-5 h-5" />,
-      badge: pendingRequestsCount > 0 ? pendingRequestsCount : undefined,
+      badge: !isRhUser && pendingRequestsCount > 0 ? pendingRequestsCount : undefined,
     },
     {
       id: 'pj_entregas',
       label: 'Entregas & Horas PJ',
       shortLabel: 'Entregas PJ',
       icon: <Briefcase className="w-5 h-5" />,
-      badge: pendingPjCount > 0 ? pendingPjCount : undefined,
+      badge: !isRhUser && pendingPjCount > 0 ? pendingPjCount : undefined,
     },
     {
       id: 'relatorios',
@@ -129,12 +130,16 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
       shortLabel: 'Relatórios',
       icon: <FileText className="w-5 h-5" />,
     },
-    {
-      id: 'tarefas',
-      label: 'Lembretes & Tarefas',
-      shortLabel: 'Tarefas',
-      icon: <Sparkles className="w-5 h-5" />,
-    },
+    ...(!isRhUser
+      ? [
+          {
+            id: 'tarefas' as ManagerTabId,
+            label: 'Lembretes & Tarefas',
+            shortLabel: 'Tarefas',
+            icon: <Sparkles className="w-5 h-5" />,
+          },
+        ]
+      : []),
     {
       id: 'chat',
       label: 'Chat da Equipe',
@@ -142,7 +147,7 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
       icon: <MessageSquare className="w-5 h-5" />,
       badge: unreadChatCount && unreadChatCount > 0 ? unreadChatCount : undefined,
     },
-    ...(isRhAuditor(currentUser)
+    ...(isRhUser
       ? [
           {
             id: 'auditoria' as ManagerTabId,

@@ -171,7 +171,7 @@ export default async function handler(req, res) {
 
     let colabQuery = supabaseAdmin
       .from('TAB_Colaborador')
-      .select('Idf_Colaborador, Nme_Colaborador, Eml_Corporativo, Eml_Secundario, Tpo_Cargo, Des_Departamento')
+      .select('Idf_Colaborador, Nme_Colaborador, Eml_Corporativo, Eml_Secundario, Tpo_Cargo, Des_Departamento, Tpo_Perfil, Flg_Gestor_Master')
       .eq('Idf_Empresa', companyId)
       .eq('Flg_Ativo', true);
 
@@ -182,7 +182,14 @@ export default async function handler(req, res) {
     }
 
     const { data: recipientsData } = await colabQuery;
-    const recipients = recipientsData || [];
+    const rawRecipients = recipientsData || [];
+    const recipients =
+      targetEmployeeIds.length > 0
+        ? rawRecipients
+        : rawRecipients.filter((r) => {
+            const perfil = String(r?.Tpo_Perfil || '').toLowerCase();
+            return perfil !== 'rh' && perfil !== 'admin' && r?.Flg_Gestor_Master !== true;
+          });
 
     const appUrl = getTrustedAppUrl();
     const copy = buildDispatchCopy({ training, remainingSeats, appUrl, customNote });

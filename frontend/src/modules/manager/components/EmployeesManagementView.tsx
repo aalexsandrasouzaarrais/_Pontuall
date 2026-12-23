@@ -27,14 +27,25 @@ import { AbsenceJustification, Employee, TimeOffRequest } from '@/types';
 import { useTheme } from '@/shared/context/ThemeContext';
 import { getScopedDepartmentsStorageKey } from '@/shared/services/workplaceService';
 import { savePjContractParamsLocal } from '@/modules/auth/services/colaboradorService';
+import { TeamGroupFilterSelect } from '@/shared/components/TeamGroupFilterSelect';
+import {
+  ManagerGroupMetaMap,
+  TeamSubGroup,
+  buildTeamGroupFilterOptions,
+  matchesTeamGroupFilter,
+} from '@/shared/utils/teamGroupUtils';
 import { buildManagerGroups } from '../domain/managerGroupsDomain';
 import { ManagerGroupsSection } from './ManagerGroupsSection';
+import { ManagerSubTeamsSection } from './ManagerSubTeamsSection';
 
 interface EmployeesManagementViewProps {
   employees: Employee[];
   activeEmployee?: Employee;
   requests?: TimeOffRequest[];
   justifications?: AbsenceJustification[];
+  groupMetaByManagerId?: ManagerGroupMetaMap;
+  subTeams?: TeamSubGroup[];
+  usingLocalGroupsFallback?: boolean;
   onAddEmployee: () => void;
   onUpdateEmployee: (updated: Employee) => void;
   onUpdateEmployeesBatch?: (
@@ -42,8 +53,18 @@ interface EmployeesManagementViewProps {
     toastInfo?: { title: string; description: string }
   ) => Promise<void> | void;
   onDeactivateEmployee: (employeeId: string) => void;
-  onOpenTeamChat?: (manager: Employee, members: Employee[]) => void | Promise<void>;
+  onOpenTeamChat?: (manager: Employee, members: Employee[], customGroupName?: string) => void | Promise<void>;
   onNavigateToApprovals?: () => void;
+  onSaveGroupMeta?: (payload: { managerId: string; name: string; description?: string }) => Promise<void> | void;
+  onSaveSubTeam?: (payload: {
+    id?: string;
+    managerId: string;
+    name: string;
+    description?: string;
+    color?: string;
+    memberIds: string[];
+  }) => Promise<void> | void;
+  onDeleteSubTeam?: (subTeamId: string) => Promise<void> | void;
 }
 
 export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = ({
@@ -51,12 +72,18 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
   activeEmployee,
   requests = [],
   justifications = [],
+  groupMetaByManagerId = {},
+  subTeams = [],
+  usingLocalGroupsFallback = false,
   onAddEmployee,
   onUpdateEmployee,
   onUpdateEmployeesBatch,
   onDeactivateEmployee,
   onOpenTeamChat,
   onNavigateToApprovals,
+  onSaveGroupMeta,
+  onSaveSubTeam,
+  onDeleteSubTeam,
 }) => {
   const { theme } = useTheme();
   const isDark = theme !== 'light';
@@ -67,6 +94,7 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
   const [activeSubTab, setActiveSubTab] = useState<'colaboradores' | 'grupos'>('colaboradores');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDept, setSelectedDept] = useState('all');
+  const [selectedGroupFilter, setSelectedGroupFilter] = useState('all');
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
 
   // Modais de ações
@@ -95,8 +123,15 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
       requests,
       justifications,
       todayIso: getTodayDateString(),
+      groupMetaByManagerId,
+      subTeams,
     });
-  }, [employees, requests, justifications]);
+  }, [employees, requests, justifications, groupMetaByManagerId, subTeams]);
+
+  const mySubTeamsCount = useMemo(() => {
+    if (!activeEmployee?.id) return 0;
+    return (subTeams || []).filter((st) => st.managerId === activeEmployee.id).length;
+  }, [subTeams, activeEmployee?.id]);
 
   // Lista de gestores únicos e disponíveis para vinculação (alinhada a isManagerLeader)
   const gestoresList = useMemo(() => {
@@ -120,6 +155,19 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
     return Array.from(set);
   }, [employees, activeEmployee]);
 
+  const groupFilterOptions = useMemo(
+    () =>
+      buildTeamGroupFilterOptions({
+        employees,
+        groupMetaMap: groupMetaByManagerId,
+        subTeams,
+        includeManagerGroups: isRhUser,
+        includeUnassigned: isRhUser,
+        scopedManagerId: !isRhUser ? activeEmployee?.id : undefined,
+      }),
+    [employees, groupMetaByManagerId, subTeams, isRhUser, activeEmployee?.id]
+  );
+
   // Filtragem da lista
   const filteredEmployees = useMemo(() => {
     const q = (searchQuery || '').toLowerCase().trim();
@@ -137,10 +185,13 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
         role.includes(q);
 
       const matchDept = selectedDept === 'all' || emp.department === selectedDept;
+      const matchGroup =
+        selectedGroupFilter === 'all' ||
+        matchesTeamGroupFilter(emp, selectedGroupFilter, employees, subTeams);
 
-      return matchSearch && matchDept;
+      return matchSearch && matchDept && matchGroup;
     });
-  }, [employees, searchQuery, selectedDept]);
+  }, [employees, searchQuery, selectedDept, selectedGroupFilter, subTeams]);
 
   // Abertura do modal de edição
   const handleOpenEdit = (emp: Employee) => {
@@ -277,7 +328,7 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
         </div>
 
         <div className="flex flex-wrap items-center gap-3 relative z-10 shrink-0">
-          {isRhUser && (
+          {(isRhUser || Boolean(activeEmployee?.id)) && (
             <div
               className={`inline-flex items-center p-1 rounded-full border ${
                 isDark ? 'bg-[#0b0c10]/90 border-white/10' : 'bg-slate-100 border-slate-200'
@@ -329,7 +380,7 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
                     : undefined
                 }
               >
-                <span>Grupos por Gestor</span>
+                <span>{isRhUser ? 'Grupos & Equipes' : 'Minhas Equipes'}</span>
                 <span
                   className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
                     activeSubTab === 'grupos'
@@ -339,9 +390,9 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
                         : 'bg-slate-200 text-slate-700'
                   }`}
                 >
-                  {groupsResult.stats.totalGroups}
+                  {isRhUser ? groupsResult.stats.totalGroups : mySubTeamsCount}
                 </span>
-                {groupsResult.stats.unassignedCount > 0 && (
+                {isRhUser && groupsResult.stats.unassignedCount > 0 && (
                   <span
                     className="w-2 h-2 rounded-full bg-amber-400 shrink-0"
                     title={`${groupsResult.stats.unassignedCount} colaborador(es) sem gestor vinculado`}
@@ -466,10 +517,26 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
               ))}
             </select>
           </div>
+
+          {activeSubTab === 'colaboradores' && groupFilterOptions.length > 0 && (
+            <TeamGroupFilterSelect
+              value={selectedGroupFilter}
+              onChange={setSelectedGroupFilter}
+              options={groupFilterOptions}
+              isDark={isDark}
+              allLabel="Todas as Equipes"
+              ariaLabel="Filtrar colaboradores por grupo ou equipe"
+              className={`w-full sm:w-56 px-3.5 py-2.5 rounded-xl text-xs font-semibold border outline-none cursor-pointer truncate ${
+                isDark
+                  ? 'bg-[#0b0c10] border-[#252A3A] text-white focus:border-[#f89642]'
+                  : 'bg-slate-50 border-slate-200 text-slate-900 focus:border-[#96183c]'
+              }`}
+            />
+          )}
         </div>
 
-        {/* Modo de Exibição (Grid / Tabela) - oculto na sub-aba Grupos por Gestor */}
-        {(!isRhUser || activeSubTab === 'colaboradores') && (
+        {/* Modo de Exibição (Grid / Tabela) - oculto na sub-aba Grupos / Minhas Equipes */}
+        {activeSubTab === 'colaboradores' && (
           <div className={`flex items-center gap-1 p-1 rounded-xl border ${isDark ? 'bg-[#0b0c10] border-[#252A3A]' : 'bg-slate-100 border-slate-200'}`}>
             <button
               onClick={() => setViewMode('grid')}
@@ -497,8 +564,8 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
         )}
       </div>
 
-      {/* Exibição: Grupos por Gestor (RH) ou Colaboradores */}
-      {isRhUser && activeSubTab === 'grupos' ? (
+      {/* Exibição: Grupos por Gestor (RH), Minhas Equipes (Gestor) ou Colaboradores */}
+      {activeSubTab === 'grupos' && isRhUser ? (
         <ManagerGroupsSection
           employees={employees}
           groupsResult={groupsResult}
@@ -507,11 +574,27 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
           searchQuery={searchQuery}
           selectedDept={selectedDept}
           isDark={isDark}
+          groupMetaByManagerId={groupMetaByManagerId}
+          subTeams={subTeams}
+          usingLocalFallback={usingLocalGroupsFallback}
           onEditEmployee={handleOpenEdit}
           onUpdateEmployee={onUpdateEmployee}
           onUpdateEmployeesBatch={onUpdateEmployeesBatch}
           onOpenTeamChat={onOpenTeamChat}
           onNavigateToApprovals={onNavigateToApprovals}
+          onSaveGroupMeta={onSaveGroupMeta}
+          onSaveSubTeam={onSaveSubTeam}
+          onDeleteSubTeam={onDeleteSubTeam}
+        />
+      ) : activeSubTab === 'grupos' && activeEmployee ? (
+        <ManagerSubTeamsSection
+          manager={activeEmployee}
+          employees={employees}
+          subTeams={subTeams}
+          isDark={isDark}
+          usingLocalFallback={usingLocalGroupsFallback}
+          onSaveSubTeam={onSaveSubTeam}
+          onDeleteSubTeam={onDeleteSubTeam}
         />
       ) : filteredEmployees.length === 0 ? (
         <div className={`p-12 rounded-3xl border text-center space-y-4 ${

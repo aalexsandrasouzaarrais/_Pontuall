@@ -14,11 +14,13 @@ import {
 import { Employee, Shift, ShiftTemplate, ShiftType } from '@/types';
 import { getStoredWorkplaces, getScopedDepartmentsStorageKey, registerWorkplaceIfNew, getDeletedWorkplaceIds, WorkplaceLocation } from '@/shared/services/workplaceService';
 import { getSchedulableEmployees } from '@/shared/utils/employeeUtils';
+import { TeamSubGroup } from '@/shared/utils/teamGroupUtils';
 
 export interface ShiftTemplatesModalProps {
   isOpen: boolean;
   onClose: () => void;
   employees: Employee[];
+  subTeams?: TeamSubGroup[];
   currentWeekStart: Date;
   currentWeekShifts: Shift[];
   allShifts?: Shift[];
@@ -104,6 +106,7 @@ export const ShiftTemplatesModal: React.FC<ShiftTemplatesModalProps> = ({
   isOpen,
   onClose,
   employees,
+  subTeams = [],
   currentWeekStart,
   currentWeekShifts,
   allShifts,
@@ -200,6 +203,23 @@ export const ShiftTemplatesModal: React.FC<ShiftTemplatesModalProps> = ({
   const schedulableEmployees = useMemo(() => {
     return getSchedulableEmployees(employees);
   }, [employees]);
+
+  // Sub-equipes com pelo menos 1 colaborador escalável para seleção rápida com 1 clique
+  const quickSelectSubTeams = useMemo(() => {
+    const schedulableIdSet = new Set(schedulableEmployees.map((e) => e.id));
+    return (subTeams || [])
+      .map((st) => {
+        const memberIds = Array.from(
+          new Set((st.memberIds || []).filter((id) => schedulableIdSet.has(id)))
+        );
+        return {
+          ...st,
+          schedulableMemberIds: memberIds,
+        };
+      })
+      .filter((st) => st.name && st.schedulableMemberIds.length > 0)
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  }, [subTeams, schedulableEmployees]);
 
   // Selected collaborators (defaults to all schedulable employees selected)
   const [selectedEmployeeIds, setSelectedEmployeeIds] = useState<string[]>(() => 
@@ -644,6 +664,60 @@ export const ShiftTemplatesModal: React.FC<ShiftTemplatesModalProps> = ({
                   {selectedEmployeeIds.length === schedulableEmployees.length ? 'Desmarcar Todos' : 'Marcar Todos'}
                 </button>
               </div>
+
+              {quickSelectSubTeams.length > 0 && (
+                <div className="space-y-1.5">
+                  <span className={`text-[10.5px] font-semibold block ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                    Seleção rápida por Equipe / Turma:
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedEmployeeIds(schedulableEmployees.map((e) => e.id))}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all cursor-pointer ${
+                        selectedEmployeeIds.length === schedulableEmployees.length && schedulableEmployees.length > 0
+                          ? isDark
+                            ? 'bg-[#F59242]/20 border-[#F59242] text-[#F9DE97]'
+                            : 'bg-[#9F243C]/10 border-[#9F243C] text-[#640C1E]'
+                          : isDark
+                            ? 'bg-[#181922] border-[#282a33] text-slate-300 hover:border-white/25'
+                            : 'bg-white border-[#E8DCCB] text-slate-700 hover:border-[#9F243C]/40'
+                      }`}
+                    >
+                      Todos ({schedulableEmployees.length})
+                    </button>
+                    {quickSelectSubTeams.map((team) => {
+                      const isExactTeamSelected =
+                        selectedEmployeeIds.length === team.schedulableMemberIds.length &&
+                        team.schedulableMemberIds.every((id) => selectedEmployeeIds.includes(id));
+                      return (
+                        <button
+                          key={team.id}
+                          type="button"
+                          onClick={() => setSelectedEmployeeIds(team.schedulableMemberIds)}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-bold border inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                            isExactTeamSelected
+                              ? isDark
+                                ? 'bg-[#F59242]/20 border-[#F59242] text-[#F9DE97]'
+                                : 'bg-[#9F243C]/10 border-[#9F243C] text-[#640C1E]'
+                              : isDark
+                                ? 'bg-[#181922] border-[#282a33] text-slate-300 hover:border-white/25'
+                                : 'bg-white border-[#E8DCCB] text-slate-700 hover:border-[#9F243C]/40'
+                          }`}
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: team.color || '#F59242' }}
+                          />
+                          <span>
+                            {team.name} ({team.schedulableMemberIds.length})
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Grid 2 Colunas de Colaboradores */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

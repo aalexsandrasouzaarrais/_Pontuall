@@ -400,6 +400,7 @@ export interface TimeOffExportFilters {
   timeOffType: 'all' | TimeOffCategory;
   status: 'all' | 'approved' | 'pending' | 'rejected';
   employeeId?: string;
+  allowedEmployeeIds?: Set<string> | null;
 }
 
 export function buildEmployeeFilenameSlug(name?: string | null): string {
@@ -431,6 +432,9 @@ export function filterTimeOffRequestsForExport(
       const empContract = emp?.contractType || 'CLT';
       const category = resolveTimeOffCategory(r.timeOffType);
 
+      if (filters.allowedEmployeeIds && !filters.allowedEmployeeIds.has(r.employeeId)) {
+        return false;
+      }
       if (filters.employeeId && filters.employeeId !== 'all' && r.employeeId !== filters.employeeId) {
         return false;
       }
@@ -464,7 +468,8 @@ export function filterTimeOffRequestsForExport(
 export function buildTimeOffCsv(
   requests: TimeOffRequest[],
   employees: Employee[],
-  competenceMonth: string = 'all'
+  competenceMonth: string = 'all',
+  resolveGroupLabel?: (employeeId: string) => string
 ): string {
   const empMap = new Map<string, Employee>();
   for (const emp of employees || []) {
@@ -475,6 +480,7 @@ export function buildTimeOffCsv(
     'Colaborador',
     'Matrícula',
     'Departamento',
+    ...(resolveGroupLabel ? ['Grupo / Equipe'] : []),
     'Cargo',
     'Regime',
     'Tipo de Folga / Afastamento',
@@ -508,6 +514,7 @@ export function buildTimeOffCsv(
       sanitizeCsvCell(emp?.name || r.employeeName || 'Colaborador'),
       sanitizeCsvCell(emp?.registrationId || '—'),
       sanitizeCsvCell(emp?.department || 'Geral'),
+      ...(resolveGroupLabel ? [sanitizeCsvCell(resolveGroupLabel(r.employeeId))] : []),
       sanitizeCsvCell(emp?.role || 'Colaborador'),
       sanitizeCsvCell(emp?.contractType || 'CLT'),
       sanitizeCsvCell(meta.label),
