@@ -638,6 +638,56 @@ describe('brandingDomain', () => {
     expect(fromIndividual.config.appName).toBe('Meu App');
   });
 
+  it('builds full multi-color light calendar header gradients containing every swatch for all 11 presets and custom palettes', () => {
+    for (const preset of BRAND_THEME_PRESETS) {
+      expect(preset.calendarHeaderStops).toBeDefined();
+      expect(preset.calendarHeaderStops!.length).toBeGreaterThanOrEqual(preset.swatches.length);
+
+      for (const stop of preset.calendarHeaderStops!) {
+        expect(isValidHexColor(stop)).toBe(true);
+      }
+
+      const upperStops = preset.calendarHeaderStops!.map((hex) => hex.toUpperCase());
+      for (const swatch of preset.swatches) {
+        expect(upperStops).toContain(swatch.toUpperCase());
+      }
+
+      const lightVars = buildBrandingCssVariables(
+        {
+          ...DEFAULT_PONTUAL_BRANDING,
+          presetId: preset.id,
+          palette: { ...preset.palette },
+        },
+        'light'
+      );
+      const headerGrad = lightVars['--brand-calendar-header-gradient'];
+      expect(headerGrad).toContain('linear-gradient(90deg,');
+      for (const swatch of preset.swatches) {
+        expect(headerGrad.toUpperCase()).toContain(swatch.toUpperCase());
+      }
+    }
+
+    const customLightVars = buildBrandingCssVariables(
+      {
+        ...DEFAULT_PONTUAL_BRANDING,
+        presetId: null,
+        palette: {
+          primary: '#1E40AF',
+          secondary: '#0F172A',
+          accent: '#38BDF8',
+          background: '#F0F9FF',
+          surface: '#FFFFFF',
+        },
+      },
+      'light'
+    );
+    const customGrad = customLightVars['--brand-calendar-header-gradient'];
+    expect(customGrad).toContain('linear-gradient(90deg,');
+    for (const hex of ['#1E40AF', '#0F172A', '#38BDF8', '#F0F9FF']) {
+      expect(customGrad.toUpperCase()).toContain(hex);
+    }
+  });
+
   it('resolves mode-specific light/dark icons with legacy favicon fallback and achieves preset-level CSS parity with readable secondary colors in Minha Marca', () => {
     const lightUrl = 'data:image/png;base64,LIGHTICON=';
     const darkUrl = 'data:image/png;base64,DARKICON=';

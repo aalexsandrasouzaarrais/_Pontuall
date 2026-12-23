@@ -90,6 +90,14 @@ function formatYearMonthLabel(ym: string): string {
   return ym;
 }
 
+import { TeamGroupFilterSelect } from '@/shared/components/TeamGroupFilterSelect';
+import {
+  ManagerGroupMetaMap,
+  TeamSubGroup,
+  buildTeamGroupFilterOptions,
+  matchesTeamGroupFilter,
+} from '@/shared/utils/teamGroupUtils';
+
 interface ManagerPjDeliverablesViewProps {
   employees: Employee[];
   pjReports: PjDeliverableReport[];
@@ -98,6 +106,8 @@ interface ManagerPjDeliverablesViewProps {
   onRejectReport?: (id: string, reason?: string) => void;
   isDark?: boolean;
   isRh?: boolean;
+  groupMetaByManagerId?: ManagerGroupMetaMap;
+  subTeams?: TeamSubGroup[];
 }
 
 export const ManagerPjDeliverablesView: React.FC<ManagerPjDeliverablesViewProps> = ({
@@ -108,11 +118,14 @@ export const ManagerPjDeliverablesView: React.FC<ManagerPjDeliverablesViewProps>
   onRejectReport,
   isDark = true,
   isRh = false,
+  groupMetaByManagerId = {},
+  subTeams = [],
 }) => {
   const [localReports, setLocalReports] = useState<PjDeliverableReport[]>(() => pjReports.filter(r => r.period && !r.period.startsWith("__") && (r.status as string) !== "draft"));
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>('all');
+  const [selectedGroupFilter, setSelectedGroupFilter] = useState<string>('all');
   const [selectedMonth, setSelectedMonth] = useState<string>('all');
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [rejectionModalId, setRejectionModalId] = useState<string | null>(null);
@@ -293,10 +306,29 @@ export const ManagerPjDeliverablesView: React.FC<ManagerPjDeliverablesViewProps>
     return Array.from(monthSet).sort((a, b) => b.localeCompare(a));
   }, [collaboratorGroups]);
 
-  // Filtro de busca, colaborador, mês e status
+  const groupOptions = useMemo(
+    () =>
+      buildTeamGroupFilterOptions({
+        employees,
+        groupMetaMap: groupMetaByManagerId,
+        subTeams,
+        includeManagerGroups: Boolean(isRh),
+        includeUnassigned: Boolean(isRh),
+        scopedManagerId: !isRh ? activeEmployee?.id : undefined,
+      }),
+    [employees, groupMetaByManagerId, subTeams, isRh, activeEmployee?.id]
+  );
+
+  // Filtro de busca, grupo/equipe, colaborador, mês e status
   const filteredGroups = useMemo(() => {
     return collaboratorGroups
       .map(group => {
+        if (selectedGroupFilter !== 'all') {
+          const emp = employees.find(e => e.id === group.employeeId);
+          if (!matchesTeamGroupFilter(emp, selectedGroupFilter, employees, subTeams)) {
+            return null;
+          }
+        }
         if (selectedEmployeeId !== 'all' && group.employeeId !== selectedEmployeeId) {
           return null;
         }
@@ -358,7 +390,7 @@ export const ManagerPjDeliverablesView: React.FC<ManagerPjDeliverablesViewProps>
         };
       })
       .filter(Boolean) as typeof collaboratorGroups;
-  }, [collaboratorGroups, selectedEmployeeId, selectedMonth, statusFilter, searchQuery]);
+  }, [collaboratorGroups, selectedGroupFilter, selectedEmployeeId, selectedMonth, statusFilter, searchQuery, employees, subTeams]);
 
   // Contadores Globais (baseados nas tarefas para refletir homologação por tarefa e por fechamento)
   const allTasksFlat = useMemo(
@@ -631,12 +663,12 @@ export const ManagerPjDeliverablesView: React.FC<ManagerPjDeliverablesViewProps>
       )}
 
       {/* Barra de Filtros: Busca, Seleção de Prestador PJ e Status */}
-      <div className={`p-4 rounded-2xl border flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 ${
+      <div className={`p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 ${
         isDark ? 'bg-[#151822] border-[#252A3A]' : 'bg-white border-slate-200 shadow-sm'
       }`}>
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 flex-1">
+        <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
           {/* Busca */}
-          <div className="relative flex-1 max-w-md">
+          <div className="relative flex-1 min-w-[200px] max-w-md">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -651,11 +683,27 @@ export const ManagerPjDeliverablesView: React.FC<ManagerPjDeliverablesViewProps>
             />
           </div>
 
+          <TeamGroupFilterSelect
+            value={selectedGroupFilter}
+            onChange={(val) => {
+              setSelectedGroupFilter(val);
+              setSelectedEmployeeId('all');
+            }}
+            options={groupOptions}
+            isDark={isDark}
+            ariaLabel="Filtrar entregas PJ por grupo ou equipe"
+            className={`px-3.5 py-2 max-w-[220px] truncate rounded-xl text-xs font-semibold border outline-none cursor-pointer ${
+              isDark
+                ? 'bg-[#0b0d13] border-[#252A3A] text-white focus:border-[#f89847]'
+                : 'bg-slate-50 border-slate-200 text-slate-900 focus:border-[#96183c]'
+            }`}
+          />
+
           {/* Seletor de Colaborador PJ */}
           <select
             value={selectedEmployeeId}
             onChange={e => setSelectedEmployeeId(e.target.value)}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold border outline-none cursor-pointer ${
+            className={`px-3.5 py-2 max-w-[230px] truncate rounded-xl text-xs font-semibold border outline-none cursor-pointer ${
               isDark 
                 ? 'bg-[#0b0d13] border-[#252A3A] text-white focus:border-[#f89847]' 
                 : 'bg-slate-50 border-slate-200 text-slate-900 focus:border-[#96183c]'
@@ -673,7 +721,7 @@ export const ManagerPjDeliverablesView: React.FC<ManagerPjDeliverablesViewProps>
           <select
             value={selectedMonth}
             onChange={e => setSelectedMonth(e.target.value)}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold border outline-none cursor-pointer ${
+            className={`px-3.5 py-2 max-w-[180px] truncate rounded-xl text-xs font-semibold border outline-none cursor-pointer ${
               isDark 
                 ? 'bg-[#0b0d13] border-[#252A3A] text-white focus:border-[#f89847]' 
                 : 'bg-slate-50 border-slate-200 text-slate-900 focus:border-[#96183c]'
@@ -689,7 +737,7 @@ export const ManagerPjDeliverablesView: React.FC<ManagerPjDeliverablesViewProps>
         </div>
 
         {/* Botões de Status */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0 shrink-0">
           {([
             { id: 'all', label: 'Todos' },
             { id: 'pending', label: `Pendentes (${pendingCount})` },

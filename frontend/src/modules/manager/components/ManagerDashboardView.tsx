@@ -39,6 +39,13 @@ import {
   formatOvertimeDestinationShort,
 } from '@/shared/utils/overtimeUtils';
 import { sanitizeCsvCell } from '@/shared/utils/security';
+import {
+  ManagerGroupMetaMap,
+  TeamSubGroup,
+  buildGroupFilenameSlug,
+  buildTeamGroupFilterOptions,
+  resolveEmployeeGroupLabels,
+} from '@/shared/utils/teamGroupUtils';
 import { showPolishedToast } from '@/components/ui/halo-toast';
 import { logAuditEvent } from '@/modules/audit/services/auditService';
 import { ManagerTabId } from './ManagerSidebar';
@@ -61,6 +68,8 @@ interface ManagerDashboardViewProps {
   activeEmployee?: Employee;
   isDark: boolean;
   isRh?: boolean;
+  groupMetaByManagerId?: ManagerGroupMetaMap;
+  subTeams?: TeamSubGroup[];
   onNavigateTab: (tab: ManagerTabId) => void;
 }
 
@@ -76,6 +85,7 @@ function createDefaultFilters(): DashboardFilters {
     employeeId: 'all',
     contractType: 'all',
     occurrenceFocus: 'all',
+    groupFilter: 'all',
   };
 }
 
@@ -87,6 +97,9 @@ export const ManagerDashboardView: React.FC<ManagerDashboardViewProps> = ({
   pjReports,
   activeEmployee,
   isDark,
+  isRh = false,
+  groupMetaByManagerId = {},
+  subTeams = [],
   onNavigateTab,
 }) => {
   const { branding } = useTheme();
@@ -109,6 +122,19 @@ export const ManagerDashboardView: React.FC<ManagerDashboardViewProps> = ({
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
   }, [employees]);
 
+  const groupOptions = useMemo(
+    () =>
+      buildTeamGroupFilterOptions({
+        employees,
+        groupMetaMap: groupMetaByManagerId,
+        subTeams,
+        includeManagerGroups: Boolean(isRh),
+        includeUnassigned: Boolean(isRh),
+        scopedManagerId: !isRh ? activeEmployee?.id : undefined,
+      }),
+    [employees, groupMetaByManagerId, subTeams, isRh, activeEmployee?.id]
+  );
+
   const analytics = useMemo(
     () =>
       computeManagerAnalytics({
@@ -118,8 +144,9 @@ export const ManagerDashboardView: React.FC<ManagerDashboardViewProps> = ({
         requests,
         pjReports,
         filters,
+        subTeams,
       }),
-    [employees, shifts, justifications, requests, pjReports, filters]
+    [employees, shifts, justifications, requests, pjReports, filters, subTeams]
   );
 
   const dashboardAlerts = useMemo(
@@ -160,6 +187,7 @@ export const ManagerDashboardView: React.FC<ManagerDashboardViewProps> = ({
       'Data',
       'Colaborador',
       'Departamento',
+      'Grupo / Equipe',
       'Regime',
       'Escala Prevista',
       'Ponto Realizado',
@@ -190,6 +218,9 @@ export const ManagerDashboardView: React.FC<ManagerDashboardViewProps> = ({
         sanitizeCsvCell(formatDateBR(r.dateIso)),
         sanitizeCsvCell(r.employee?.name || 'Colaborador'),
         sanitizeCsvCell(r.department),
+        sanitizeCsvCell(
+          resolveEmployeeGroupLabels(r.employee, employees, groupMetaByManagerId, subTeams)
+        ),
         sanitizeCsvCell(r.employee?.contractType || 'CLT'),
         sanitizeCsvCell(
           r.shift.startTime && r.shift.endTime
@@ -217,7 +248,13 @@ export const ManagerDashboardView: React.FC<ManagerDashboardViewProps> = ({
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = `dashboard-gestao-${filters.startDate}-a-${filters.endDate}-${getTodayDateString()}.csv`;
+    const groupSlug = buildGroupFilenameSlug(
+      filters.groupFilter,
+      employees,
+      groupMetaByManagerId,
+      subTeams
+    );
+    link.download = `dashboard-gestao-${filters.startDate}-a-${filters.endDate}${groupSlug ? `-${groupSlug}` : ''}-${getTodayDateString()}.csv`;
     link.click();
     URL.revokeObjectURL(link.href);
 
@@ -227,11 +264,12 @@ export const ManagerDashboardView: React.FC<ManagerDashboardViewProps> = ({
       action: 'exportar',
       entityName: 'relatorio_csv',
       targetName: 'Dashboard Gerencial CSV',
-      summary: `Exportou relatório do Dashboard Gerencial em CSV (${searchedDrilldown.length} linha(s), período ${filters.startDate} a ${filters.endDate}).`,
+      summary: `Exportou relatório do Dashboard Gerencial em CSV (${searchedDrilldown.length} linha(s), período ${filters.startDate} a ${filters.endDate}${groupSlug ? `, grupo: ${groupSlug}` : ''}).`,
       metadata: {
         periodoInicio: filters.startDate,
         periodoFim: filters.endDate,
         filtroDepartamento: filters.department,
+        filtroGrupo: filters.groupFilter || 'all',
         filtroContrato: filters.contractType,
         linhasExportadas: searchedDrilldown.length,
       },
@@ -426,6 +464,8 @@ export const ManagerDashboardView: React.FC<ManagerDashboardViewProps> = ({
         onExportCsv={handleExportDashboardCsv}
         departments={departments}
         employees={employees}
+        groupOptions={groupOptions}
+        subTeams={subTeams}
         isDark={isDark}
         totalMatchingRows={searchedDrilldown.length}
       />

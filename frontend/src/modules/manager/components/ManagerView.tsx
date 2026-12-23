@@ -30,6 +30,21 @@ import { buildEmployeeFilenameSlug } from '@/modules/requests/domain/timeOffDoma
 import { RhAuditView } from '@/modules/audit/components/RhAuditView';
 import { isRhAuditor } from '@/modules/audit/domain/auditDomain';
 import { logAuditEvent } from '@/modules/audit/services/auditService';
+import { showPolishedToast } from '@/components/ui/halo-toast';
+import {
+  ManagerGroupMetaMap,
+  TeamSubGroup,
+  buildGroupFilenameSlug,
+  matchesTeamGroupFilter,
+  resolveEmployeeGroupLabels,
+} from '@/shared/utils/teamGroupUtils';
+import {
+  deleteTeamSubGroup,
+  fetchCompanyTeamGroups,
+  getTeamGroupsCacheKey,
+  saveManagerGroupMeta,
+  saveTeamSubGroup,
+} from '../services/managerGroupConfigService';
 
 interface ManagerViewProps {
   employees: Employee[];
@@ -102,6 +117,184 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
     onTabChangeProp?.(tab);
   };
   const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false);
+  const [groupMetaByManagerId, setGroupMetaByManagerId] = useState<ManagerGroupMetaMap>({});
+  const [subTeams, setSubTeams] = useState<TeamSubGroup[]>([]);
+  const [usingLocalGroupsFallback, setUsingLocalGroupsFallback] = useState(false);
+  const isRhUser = isRhAuditor(activeEmployee);
+  const effectiveCompanyId = React.useMemo(
+    () =>
+      activeEmployee?.companyId ||
+      employees.find((e) => e?.companyId)?.companyId ||
+      undefined,
+    [activeEmployee?.companyId, employees]
+  );
+
+  React.useEffect(() => {
+    if (isRhUser && activeTab === 'tarefas') {
+      setActiveTab('orbit');
+    }
+  }, [isRhUser, activeTab]);
+
+  const refreshCompanyTeamGroups = React.useCallback(
+    async (isActiveRef?: { current: boolean }) => {
+      const res = await fetchCompanyTeamGroups(effectiveCompanyId);
+      if (isActiveRef && !isActiveRef.current) return;
+      setGroupMetaByManagerId(res.groupMetaByManagerId);
+      setSubTeams(res.subTeams);
+      setUsingLocalGroupsFallback(Boolean(res.usingLocalFallback));
+    },
+    [effectiveCompanyId]
+  );
+
+  React.useEffect(() => {
+    const activeRef = { current: true };
+    void refreshCompanyTeamGroups(activeRef);
+    return () => {
+      activeRef.current = false;
+    };
+  }, [refreshCompanyTeamGroups, activeTab]);
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const expectedKey = getTeamGroupsCacheKey(effectiveCompanyId);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === expectedKey) {
+        void refreshCompanyTeamGroups();
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [effectiveCompanyId, refreshCompanyTeamGroups]);
+
+  const localFallbackSuffix =
+    ' (Salvo apenas neste navegador — execute backend/scripts/20_grupos_equipes.sql no Supabase para sincronizar entre Gestor e RH.)';
+
+  const handleSaveGroupMeta = async (payload: {
+    managerId: string;
+    name: string;
+    description?: string;
+  }) => {
+    const targetMgr = employees.find((e) => e.id === payload.managerId);
+    const prevName = groupMetaByManagerId[payload.managerId]?.name || null;
+    const res = await saveManagerGroupMeta({
+      companyId: effectiveCompanyId,
+      managerId: payload.managerId,
+      name: payload.name,
+      description: payload.description,
+      updatedById: activeEmployee?.id,
+    });
+    if (!res.ok) return;
+
+    setUsingLocalGroupsFallback(Boolean(res.usingLocalFallback));
+    setGroupMetaByManagerId((prev) => {
+      const next = { ...prev };
+      if (res.meta) next[payload.managerId] = res.meta;
+      else delete next[payload.managerId];
+      return next;
+    });
+
+    void logAuditEvent({
+      actor: activeEmployee,
+      module: 'equipe',
+      action: 'editar',
+      entityName: 'grupo_equipe',
+      entityId: payload.managerId,
+      targetName: targetMgr?.name || 'Gestor',
+      summary: res.meta
+        ? `Definiu o nome do grupo de ${targetMgr?.name || 'gestor'} como "${res.meta.name}".`
+        : `Removeu o nome personalizado do grupo de ${targetMgr?.name || 'gestor'}.`,
+      before: { nomeGrupo: prevName },
+      after: { nomeGrupo: res.meta?.name || null },
+    });
+
+    showPolishedToast({
+      id: `group-meta-${payload.managerId}`,
+      title: res.meta ? 'Nome do grupo salvo' : 'Nome do grupo removido',
+      description: `${
+        res.meta
+          ? `O grupo de ${targetMgr?.name || 'gestor'} agora aparece como "${res.meta.name}".`
+          : 'O grupo voltou ao nome padrão.'
+      }${res.usingLocalFallback ? localFallbackSuffix : ''}`,
+      rimVariant: res.usingLocalFallback ? 'default' : 'success',
+    });
+  };
+
+  const handleSaveSubTeam = async (payload: {
+    id?: string;
+    managerId: string;
+    name: string;
+    description?: string;
+    color?: string;
+    memberIds: string[];
+  }) => {
+    const isEdit = Boolean(payload.id);
+    const res = await saveTeamSubGroup({
+      ...payload,
+      companyId: effectiveCompanyId,
+      actorId: activeEmployee?.id,
+    });
+    if (!res.ok || !res.subTeam) return;
+    const saved = res.subTeam;
+
+    setUsingLocalGroupsFallback(Boolean(res.usingLocalFallback));
+    setSubTeams((prev) => {
+      const exists = prev.some((s) => s.id === saved.id);
+      const next = exists
+        ? prev.map((s) => (s.id === saved.id ? saved : s))
+        : [...prev, saved];
+      return next.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+    });
+
+    void logAuditEvent({
+      actor: activeEmployee,
+      module: 'equipe',
+      action: isEdit ? 'editar' : 'criar',
+      entityName: 'subequipe',
+      entityId: saved.id,
+      targetName: saved.name,
+      summary: `${isEdit ? 'Atualizou' : 'Criou'} a sub-equipe "${saved.name}" (${saved.memberIds.length} integrante(s)).`,
+      after: {
+        nome: saved.name,
+        integrantes: saved.memberIds.length,
+      },
+    });
+
+    showPolishedToast({
+      id: `subteam-save-${saved.id}`,
+      title: isEdit ? 'Equipe atualizada' : 'Equipe criada',
+      description: `"${saved.name}" salva com ${saved.memberIds.length} integrante(s). Já disponível nos filtros e Templates de Escala.${res.usingLocalFallback ? localFallbackSuffix : ''}`,
+      rimVariant: res.usingLocalFallback ? 'default' : 'success',
+    });
+  };
+
+  const handleDeleteSubTeam = async (subTeamId: string) => {
+    const target = subTeams.find((s) => s.id === subTeamId);
+    const res = await deleteTeamSubGroup({
+      companyId: effectiveCompanyId,
+      subTeamId,
+    });
+    setUsingLocalGroupsFallback(Boolean(res.usingLocalFallback));
+    setSubTeams((prev) => prev.filter((s) => s.id !== subTeamId));
+
+    if (target) {
+      void logAuditEvent({
+        actor: activeEmployee,
+        module: 'equipe',
+        action: 'excluir',
+        entityName: 'subequipe',
+        entityId: subTeamId,
+        targetName: target.name,
+        summary: `Excluiu a sub-equipe "${target.name}".`,
+      });
+    }
+
+    showPolishedToast({
+      id: `subteam-del-${subTeamId}`,
+      title: 'Equipe excluída',
+      description: 'Os colaboradores continuam vinculados normalmente ao gestor.',
+      rimVariant: 'default',
+    });
+  };
 
   React.useEffect(() => {
     if (activeTab === 'chat') {
@@ -122,13 +315,15 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
     targetMonth?: string,
     targetDept?: string,
     targetEmployeeId?: string,
-    targetContractType?: 'all' | 'CLT' | 'PJ' | 'TEMPORARIO'
+    targetContractType?: 'all' | 'CLT' | 'PJ' | 'TEMPORARIO',
+    targetGroupFilter?: string
   ) => {
     // Relatório de Auditoria de Ponto & Banco de Horas (Conformidade Portaria MTE 671/2021)
     const headers = [
       'Colaborador',
       'Matrícula',
       'Departamento',
+      'Grupo / Equipe',
       'Data do Turno',
       'Início Previsto',
       'Fim Previsto',
@@ -169,15 +364,26 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
         })
       : deptFilteredShifts;
 
+    const groupFilteredShifts =
+      targetGroupFilter && targetGroupFilter !== 'all'
+        ? contractFilteredShifts.filter((s) => {
+            const emp = employees.find((e) => e.id === s.employeeId);
+            return matchesTeamGroupFilter(emp, targetGroupFilter, employees, subTeams);
+          })
+        : contractFilteredShifts;
+
     const targetShifts = targetEmployeeId && targetEmployeeId !== 'all'
-      ? contractFilteredShifts.filter(s => s.employeeId === targetEmployeeId)
-      : contractFilteredShifts;
+      ? groupFilteredShifts.filter(s => s.employeeId === targetEmployeeId)
+      : groupFilteredShifts;
 
     const rows = targetShifts.map(s => {
       const emp = employees.find(e => e.id === s.employeeId);
       const name = sanitizeCsvCell(emp?.name || 'Não informado');
       const matricula = sanitizeCsvCell(emp?.registrationId || '—');
       const dept = sanitizeCsvCell(emp?.department || 'Geral');
+      const groupLabel = sanitizeCsvCell(
+        resolveEmployeeGroupLabels(emp, employees, groupMetaByManagerId, subTeams)
+      );
       
       // Formata a data para padrão brasileiro DD/MM/AAAA no CSV
       let date = s.date || '';
@@ -274,6 +480,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
         name,
         matricula,
         dept,
+        groupLabel,
         sanitizeCsvCell(date || '—'),
         sanitizeCsvCell(scheduledStart),
         sanitizeCsvCell(scheduledEnd),
@@ -314,8 +521,14 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
     const contractSlug = targetContractType && targetContractType !== 'all'
       ? `-${targetContractType.toLowerCase()}`
       : '';
+    const groupSlug = buildGroupFilenameSlug(
+      targetGroupFilter,
+      employees,
+      groupMetaByManagerId,
+      subTeams
+    );
     const empSlug = buildEmployeeFilenameSlug(selectedEmp?.name);
-    link.download = `folha-presencas-${filenameSuffix}${contractSlug}${empSlug ? `-${empSlug}` : ''}.csv`;
+    link.download = `folha-presencas-${filenameSuffix}${groupSlug ? `-${groupSlug}` : ''}${contractSlug}${empSlug ? `-${empSlug}` : ''}.csv`;
     link.click();
     URL.revokeObjectURL(link.href);
 
@@ -325,10 +538,11 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
       action: 'exportar',
       entityName: 'relatorio_csv',
       targetName: 'Folha de Presenças CSV',
-      summary: `Exportou folha de presenças em CSV (${targetShifts.length} linha(s), mês: ${targetMonth || 'todos'}, setor: ${targetDept || 'todos'}).`,
+      summary: `Exportou folha de presenças em CSV (${targetShifts.length} linha(s), mês: ${targetMonth || 'todos'}, setor: ${targetDept || 'todos'}${groupSlug ? `, grupo: ${groupSlug}` : ''}).`,
       metadata: {
         filtroMes: targetMonth || 'all',
         filtroDepartamento: targetDept || 'all',
+        filtroGrupo: targetGroupFilter || 'all',
         filtroContrato: targetContractType || 'all',
         linhasExportadas: targetShifts.length,
         ...(selectedEmp ? { colaborador: selectedEmp.name } : {}),
@@ -400,8 +614,6 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
     }
   };
 
-  const isRhUser = isRhAuditor(activeEmployee);
-
   return <>
     <div className={`flex flex-col md:flex-row flex-1 w-full min-h-[calc(100vh-50px)] overflow-hidden transition-colors duration-300 manager-scope ${theme} ${
       isDark ? 'bg-[#0f1117]' : 'bg-[#f8fafc] text-slate-800'
@@ -413,8 +625,8 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
         onToggleCollapse={() => setCollapsed(value => !value)}
         onOpenCalendarOrbit={() => setActiveTab('orbit')}
         onAddShift={() => createShift()}
-        pendingRequestsCount={pendingRequestsCount}
-        pendingPjCount={pjReports.filter(p => p.status === 'pending').length}
+        pendingRequestsCount={isRhUser ? 0 : pendingRequestsCount}
+        pendingPjCount={isRhUser ? 0 : pjReports.filter(p => p.status === 'pending').length}
         notificationsCount={notificationsCount}
         onOpenNotifications={onOpenNotifications}
         unreadChatCount={unreadChatCount}
@@ -445,6 +657,8 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
             theme={theme}
             activeEmployee={activeEmployee}
             isRh={isRhUser}
+            groupMetaByManagerId={groupMetaByManagerId}
+            subTeams={subTeams}
           />
         ) : activeTab === 'treinamentos' ? (
           <ErrorBoundary fallbackTitle="Treinamentos & Meet" fallbackMessage="Ocorreu uma instabilidade ao carregar o módulo de treinamentos.">
@@ -454,6 +668,8 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
               activeEmployee={activeEmployee}
               isDark={isDark}
               isRh={isRhUser}
+              groupMetaByManagerId={groupMetaByManagerId}
+              subTeams={subTeams}
               onShiftCreated={onTrainingShiftCreated}
               onNavigateToCalendar={() => setActiveTab('orbit')}
             />
@@ -469,6 +685,8 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
               activeEmployee={activeEmployee}
               isDark={isDark}
               isRh={isRhUser}
+              groupMetaByManagerId={groupMetaByManagerId}
+              subTeams={subTeams}
               onNavigateTab={setActiveTab}
             />
           </ErrorBoundary>
@@ -481,12 +699,15 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
             onRejectReport={onRejectPjReport}
             isDark={isDark}
             isRh={isRhUser}
+            groupMetaByManagerId={groupMetaByManagerId}
+            subTeams={subTeams}
           />
         ) : activeTab === 'auditoria' ? (
           <ErrorBoundary fallbackTitle="Auditoria RH" fallbackMessage="Ocorreu uma instabilidade ao carregar a trilha de auditoria.">
             <RhAuditView
               activeEmployee={activeEmployee}
               employees={employees}
+              groupMetaByManagerId={groupMetaByManagerId}
               isDark={isDark}
               isRh={isRhUser}
             />
@@ -511,7 +732,13 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
               onNavigateToOrbit={() => setActiveTab('orbit')}
               theme={theme}
               activeEmployee={activeEmployee}
-              isRh={activeEmployee?.isRh || activeEmployee?.roleType === 'rh' || activeEmployee?.isMasterManager}
+              isRh={isRhUser}
+              groupMetaByManagerId={groupMetaByManagerId}
+              subTeams={subTeams}
+              usingLocalGroupsFallback={usingLocalGroupsFallback}
+              onSaveGroupMeta={handleSaveGroupMeta}
+              onSaveSubTeam={handleSaveSubTeam}
+              onDeleteSubTeam={handleDeleteSubTeam}
               onUpdateEmployee={onUpdateEmployee}
               onUpdateEmployeesBatch={onUpdateEmployeesBatch}
               onDeactivateEmployee={onDeactivateEmployee}

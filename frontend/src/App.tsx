@@ -124,6 +124,7 @@ import {
   deleteNotificationSupabase,
   clearAllNotificationsSupabase
 } from '@/modules/notifications/services/notificationService';
+import { resolveOperationalManagerRecipients } from '@/modules/notifications/domain/notificationRoutingDomain';
 import {
   showPwaNotificationOrFallback,
   syncExistingWebPushSubscription,
@@ -635,11 +636,13 @@ function AppContent() {
 
         const [dbShifts, dbReminders, dbRequests, dbJustifications, dbTimeBank] = await Promise.all([
           getShiftsSupabase(empIds),
-          getRemindersSupabase({
-            companyId: currentEmp.companyId,
-            creatorId: currentEmp.id,
-            visibleEmployeeIds: empIds
-          }),
+          isRhUser && currentRole === 'manager'
+            ? Promise.resolve([])
+            : getRemindersSupabase({
+                companyId: currentEmp.companyId,
+                creatorId: currentEmp.id,
+                visibleEmployeeIds: empIds
+              }),
           validScopeIds.length > 0 ? getSolicitacoesSupabase(validScopeIds) : Promise.resolve([]),
           validScopeIds.length > 0 ? getJustificativasSupabase(validScopeIds) : Promise.resolve([]),
           validScopeIds.length > 0 ? getTimeBankMovementsSupabase(validScopeIds, currentEmp.companyId) : Promise.resolve([]),
@@ -1435,13 +1438,8 @@ function AppContent() {
     };
     setNotifications(prev => [newNotif, ...prev]);
 
-    // Localiza gestores do colaborador para notificações operacionais
-    const managers = employees.filter(e => 
-      activeEmployee.managerIds?.includes(e.id) ||
-      (e.roleType === 'gestor' && e.department?.toLowerCase() === activeEmployee.department?.toLowerCase()) ||
-      e.isMasterManager ||
-      e.isRh
-    );
+    // Localiza somente os gestores operacionais do colaborador (exclui RH/Master)
+    const managers = resolveOperationalManagerRecipients(activeEmployee, employees);
 
     // Alerta gestor em caso de atraso
     if (punchType === 'entrada' && lateDiffMinutes > 0) {
@@ -1648,8 +1646,8 @@ function AppContent() {
       } else {
         const meta = getTimeOffTypeMeta(timeOffCategory);
         const periodText = formatTimeOffPeriodBR(newRequest.date, finalEndDate);
-        // Notifica gestores para folga/afastamento
-        const managers = employees.filter(e => e.roleType === 'gestor' || e.isMasterManager || e.isRh);
+        // Notifica somente os gestores operacionais do colaborador (sem RH)
+        const managers = resolveOperationalManagerRecipients(activeEmployee, employees);
         managers.forEach(mgr => {
           createNotificationSupabase({
             targetEmployeeId: mgr.id,
@@ -1659,7 +1657,7 @@ function AppContent() {
             actionRequired: true,
           });
         });
-        showToast('Solicitação Enviada', `Seu pedido de ${meta.shortLabel} (${periodText}) foi enviado para o Gestor e RH.`, 'success');
+        showToast('Solicitação Enviada', `Seu pedido de ${meta.shortLabel} (${periodText}) foi enviado para o seu Gestor.`, 'success');
       }
     } catch (err) {
       console.warn('Erro ao salvar solicitação no Supabase:', err);
@@ -1731,7 +1729,7 @@ function AppContent() {
 
     if (!isTimeDeviation) {
       setEmployeeTab('justifications');
-      showToast('Atestado Enviado', 'Seu atestado/comprovante foi enviado para o RH e Gestor.', 'success');
+      showToast('Atestado Enviado', 'Seu atestado/comprovante foi enviado para o seu Gestor.', 'success');
     } else {
       const labelToast = isEarlyEntryJustification
         ? 'entrada antecipada'
@@ -1749,8 +1747,8 @@ function AppContent() {
       const saved = await createJustificativaSupabase({ ...just, reason: finalReason }, activeEmployee);
       if (saved) {
         setJustifications(prev => prev.map(j => j.id === tempId ? { ...saved, employeeName: activeEmployee.name, employeeAvatar: activeEmployee.avatar } : j));
-        // Notifica gestores/RH
-        const managers = employees.filter(e => e.roleType === 'gestor' || e.isMasterManager || e.isRh);
+        // Notifica somente os gestores operacionais do colaborador (sem RH)
+        const managers = resolveOperationalManagerRecipients(activeEmployee, employees);
         const notifTitle = isEarlyEntryJustification
           ? 'Nova Justificativa de Entrada Antecipada'
           : isEarlyLeaveJustification
@@ -2013,8 +2011,9 @@ function AppContent() {
       });
     }
 
-    // 2. Notifica os gestores
-    const managers = employees.filter(e => e.roleType === 'gestor' || e.isMasterManager || e.isRh);
+    // 2. Notifica somente os gestores operacionais do solicitante (sem RH)
+    const requesterEmp = employees.find(e => e.id === target.employeeId);
+    const managers = resolveOperationalManagerRecipients(requesterEmp || activeEmployee, employees);
     managers.forEach(mgr => {
       createNotificationSupabase({
         targetEmployeeId: mgr.id,

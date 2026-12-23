@@ -597,13 +597,23 @@ html[data-brand-custom="true"][data-brand-source="custom"] [class*="bg-[#4a0e19]
   background-color: color-mix(in srgb, var(--brand-secondary) 16%, transparent) !important;
 }
 
-/* 10C. Cabeçalho do calendário no modo claro preserva degradê do tema ativo (Temas Prontos e Minha Marca) */
-html[data-brand-custom="true"].light .calendar-header-gradient[data-calendar-header="light-gradient"][style*="linear-gradient" i][style] {
-  background: var(--brand-gradient) !important;
+/* 10C. Cabeçalho do calendário no modo claro usa o degradê completo com todas as cores do tema (presets e Minha Marca) */
+/* Especificidade (0, 7, 1) supera a Seção 5 (0, 6, 3) exclusivamente no cabeçalho claro dos temas personalizados/prontos */
+html[data-brand-custom="true"][data-brand-source].light .calendar-header-gradient[data-calendar-header="light-gradient"][style*="linear-gradient" i][style] {
+  background: var(--brand-calendar-header-gradient, var(--brand-gradient)) !important;
   background-color: var(--brand-grad-mid) !important;
   -webkit-background-clip: border-box !important;
   background-clip: border-box !important;
   box-shadow: 0 4px 16px color-mix(in srgb, var(--brand-grad-mid) 26%, transparent) !important;
+}
+
+html[data-brand-custom="true"][data-brand-source].light .calendar-header-gradient [class*="bg-[#fce5dc]" i] {
+  background-color: color-mix(in srgb, var(--brand-surface) 84%, transparent) !important;
+  backdrop-filter: blur(4px);
+}
+
+html[data-brand-custom="true"][data-brand-source].light .calendar-header-gradient [class*="text-[#e65a37]" i] {
+  color: var(--brand-highlight, var(--brand-primary)) !important;
 }
 
 /* 10D. Controles do cronômetro PJ (#670D20) em cor sólida primária e badges decorativos PJ */

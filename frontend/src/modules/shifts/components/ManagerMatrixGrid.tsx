@@ -73,6 +73,16 @@ import {
 } from '@/shared/utils/chatUtils';
 import { EmployeesManagementView } from '@/modules/manager/components/EmployeesManagementView';
 import { buildTeamChatChannelSlug } from '@/modules/manager/domain/managerGroupsDomain';
+import { TeamGroupFilterSelect } from '@/shared/components/TeamGroupFilterSelect';
+import {
+  ManagerGroupMetaMap,
+  TeamSubGroup,
+  buildGroupFilenameSlug,
+  buildTeamGroupFilterOptions,
+  matchesTeamGroupFilter,
+  resolveEmployeeGroupLabels,
+  resolveFilteredGroupMemberIds,
+} from '@/shared/utils/teamGroupUtils';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
 import { DeleteShiftsModal } from './DeleteShiftsModal';
 import { addDaysLocal, startOfWeekMonday, toLocalDateString, getTodayDateString, formatDateBR, formatMinutesToHoursString, normalizeDateToISO, isShiftPast24hWithoutPunch, evaluatePunchTolerance, parseDateSortTimestamp, matchesDateSearchQuery } from '@/shared/utils/dateUtils';
@@ -132,7 +142,8 @@ interface ManagerMatrixGridProps {
     targetMonth?: string,
     targetDept?: string,
     targetEmployeeId?: string,
-    targetContractType?: 'all' | 'CLT' | 'PJ' | 'TEMPORARIO'
+    targetContractType?: 'all' | 'CLT' | 'PJ' | 'TEMPORARIO',
+    targetGroupFilter?: string
   ) => void;
   onAddEmployee: () => void;
   onSwitchToEmployee?: () => void;
@@ -144,6 +155,19 @@ interface ManagerMatrixGridProps {
   theme?: 'light' | 'dark';
   activeEmployee?: Employee;
   isRh?: boolean;
+  groupMetaByManagerId?: ManagerGroupMetaMap;
+  subTeams?: TeamSubGroup[];
+  usingLocalGroupsFallback?: boolean;
+  onSaveGroupMeta?: (payload: { managerId: string; name: string; description?: string }) => Promise<void> | void;
+  onSaveSubTeam?: (payload: {
+    id?: string;
+    managerId: string;
+    name: string;
+    description?: string;
+    color?: string;
+    memberIds: string[];
+  }) => Promise<void> | void;
+  onDeleteSubTeam?: (subTeamId: string) => Promise<void> | void;
   onUpdateEmployee?: (updated: Employee) => void;
   onUpdateEmployeesBatch?: (
     updates: Employee[],
@@ -198,6 +222,12 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
   theme = 'dark',
   activeEmployee,
   isRh: propsIsRh,
+  groupMetaByManagerId = {},
+  subTeams = [],
+  usingLocalGroupsFallback = false,
+  onSaveGroupMeta,
+  onSaveSubTeam,
+  onDeleteSubTeam,
   onUpdateEmployee,
   onUpdateEmployeesBatch,
   onDeactivateEmployee,
@@ -224,6 +254,23 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
   const setActiveTab = setInternalActiveTab;
   const isDark = theme !== 'light';
   const isRh = propsIsRh || activeEmployee?.isRh || activeEmployee?.roleType === 'rh' || activeEmployee?.isMasterManager;
+  const attendanceRetentionDays = isRh ? 365 : 60;
+
+  const groupFilterOptions = useMemo(
+    () =>
+      buildTeamGroupFilterOptions({
+        employees,
+        groupMetaMap: groupMetaByManagerId,
+        subTeams,
+        includeManagerGroups: Boolean(isRh),
+        includeUnassigned: Boolean(isRh),
+        scopedManagerId: !isRh ? activeEmployee?.id : undefined,
+      }),
+    [employees, groupMetaByManagerId, subTeams, isRh, activeEmployee?.id]
+  );
+
+  const [relatorioGroupFilter, setRelatorioGroupFilter] = useState<string>('all');
+  const [approvalsGroupFilter, setApprovalsGroupFilter] = useState<string>('all');
 
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [isManagerTimeOffModalOpen, setIsManagerTimeOffModalOpen] = useState(false);
@@ -376,6 +423,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
   const [exportReportFormat, setExportReportFormat] = useState<'detailed' | 'consolidated_employees_dept' | 'consolidated_dept'>('consolidated_employees_dept');
   const [timeBankExportFormat, setTimeBankExportFormat] = useState<'summary' | 'statement'>('summary');
   const [selectedExportDept, setSelectedExportDept] = useState<string>('all');
+  const [selectedExportGroup, setSelectedExportGroup] = useState<string>('all');
   const [selectedExportEmployeeId, setSelectedExportEmployeeId] = useState<string>('all');
   const [selectedTimeOffTypeFilter, setSelectedTimeOffTypeFilter] = useState<'all' | TimeOffCategory>('all');
   const [selectedExportContractFilter, setSelectedExportContractFilter] = useState<'all' | 'CLT' | 'PJ' | 'TEMPORARIO'>('all');
@@ -436,12 +484,12 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
 
     list.push({
       key: 'all',
-      label: 'Todo o Histórico Disponível (Últimos 60 dias)',
+      label: `Todo o Histórico Disponível (Últimos ${attendanceRetentionDays} dias)`,
       count: shifts?.length || 0
     });
 
     return list;
-  }, [shifts]);
+  }, [shifts, attendanceRetentionDays]);
 
   const availableApprovalsExportMonths = useMemo(() => {
     const monthsMap = new Map<string, { label: string; count: number }>();
@@ -1505,7 +1553,12 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     return '—';
   };
 
-  const handleExportApprovalsCsv = (rowsToExport: any[], targetMonth?: string, targetEmployeeSlug?: string) => {
+  const handleExportApprovalsCsv = (
+    rowsToExport: any[],
+    targetMonth?: string,
+    targetEmployeeSlug?: string,
+    targetGroupSlug?: string
+  ) => {
     if (!rowsToExport || rowsToExport.length === 0) {
       showPolishedToast({
         id: 'csv-approvals-export-empty',
@@ -1521,6 +1574,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       'Colaborador',
       'Matrícula',
       'Departamento',
+      'Grupo / Equipe',
       'Cargo',
       'Data da Ocorrência / Início',
       'Data Fim',
@@ -1549,10 +1603,16 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         ? (row.daysCount || Math.max(1, calculateInclusiveDays(row.date, row.endDate)))
         : 1;
 
+      const empObj =
+        (row.employeeId ? employees.find(e => e.id === row.employeeId) : undefined) ||
+        employees.find(e => e.name === row.employeeName);
+      const groupLabel = resolveEmployeeGroupLabels(empObj, employees, groupMetaByManagerId, subTeams);
+
       return [
         escapeCsv(row.employeeName),
         escapeCsv(getEmployeeMatricula(row.employeeId, row.employeeName)),
         escapeCsv(row.employeeDept),
+        escapeCsv(groupLabel),
         escapeCsv(row.employeeRole),
         escapeCsv(dateFormatted),
         escapeCsv(endFormatted),
@@ -1571,7 +1631,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
     const monthSuffix = targetMonth && targetMonth !== 'all' ? targetMonth : getTodayDateString();
-    link.download = `relatorio-aprovacoes-e-faltas-${monthSuffix}${targetEmployeeSlug ? `-${targetEmployeeSlug}` : ''}.csv`;
+    link.download = `relatorio-aprovacoes-e-faltas-${monthSuffix}${targetGroupSlug ? `-${targetGroupSlug}` : ''}${targetEmployeeSlug ? `-${targetEmployeeSlug}` : ''}.csv`;
     link.click();
     URL.revokeObjectURL(link.href);
 
@@ -1584,8 +1644,14 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     });
   };
 
-  const handleExportTimeOffCsv = (employeeIdOverride?: string) => {
+  const handleExportTimeOffCsv = (employeeIdOverride?: string, groupFilterOverride?: string) => {
     const employeeIdToUse = employeeIdOverride || selectedExportEmployeeId;
+    const groupFilterToUse = groupFilterOverride !== undefined ? groupFilterOverride : selectedExportGroup;
+    const allowedEmployeeIds = resolveFilteredGroupMemberIds({
+      groupFilter: groupFilterToUse,
+      employees,
+      subTeams,
+    });
     const filtered = filterTimeOffRequestsForExport(requests || [], employees, {
       month: selectedExportMonth,
       department: selectedExportDept,
@@ -1593,28 +1659,41 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       timeOffType: selectedTimeOffTypeFilter,
       status: selectedTimeOffStatusFilter,
       employeeId: employeeIdToUse,
+      allowedEmployeeIds,
     });
 
     if (filtered.length === 0) {
       showPolishedToast({
         id: 'csv-timeoff-export-empty',
         title: 'Nenhuma folga ou licença encontrada',
-        description: 'Ajuste os filtros de colaborador, período, tipo, regime ou status para exportar.',
+        description: 'Ajuste os filtros de grupo, colaborador, período, tipo, regime ou status para exportar.',
         rimVariant: 'default',
         duration: 3500,
       });
       return;
     }
 
-    const csvContent = buildTimeOffCsv(filtered, employees, selectedExportMonth);
+    const csvContent = buildTimeOffCsv(
+      filtered,
+      employees,
+      selectedExportMonth,
+      (empId) =>
+        resolveEmployeeGroupLabels(
+          employees.find((e) => e.id === empId),
+          employees,
+          groupMetaByManagerId,
+          subTeams
+        )
+    );
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
     const monthSuffix = selectedExportMonth && selectedExportMonth !== 'all' ? selectedExportMonth : getTodayDateString();
     const typeSuffix = selectedTimeOffTypeFilter !== 'all' ? `-${selectedTimeOffTypeFilter}` : '';
+    const groupSlug = buildGroupFilenameSlug(groupFilterToUse, employees, groupMetaByManagerId, subTeams);
     const selectedEmp = employeeIdToUse !== 'all' ? employees.find(e => e.id === employeeIdToUse) : undefined;
     const empSlug = buildEmployeeFilenameSlug(selectedEmp?.name);
-    link.download = `relatorio-folgas-e-afastamentos-${monthSuffix}${typeSuffix}${empSlug ? `-${empSlug}` : ''}.csv`;
+    link.download = `relatorio-folgas-e-afastamentos-${monthSuffix}${groupSlug ? `-${groupSlug}` : ''}${typeSuffix}${empSlug ? `-${empSlug}` : ''}.csv`;
     link.click();
     URL.revokeObjectURL(link.href);
 
@@ -1694,27 +1773,27 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
   const [relatorioDept, setRelatorioDept] = useState('all');
   const [relatorioDateSort, setRelatorioDateSort] = useState<'desc' | 'asc'>('desc');
 
-  // Calcula se existem presenças próximas do limite de 60 dias (idade entre 50 e 60 dias)
+  // Calcula se existem presenças próximas do limite de retenção (365d RH / 60d Gestor)
   const expiringAttendanceInfo = useMemo(() => {
     if (!shifts || shifts.length === 0) return null;
     const now = new Date();
-    const cutoff60 = toLocalDateString(addDaysLocal(now, -60));
-    const cutoff50 = toLocalDateString(addDaysLocal(now, -50));
+    const cutoffMax = toLocalDateString(addDaysLocal(now, -attendanceRetentionDays));
+    const cutoffWarn = toLocalDateString(addDaysLocal(now, -(attendanceRetentionDays - 10)));
 
-    let minDaysRemaining = 60;
+    let minDaysRemaining = attendanceRetentionDays;
     let countExpiringSoon = 0;
 
     for (const s of shifts) {
       if (!s.date) continue;
       const iso = normalizeDateToISO(s.date);
-      if (iso < cutoff60) continue;
-      if (iso <= cutoff50) {
+      if (iso < cutoffMax) continue;
+      if (iso <= cutoffWarn) {
         countExpiringSoon++;
         const parts = iso.split('-');
         if (parts.length === 3) {
           const shiftDate = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
           const ageDays = Math.floor((now.getTime() - shiftDate.getTime()) / (1000 * 60 * 60 * 24));
-          const daysLeft = Math.max(1, 60 - ageDays);
+          const daysLeft = Math.max(1, attendanceRetentionDays - ageDays);
           if (daysLeft < minDaysRemaining) {
             minDaysRemaining = daysLeft;
           }
@@ -1727,7 +1806,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       count: countExpiringSoon,
       daysLeft: minDaysRemaining
     };
-  }, [shifts]);
+  }, [shifts, attendanceRetentionDays]);
 
   // Sincronização em tempo real das batidas de entrada e saída (TAB_Registro_Ponto)
   const [livePunches, setLivePunches] = useState<any[]>([]);
@@ -1739,7 +1818,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
 
     let mounted = true;
     const employeeIds = Array.from(new Set(employees.map(e => e.id).filter(isUuid)));
-    const cutoff60Iso = `${toLocalDateString(addDaysLocal(new Date(), -60))}T00:00:00.000Z`;
+    const cutoffIso = `${toLocalDateString(addDaysLocal(new Date(), -attendanceRetentionDays))}T00:00:00.000Z`;
 
     const fetchLivePunches = async () => {
       if (employeeIds.length === 0) {
@@ -1752,7 +1831,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
           .from('TAB_Registro_Ponto')
           .select('*')
           .in('Idf_Colaborador', employeeIds)
-          .gte('Dta_Hora_Registro', cutoff60Iso)
+          .gte('Dta_Hora_Registro', cutoffIso)
           .order('Dta_Hora_Registro', { ascending: true });
         if (mounted && data) {
           setLivePunches(data);
@@ -1766,13 +1845,13 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       mounted = false;
       clearInterval(timer);
     };
-  }, [activeTab, employees]);
+  }, [activeTab, employees, attendanceRetentionDays]);
 
   const reportRows = useMemo(() => {
     if (shifts && shifts.length > 0) {
-      const cutoff60 = toLocalDateString(addDaysLocal(new Date(), -60));
+      const cutoff = toLocalDateString(addDaysLocal(new Date(), -attendanceRetentionDays));
       return shifts
-        .filter(s => !s.date || normalizeDateToISO(s.date) >= cutoff60)
+        .filter(s => !s.date || normalizeDateToISO(s.date) >= cutoff)
         .map(rawShift => {
         // Mescla batidas ao vivo do banco caso o estado local ainda não tenha recebido a saída
         let s = rawShift;
@@ -1919,6 +1998,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
 
         return {
           date: s.date,
+          employeeId: s.employeeId,
           avatar: emp?.avatar || '',
           name: emp?.name || 'Colaborador',
           role: emp?.role || 'Colaborador',
@@ -1951,45 +2031,48 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     }
 
     return [];
-  }, [shifts, employees, justifications, livePunches]);
+  }, [shifts, employees, justifications, livePunches, attendanceRetentionDays]);
 
   // Consolidação por Departamento: Presença, Assiduidade, Absenteísmo e Horas Trabalhadas (Fechamento Contábil & Folha)
   const buildDepartmentConsolidatedRows = (
     targetMonthFilter?: string,
-    targetContractFilter: 'all' | 'CLT' | 'PJ' | 'TEMPORARIO' = 'all'
+    targetContractFilter: 'all' | 'CLT' | 'PJ' | 'TEMPORARIO' = 'all',
+    targetGroupFilter: string = 'all'
   ) => {
     const matchesContract = (emp?: Employee) =>
       targetContractFilter === 'all' || (emp?.contractType || 'CLT') === targetContractFilter;
+    const matchesGroup = (emp?: Employee) =>
+      matchesTeamGroupFilter(emp, targetGroupFilter, employees, subTeams);
 
     const deptSet = new Set<string>();
     employees.forEach(e => {
-      if (e.department && matchesContract(e)) deptSet.add(e.department);
+      if (e.department && matchesContract(e) && matchesGroup(e)) deptSet.add(e.department);
     });
     shifts.forEach(s => {
       const emp = employees.find(e => e.id === s.employeeId);
-      if (emp?.department && matchesContract(emp)) deptSet.add(emp.department);
+      if (emp?.department && matchesContract(emp) && matchesGroup(emp)) deptSet.add(emp.department);
     });
-    if (deptSet.size === 0 && targetContractFilter === 'all') {
+    if (deptSet.size === 0 && targetContractFilter === 'all' && targetGroupFilter === 'all') {
       ['Atendimento', 'Suporte Técnico', 'Operações', 'Comercial'].forEach(d => deptSet.add(d));
     }
 
-    const cutoff60 = toLocalDateString(addDaysLocal(new Date(), -60));
+    const cutoff = toLocalDateString(addDaysLocal(new Date(), -attendanceRetentionDays));
     const scopedShifts = (shifts || []).filter(s => {
       if (!s.date) return !targetMonthFilter || targetMonthFilter === 'all';
       const iso = normalizeDateToISO(s.date);
       if (targetMonthFilter && targetMonthFilter !== 'all') {
         return iso.startsWith(targetMonthFilter);
       }
-      return iso >= cutoff60;
+      return iso >= cutoff;
     });
 
     const empMap = new Map(employees.map(e => [e.id, e]));
 
     return Array.from(deptSet).map(deptName => {
-      const deptEmployees = employees.filter(e => (e.department || 'Geral') === deptName && matchesContract(e));
+      const deptEmployees = employees.filter(e => (e.department || 'Geral') === deptName && matchesContract(e) && matchesGroup(e));
       const deptShifts = scopedShifts.filter(s => {
         const emp = empMap.get(s.employeeId);
-        return (emp?.department || 'Geral') === deptName && matchesContract(emp);
+        return (emp?.department || 'Geral') === deptName && matchesContract(emp) && matchesGroup(emp);
       });
 
       let presentCount = 0;
@@ -2093,7 +2176,8 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     targetDept: string = 'all',
     mode: 'consolidated_employees_dept' | 'consolidated_dept' = 'consolidated_employees_dept',
     targetEmployeeId: string = 'all',
-    targetContractFilter: 'all' | 'CLT' | 'PJ' | 'TEMPORARIO' = 'all'
+    targetContractFilter: 'all' | 'CLT' | 'PJ' | 'TEMPORARIO' = 'all',
+    targetGroupFilter: string = 'all'
   ) => {
     const escapeCsv = sanitizeCsvCell;
     const formatMinToHHMM = (min: number) => {
@@ -2105,10 +2189,12 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     const deptSlug = targetDept && targetDept !== 'all'
       ? `-${targetDept.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-')}`
       : '-geral';
+    const groupSlugRaw = buildGroupFilenameSlug(targetGroupFilter, employees, groupMetaByManagerId, subTeams);
+    const groupSlug = groupSlugRaw ? `-${groupSlugRaw}` : '';
     const contractSlug = targetContractFilter && targetContractFilter !== 'all'
       ? `-${targetContractFilter.toLowerCase()}`
       : '';
-    const suffix = (targetMonth && targetMonth !== 'all' ? targetMonth : getTodayDateString()) + deptSlug + contractSlug;
+    const suffix = (targetMonth && targetMonth !== 'all' ? targetMonth : getTodayDateString()) + groupSlug + deptSlug + contractSlug;
 
     if (mode === 'consolidated_dept') {
       const headers = [
@@ -2134,8 +2220,8 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       ];
 
       const monthRows =
-        (targetMonth && targetMonth !== 'all') || targetContractFilter !== 'all'
-          ? buildDepartmentConsolidatedRows(targetMonth, targetContractFilter)
+        (targetMonth && targetMonth !== 'all') || targetContractFilter !== 'all' || targetGroupFilter !== 'all'
+          ? buildDepartmentConsolidatedRows(targetMonth, targetContractFilter, targetGroupFilter)
           : departmentConsolidatedRows;
       const filteredDepts = targetDept && targetDept !== 'all'
         ? monthRows.filter(d => d.dept === targetDept)
@@ -2181,10 +2267,14 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
       return;
     }
 
-    // Modo 'consolidated_employees_dept': Lista os funcionários do setor/colaborador selecionado com presença, assiduidade, absenteísmo e horas trabalhadas
+    // Modo 'consolidated_employees_dept': Lista os funcionários do grupo/setor/colaborador selecionado com presença, assiduidade, absenteísmo e horas trabalhadas
+    const groupFilteredEmployees =
+      targetGroupFilter && targetGroupFilter !== 'all'
+        ? employees.filter(e => matchesTeamGroupFilter(e, targetGroupFilter, employees, subTeams))
+        : [...employees];
     const contractFilteredEmployees = targetContractFilter && targetContractFilter !== 'all'
-      ? employees.filter(e => (e.contractType || 'CLT') === targetContractFilter)
-      : [...employees];
+      ? groupFilteredEmployees.filter(e => (e.contractType || 'CLT') === targetContractFilter)
+      : groupFilteredEmployees;
     const deptEmployees = targetDept && targetDept !== 'all'
       ? contractFilteredEmployees.filter(e => (e.department || 'Geral') === targetDept)
       : contractFilteredEmployees;
@@ -2196,6 +2286,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
 
     const headers = [
       'Departamento / Setor',
+      'Grupo / Equipe',
       'Colaborador',
       'Matrícula',
       'Cargo / Função',
@@ -2283,6 +2374,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
 
       return [
         escapeCsv(emp.department || 'Geral'),
+        escapeCsv(resolveEmployeeGroupLabels(emp, employees, groupMetaByManagerId, subTeams)),
         escapeCsv(emp.name),
         escapeCsv(emp.registrationId || getEmployeeMatricula(emp.id, emp.name)),
         escapeCsv(emp.role || 'Colaborador'),
@@ -2340,6 +2432,10 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
 
   useEffect(() => {
+    if (isRh) {
+      setReminders([]);
+      return;
+    }
     async function loadReminders() {
       const data = await getRemindersSupabase({
         companyId: activeEmployee?.companyId,
@@ -2354,7 +2450,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     }
 
     loadReminders();
-  }, [employees, activeEmployee?.id, activeEmployee?.companyId]);
+  }, [employees, activeEmployee?.id, activeEmployee?.companyId, isRh]);
 
   const [reminderSearch, setReminderSearch] = useState('');
   const [reminderFilterType, setReminderFilterType] = useState<string>('all');
@@ -3187,8 +3283,12 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     setActiveChatChannel(newChan.id);
   };
 
-  const handleOpenOrCreateManagerTeamChat = async (manager: Employee, members: Employee[]) => {
-    const channelName = buildTeamChatChannelSlug(manager.name);
+  const handleOpenOrCreateManagerTeamChat = async (
+    manager: Employee,
+    members: Employee[],
+    customGroupName?: string
+  ) => {
+    const channelName = buildTeamChatChannelSlug(customGroupName || manager.name);
     const memberIds = Array.from(
       new Set([
         manager.id,
@@ -3231,8 +3331,10 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
     const newChan: ChatChannelItem = {
       id: `grupo_${Date.now()}`,
       name: channelName,
-      desc: `Equipe de ${manager.name}${manager.department ? ` • ${manager.department}` : ''}`,
-      badge: manager.department || 'Equipe',
+      desc: customGroupName
+        ? `${customGroupName} • Líder: ${manager.name}${manager.department ? ` • ${manager.department}` : ''}`
+        : `Equipe de ${manager.name}${manager.department ? ` • ${manager.department}` : ''}`,
+      badge: customGroupName || manager.department || 'Equipe',
       unread: 0,
       members: memberIds,
       avatar: manager.avatar || undefined,
@@ -3397,17 +3499,19 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
             </button>
 
             {/* Tab 4: Lembretes & Tarefas */}
-            <button
-              onClick={() => setActiveTab('tarefas')}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
-                (activeTab as string) === 'tarefas'
-                  ? 'bg-white text-purple-900 shadow-xs border border-slate-200 font-black'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <CheckSquare className="w-3.5 h-3.5 text-purple-600" />
-              <span className="hidden md:inline">Lembretes & Tarefas</span>
-            </button>
+            {!isRh && (
+              <button
+                onClick={() => setActiveTab('tarefas')}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+                  (activeTab as string) === 'tarefas'
+                    ? 'bg-white text-purple-900 shadow-xs border border-slate-200 font-black'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <CheckSquare className="w-3.5 h-3.5 text-purple-600" />
+                <span className="hidden md:inline">Lembretes & Tarefas</span>
+              </button>
+            )}
 
             {/* Tab 5: Chat Equipe */}
             <button
@@ -3755,6 +3859,16 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
             }
           }
 
+          // Group / Sub-team filter
+          if (approvalsGroupFilter !== 'all') {
+            const empObj =
+              (row.employeeId ? employees.find(e => e.id === row.employeeId) : undefined) ||
+              employees.find(e => e.name === row.employeeName);
+            if (!matchesTeamGroupFilter(empObj, approvalsGroupFilter, employees, subTeams)) {
+              return false;
+            }
+          }
+
           // Department filter
           if (approvalsDept !== 'all' && row.employeeDept !== approvalsDept) {
             return false;
@@ -4010,14 +4124,17 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
               <div className="attendance-report-kpis grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 relative z-10">
                 {(() => {
                   const todayIso = getTodayDateString();
-                  const todayShiftsList = shifts.filter(s => normalizeDateToISO(s.date) === todayIso);
+                  const groupScopedEmployees = relatorioGroupFilter !== 'all' ? employees.filter(e => matchesTeamGroupFilter(e, relatorioGroupFilter, employees, subTeams)) : employees;
+                  const groupScopedEmpIds = new Set(groupScopedEmployees.map(e => e.id));
+                  const groupReportRows = relatorioGroupFilter !== 'all' ? reportRows.filter(r => { if (r.employeeId) return groupScopedEmpIds.has(r.employeeId); const emp = employees.find(e => e.name === r.name); return emp ? groupScopedEmpIds.has(emp.id) : false; }) : reportRows;
+                  const todayShiftsList = shifts.filter(s => normalizeDateToISO(s.date) === todayIso && (relatorioGroupFilter === 'all' || groupScopedEmpIds.has(s.employeeId)));
                   const todayWithPunch = todayShiftsList.filter(s => Boolean(s.checkInTime)).length;
-                  const evaluatedRelRows = reportRows.filter(r => r.status !== 'Pendente');
+                  const evaluatedRelRows = groupReportRows.filter(r => r.status !== 'Pendente');
                   const unexcusedRelAbsences = evaluatedRelRows.filter(r => r.status === 'Ausente').length;
                   const presencaPct = evaluatedRelRows.length > 0
                     ? Math.round(((evaluatedRelRows.length - unexcusedRelAbsences) / evaluatedRelRows.length) * 100)
                     : null;
-                  const periodAbsenceRows = reportRows.filter(r => r.status === 'Ausente' || (r.status === 'Justificado' && r.punchReal === 'Sem registro'));
+                  const periodAbsenceRows = groupReportRows.filter(r => r.status === 'Ausente' || (r.status === 'Justificado' && r.punchReal === 'Sem registro'));
                   const periodJustifiedAbsences = periodAbsenceRows.filter(r => r.status === 'Justificado').length;
 
                   return [
@@ -4030,8 +4147,8 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                     },
                     {
                       label: 'Colaboradores Ativos',
-                      value: String(employees.length).padStart(2, '0'),
-                      sub: 'Total cadastrado na base',
+                      value: String(groupScopedEmployees.length).padStart(2, '0'),
+                      sub: relatorioGroupFilter !== 'all' ? 'Integrantes do grupo/equipe' : 'Total cadastrado na base',
                       dotColor: '#F59242',
                       dotGlow: '#F59242',
                     },
@@ -4120,6 +4237,15 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                     <option value="pending">Pendente</option>
                   </select>
 
+                  <TeamGroupFilterSelect
+                    value={relatorioGroupFilter}
+                    onChange={setRelatorioGroupFilter}
+                    options={groupFilterOptions}
+                    isDark={isDark}
+                    ariaLabel="Filtrar presenças por grupo ou equipe"
+                    className={`py-2 px-4 text-xs font-semibold rounded-full outline-none cursor-pointer ${isDark ? 'bg-[#0e0f12] text-white border border-[#282a33]' : 'bg-slate-50 text-slate-900 border border-slate-200'}`}
+                  />
+
                   <select
                     value={relatorioDept}
                     onChange={(e) => setRelatorioDept(e.target.value)}
@@ -4192,6 +4318,15 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                         }
                       }
 
+                      if (relatorioGroupFilter !== 'all') {
+                        const empObj =
+                          (row.employeeId ? employees.find(e => e.id === row.employeeId) : undefined) ||
+                          employees.find(e => e.name === row.name);
+                        if (!matchesTeamGroupFilter(empObj, relatorioGroupFilter, employees, subTeams)) {
+                          return false;
+                        }
+                      }
+
                       const matchDept = relatorioDept === 'all' || row.dept === relatorioDept;
                       const matchStatus = relatorioStatus === 'all' || 
                         (relatorioStatus === 'present' && row.status === 'Presente') ||
@@ -4439,6 +4574,18 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                     }`}
                   />
                 </div>
+                <TeamGroupFilterSelect
+                  value={approvalsGroupFilter}
+                  onChange={setApprovalsGroupFilter}
+                  options={groupFilterOptions}
+                  isDark={isDark}
+                  ariaLabel="Filtrar aprovações por grupo ou equipe"
+                  className={`approvals-light-department py-2 px-4 text-xs font-semibold rounded-full outline-none cursor-pointer border ${
+                    isDark
+                      ? 'bg-[#0e0f12] text-white border-[#282a33]'
+                      : 'bg-slate-50 text-slate-800 border-slate-200'
+                  }`}
+                />
                 <select
                   value={approvalsDept}
                   onChange={(e) => setApprovalsDept(e.target.value)}
@@ -5616,6 +5763,9 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
             requests={requests}
             justifications={justifications}
             timeBankMovements={timeBankMovements}
+            activeEmployee={activeEmployee}
+            groupMetaByManagerId={groupMetaByManagerId}
+            subTeams={subTeams}
             isDark={isDark}
             isRh={isRh}
             onCreateManualMovement={isRh ? undefined : onCreateTimeBankMovement}
@@ -5624,8 +5774,8 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         </div>
       )}
 
-      {/* ─── TAB 4: LEMBRETES & TAREFAS (ESTILO DAS FOTOS / IDENTIDADE VISUAL LP) ─── */}
-      {activeTab === 'tarefas' && (() => {
+      {/* ─── TAB 4: LEMBRETES & TAREFAS (OCULTO PARA RH) ─── */}
+      {!isRh && activeTab === 'tarefas' && (() => {
         const filteredReminders = reminders.filter((rem) => {
           // Ocultar automaticamente lembretes com mais de 60 dias
           const cutoff60 = toLocalDateString(addDaysLocal(new Date(), -60));
@@ -7600,12 +7750,18 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
             activeEmployee={activeEmployee}
             requests={requests}
             justifications={justifications}
+            groupMetaByManagerId={groupMetaByManagerId}
+            subTeams={subTeams}
+            usingLocalGroupsFallback={usingLocalGroupsFallback}
             onAddEmployee={onAddEmployee}
             onUpdateEmployee={onUpdateEmployee || (() => {})}
             onUpdateEmployeesBatch={onUpdateEmployeesBatch}
             onDeactivateEmployee={onDeactivateEmployee || (() => {})}
             onOpenTeamChat={handleOpenOrCreateManagerTeamChat}
             onNavigateToApprovals={onNavigateToApprovals}
+            onSaveGroupMeta={onSaveGroupMeta}
+            onSaveSubTeam={onSaveSubTeam}
+            onDeleteSubTeam={onDeleteSubTeam}
           />
         </ErrorBoundary>
       )}
@@ -7621,7 +7777,29 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                 ? availableTimeBankExportMonths
                 : availableExportMonths;
 
+        const exportGroupMemberIds = resolveFilteredGroupMemberIds({
+          groupFilter: selectedExportGroup,
+          employees,
+          subTeams,
+        });
+        const exportGroupSlug = buildGroupFilenameSlug(
+          selectedExportGroup,
+          employees,
+          groupMetaByManagerId,
+          subTeams
+        );
+        const resolveExportGroupLabel = (empId: string) =>
+          resolveEmployeeGroupLabels(
+            employees.find(e => e.id === empId),
+            employees,
+            groupMetaByManagerId,
+            subTeams
+          );
+
         const exportCandidateEmployees = (employees || []).filter(emp => {
+          if (exportGroupMemberIds && !exportGroupMemberIds.has(emp.id)) {
+            return false;
+          }
           if (selectedExportDept !== 'all' && (emp.department || 'Geral') !== selectedExportDept) {
             return false;
           }
@@ -7648,6 +7826,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         const matchingTimeBankMovementsCount =
           exportModalContext === 'time_bank'
             ? timeBankLedger.allMovements.filter(m => {
+                if (exportGroupMemberIds && !exportGroupMemberIds.has(m.employeeId)) return false;
                 const emp = employees.find(e => e.id === m.employeeId);
                 if (selectedExportDept !== 'all' && (emp?.department || 'Geral') !== selectedExportDept) return false;
                 if (selectedExportContractFilter !== 'all' && (emp?.contractType || 'CLT') !== selectedExportContractFilter) return false;
@@ -7666,6 +7845,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                 timeOffType: selectedTimeOffTypeFilter,
                 status: selectedTimeOffStatusFilter,
                 employeeId: effectiveExportEmployeeId,
+                allowedEmployeeIds: exportGroupMemberIds,
               })
             : [];
 
@@ -7677,6 +7857,12 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         const matchingApprovalsRows =
           exportModalContext === 'approvals'
             ? approvalsData.filter(row => {
+                if (exportGroupMemberIds) {
+                  const emp =
+                    (row.employeeId ? employees.find(e => e.id === row.employeeId) : undefined) ||
+                    employees.find(e => e.name === row.employeeName);
+                  if (!emp || !exportGroupMemberIds.has(emp.id)) return false;
+                }
                 if (selectedExportMonth !== 'all') {
                   if (!row.date) return false;
                   if (row.isTimeOffRequest) {
@@ -7710,6 +7896,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
         const matchingDetailedShiftCount =
           exportModalContext === 'attendance' && exportReportFormat === 'detailed'
             ? (shifts || []).filter(s => {
+                if (exportGroupMemberIds && !exportGroupMemberIds.has(s.employeeId)) return false;
                 if (selectedExportMonth !== 'all') {
                   if (!s.date || !normalizeDateToISO(s.date).startsWith(selectedExportMonth)) return false;
                 }
@@ -7729,7 +7916,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
 
         const matchingConsolidatedDeptCount =
           exportModalContext === 'attendance' && exportReportFormat === 'consolidated_dept'
-            ? buildDepartmentConsolidatedRows(selectedExportMonth, selectedExportContractFilter).filter(
+            ? buildDepartmentConsolidatedRows(selectedExportMonth, selectedExportContractFilter, selectedExportGroup).filter(
                 d => selectedExportDept === 'all' || d.dept === selectedExportDept
               ).length
             : 0;
@@ -7915,6 +8102,26 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                         ))}
                       </select>
                     </div>
+
+                    {groupFilterOptions.length > 0 && (
+                      <div className="space-y-1.5">
+                        <label className={`block text-xs font-semibold uppercase tracking-wider ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                          Grupo / Equipe
+                        </label>
+                        <TeamGroupFilterSelect
+                          value={selectedExportGroup}
+                          onChange={setSelectedExportGroup}
+                          options={groupFilterOptions}
+                          isDark={isDark}
+                          ariaLabel="Filtrar exportação CSV por grupo ou equipe"
+                          className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-medium border outline-none cursor-pointer transition-colors ${
+                            isDark
+                              ? 'bg-[#0e0f12] border-[#282a33] text-white focus:border-[#F59242]'
+                              : 'bg-slate-50 border-slate-200 text-slate-900 focus:border-[#9F243C]'
+                          }`}
+                        />
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="space-y-1.5">
@@ -8135,7 +8342,7 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                     type="button"
                     onClick={() => {
                       if (exportModalContext === 'time_off') {
-                        handleExportTimeOffCsv(effectiveExportEmployeeId);
+                        handleExportTimeOffCsv(effectiveExportEmployeeId, selectedExportGroup);
                         setIsExportModalOpen(false);
                       } else if (exportModalContext === 'time_bank') {
                         const csvRes = buildTimeBankCsv({
@@ -8147,11 +8354,14 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                           departmentFilter: selectedExportDept,
                           contractTypeFilter: selectedExportContractFilter,
                           employeeId: effectiveExportEmployeeId,
+                          groupEmployeeIds: exportGroupMemberIds,
+                          groupSlug: exportGroupSlug,
+                          resolveGroupLabel: resolveExportGroupLabel,
                         });
                         if (csvRes.rowCount === 0) {
                           showPolishedToast({
                             title: 'Nenhum registro no filtro',
-                            description: 'Ajuste o período, setor, regime ou colaborador para exportar o Banco de Horas.',
+                            description: 'Ajuste o período, grupo, setor, regime ou colaborador para exportar o Banco de Horas.',
                             rimVariant: 'default',
                           });
                           return;
@@ -8169,7 +8379,12 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                           rimVariant: 'success',
                         });
                       } else if (exportModalContext === 'approvals') {
-                        handleExportApprovalsCsv(matchingApprovalsRows, selectedExportMonth, selectedExportEmpSlug);
+                        handleExportApprovalsCsv(
+                          matchingApprovalsRows,
+                          selectedExportMonth,
+                          selectedExportEmpSlug,
+                          exportGroupSlug
+                        );
                         setIsExportModalOpen(false);
                       } else if (exportReportFormat === 'consolidated_employees_dept' || exportReportFormat === 'consolidated_dept') {
                         handleExportConsolidatedDepartmentCsv(
@@ -8177,7 +8392,8 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                           selectedExportDept,
                           exportReportFormat,
                           effectiveExportEmployeeId,
-                          selectedExportContractFilter
+                          selectedExportContractFilter,
+                          selectedExportGroup
                         );
                         setIsExportModalOpen(false);
                       } else {
@@ -8185,7 +8401,8 @@ export const ManagerMatrixGrid: React.FC<ManagerMatrixGridProps> = ({
                           selectedExportMonth,
                           selectedExportDept,
                           effectiveExportEmployeeId,
-                          selectedExportContractFilter
+                          selectedExportContractFilter,
+                          selectedExportGroup
                         );
                         setIsExportModalOpen(false);
                         showPolishedToast({

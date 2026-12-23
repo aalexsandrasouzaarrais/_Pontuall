@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { Employee } from '@/types';
 import { addDaysLocal, getTodayDateString, toLocalDateString } from '@/shared/utils/dateUtils';
+import { ManagerGroupMetaMap, sanitizeGroupName } from '@/shared/utils/teamGroupUtils';
 import { showPolishedToast } from '@/components/ui/halo-toast';
 import {
   AUDIT_ACTION_META,
@@ -43,6 +44,7 @@ import {
 interface RhAuditViewProps {
   activeEmployee?: Employee;
   employees: Employee[];
+  groupMetaByManagerId?: ManagerGroupMetaMap;
   isDark: boolean;
   isRh: boolean;
 }
@@ -111,6 +113,7 @@ function getModulePillClasses(isDark: boolean): string {
 export const RhAuditView: React.FC<RhAuditViewProps> = ({
   activeEmployee,
   employees,
+  groupMetaByManagerId = {},
   isDark,
   isRh,
 }) => {
@@ -600,11 +603,15 @@ export const RhAuditView: React.FC<RhAuditViewProps> = ({
             className={`w-full px-3 py-2.5 rounded-xl border outline-none cursor-pointer ${inputClasses}`}
           >
             <option value="all">Todos os autores</option>
-            {actorOptions.map((emp) => (
-              <option key={emp.id} value={emp.id}>
-                {emp.name} ({emp.isRh || emp.isMasterManager || emp.roleType === 'rh' ? 'RH' : 'Gestor'})
-              </option>
-            ))}
+            {actorOptions.map((emp) => {
+              const groupName = sanitizeGroupName(groupMetaByManagerId?.[emp.id]?.name);
+              const roleLabel = emp.isRh || emp.isMasterManager || emp.roleType === 'rh' ? 'RH' : 'Gestor';
+              return (
+                <option key={emp.id} value={emp.id}>
+                  {emp.name} ({roleLabel}){groupName ? ` • ${groupName}` : ''}
+                </option>
+              );
+            })}
           </select>
         </div>
 

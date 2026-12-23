@@ -842,8 +842,13 @@ export async function resolveDirectLeaderIds({ supabaseAdmin, employeeId, compan
       .eq('Idf_Empresa', companyId)
       .eq('Flg_Ativo', true);
 
-    if (managers && managers.length > 0) {
-      return managers;
+    const sectorManagers = (managers || []).filter((m) => {
+      const perfil = String(m?.Tpo_Perfil || '').toLowerCase();
+      return perfil !== 'rh' && perfil !== 'admin' && m?.Flg_Gestor_Master !== true;
+    });
+
+    if (sectorManagers.length > 0) {
+      return sectorManagers;
     }
   }
 
@@ -852,7 +857,8 @@ export async function resolveDirectLeaderIds({ supabaseAdmin, employeeId, compan
     .select('Idf_Colaborador, Nme_Colaborador, Eml_Corporativo, Eml_Secundario, Tpo_Cargo, Des_Departamento, Des_Avatar_Url, Tpo_Perfil, Flg_Gestor_Master, Idf_Empresa')
     .eq('Idf_Empresa', companyId)
     .eq('Flg_Ativo', true)
-    .or('Tpo_Perfil.in.(gestor,rh,admin),Flg_Gestor_Master.eq.true')
+    .eq('Tpo_Perfil', 'gestor')
+    .eq('Flg_Gestor_Master', false)
     .limit(5);
 
   return fallbackManagers || [];

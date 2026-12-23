@@ -16,6 +16,7 @@ import {
   AlertTriangle, 
   X, 
   Check, 
+  Layers,
   LayoutGrid, 
   List,
   Sparkles,
@@ -27,14 +28,25 @@ import { AbsenceJustification, Employee, TimeOffRequest } from '@/types';
 import { useTheme } from '@/shared/context/ThemeContext';
 import { getScopedDepartmentsStorageKey } from '@/shared/services/workplaceService';
 import { savePjContractParamsLocal } from '@/modules/auth/services/colaboradorService';
+import { TeamGroupFilterSelect } from '@/shared/components/TeamGroupFilterSelect';
+import {
+  ManagerGroupMetaMap,
+  TeamSubGroup,
+  buildTeamGroupFilterOptions,
+  matchesTeamGroupFilter,
+} from '@/shared/utils/teamGroupUtils';
 import { buildManagerGroups } from '../domain/managerGroupsDomain';
 import { ManagerGroupsSection } from './ManagerGroupsSection';
+import { ManagerSubTeamsSection } from './ManagerSubTeamsSection';
 
 interface EmployeesManagementViewProps {
   employees: Employee[];
   activeEmployee?: Employee;
   requests?: TimeOffRequest[];
   justifications?: AbsenceJustification[];
+  groupMetaByManagerId?: ManagerGroupMetaMap;
+  subTeams?: TeamSubGroup[];
+  usingLocalGroupsFallback?: boolean;
   onAddEmployee: () => void;
   onUpdateEmployee: (updated: Employee) => void;
   onUpdateEmployeesBatch?: (
@@ -42,8 +54,18 @@ interface EmployeesManagementViewProps {
     toastInfo?: { title: string; description: string }
   ) => Promise<void> | void;
   onDeactivateEmployee: (employeeId: string) => void;
-  onOpenTeamChat?: (manager: Employee, members: Employee[]) => void | Promise<void>;
+  onOpenTeamChat?: (manager: Employee, members: Employee[], customGroupName?: string) => void | Promise<void>;
   onNavigateToApprovals?: () => void;
+  onSaveGroupMeta?: (payload: { managerId: string; name: string; description?: string }) => Promise<void> | void;
+  onSaveSubTeam?: (payload: {
+    id?: string;
+    managerId: string;
+    name: string;
+    description?: string;
+    color?: string;
+    memberIds: string[];
+  }) => Promise<void> | void;
+  onDeleteSubTeam?: (subTeamId: string) => Promise<void> | void;
 }
 
 export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = ({
@@ -51,12 +73,18 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
   activeEmployee,
   requests = [],
   justifications = [],
+  groupMetaByManagerId = {},
+  subTeams = [],
+  usingLocalGroupsFallback = false,
   onAddEmployee,
   onUpdateEmployee,
   onUpdateEmployeesBatch,
   onDeactivateEmployee,
   onOpenTeamChat,
   onNavigateToApprovals,
+  onSaveGroupMeta,
+  onSaveSubTeam,
+  onDeleteSubTeam,
 }) => {
   const { theme } = useTheme();
   const isDark = theme !== 'light';
@@ -67,6 +95,7 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
   const [activeSubTab, setActiveSubTab] = useState<'colaboradores' | 'grupos'>('colaboradores');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDept, setSelectedDept] = useState('all');
+  const [selectedGroupFilter, setSelectedGroupFilter] = useState('all');
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
 
   // Modais de ações
@@ -95,8 +124,15 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
       requests,
       justifications,
       todayIso: getTodayDateString(),
+      groupMetaByManagerId,
+      subTeams,
     });
-  }, [employees, requests, justifications]);
+  }, [employees, requests, justifications, groupMetaByManagerId, subTeams]);
+
+  const mySubTeamsCount = useMemo(() => {
+    if (!activeEmployee?.id) return 0;
+    return (subTeams || []).filter((st) => st.managerId === activeEmployee.id).length;
+  }, [subTeams, activeEmployee?.id]);
 
   // Lista de gestores únicos e disponíveis para vinculação (alinhada a isManagerLeader)
   const gestoresList = useMemo(() => {
@@ -120,6 +156,19 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
     return Array.from(set);
   }, [employees, activeEmployee]);
 
+  const groupFilterOptions = useMemo(
+    () =>
+      buildTeamGroupFilterOptions({
+        employees,
+        groupMetaMap: groupMetaByManagerId,
+        subTeams,
+        includeManagerGroups: isRhUser,
+        includeUnassigned: isRhUser,
+        scopedManagerId: !isRhUser ? activeEmployee?.id : undefined,
+      }),
+    [employees, groupMetaByManagerId, subTeams, isRhUser, activeEmployee?.id]
+  );
+
   // Filtragem da lista
   const filteredEmployees = useMemo(() => {
     const q = (searchQuery || '').toLowerCase().trim();
@@ -137,10 +186,13 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
         role.includes(q);
 
       const matchDept = selectedDept === 'all' || emp.department === selectedDept;
+      const matchGroup =
+        selectedGroupFilter === 'all' ||
+        matchesTeamGroupFilter(emp, selectedGroupFilter, employees, subTeams);
 
-      return matchSearch && matchDept;
+      return matchSearch && matchDept && matchGroup;
     });
-  }, [employees, searchQuery, selectedDept]);
+  }, [employees, searchQuery, selectedDept, selectedGroupFilter, subTeams]);
 
   // Abertura do modal de edição
   const handleOpenEdit = (emp: Employee) => {
@@ -230,7 +282,7 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
 
       {/* Header Principal */}
       <div 
-        className={`relative overflow-hidden rounded-3xl border p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-2xl transition-all duration-300 ${
+        className={`relative overflow-hidden rounded-3xl border p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-5 shadow-2xl transition-all duration-300 ${
           isDark ? 'border-white/10' : 'border-slate-200'
         }`}
         style={{ 
@@ -254,7 +306,7 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
             isDark ? 'text-slate-300 border-white/10 bg-white/5' : 'text-slate-600 border-slate-200 bg-slate-100'
           }`}>
             <span className="w-3.5 h-0.5 rounded-full" style={{ background: 'linear-gradient(90deg, #640C1E, #9F243C, #F59242)' }} />
-            <span>QUADRO GERAL DA EMPRESA</span>
+            <span>{isRhUser ? 'QUADRO GERAL DA EMPRESA' : 'MINHA EQUIPE'}</span>
           </div>
           <h1 className={`text-2xl sm:text-3xl font-black tracking-tight leading-tight ${
             isDark ? 'text-white' : 'text-slate-900'
@@ -277,7 +329,7 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
         </div>
 
         <div className="flex flex-wrap items-center gap-3 relative z-10 shrink-0">
-          {isRhUser && (
+          {(isRhUser || Boolean(activeEmployee?.id)) && (
             <div
               className={`inline-flex items-center p-1 rounded-full border ${
                 isDark ? 'bg-[#0b0c10]/90 border-white/10' : 'bg-slate-100 border-slate-200'
@@ -329,7 +381,7 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
                     : undefined
                 }
               >
-                <span>Grupos por Gestor</span>
+                <span>{isRhUser ? 'Grupos & Equipes' : 'Minhas Equipes'}</span>
                 <span
                   className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
                     activeSubTab === 'grupos'
@@ -339,9 +391,9 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
                         : 'bg-slate-200 text-slate-700'
                   }`}
                 >
-                  {groupsResult.stats.totalGroups}
+                  {isRhUser ? groupsResult.stats.totalGroups : mySubTeamsCount}
                 </span>
-                {groupsResult.stats.unassignedCount > 0 && (
+                {isRhUser && groupsResult.stats.unassignedCount > 0 && (
                   <span
                     className="w-2 h-2 rounded-full bg-amber-400 shrink-0"
                     title={`${groupsResult.stats.unassignedCount} colaborador(es) sem gestor vinculado`}
@@ -366,111 +418,226 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
       </div>
 
       {/* Cards de Métricas Rápidas */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className={`p-4 rounded-2xl border flex items-center gap-3.5 ${
-          isDark ? 'bg-[#151822] border-[#252A3A]' : 'bg-white border-slate-200 shadow-sm'
-        }`}>
-          <div
-            className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0"
-            style={{
-              color: '#96183c',
-              backgroundColor: 'rgba(150, 24, 60, 0.14)',
-              borderColor: 'rgba(150, 24, 60, 0.32)',
-            }}
-          >
-            <Users className="w-4 h-4" strokeWidth={1.75} />
-          </div>
-          <div>
-            <span className={`text-xs font-bold block uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Total de Colaboradores</span>
-            <span className="text-2xl font-black">{employees.length}</span>
-          </div>
-        </div>
-
-        <div className={`p-4 rounded-2xl border flex items-center gap-3.5 ${
-          isDark ? 'bg-[#151822] border-[#252A3A]' : 'bg-white border-slate-200 shadow-sm'
-        }`}>
-          <div
-            className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0"
-            style={{
-              color: '#f89642',
-              backgroundColor: 'rgba(248, 150, 66, 0.14)',
-              borderColor: 'rgba(248, 150, 66, 0.30)',
-            }}
-          >
-            <LayoutGrid className="w-4 h-4" strokeWidth={1.75} />
-          </div>
-          <div>
-            <span className={`text-xs font-bold block uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Departamentos Ativos</span>
-            <span className="text-2xl font-black">{departments.length}</span>
-          </div>
-        </div>
-
-        <div className={`p-4 rounded-2xl border flex items-center gap-3.5 ${
-          isDark ? 'bg-[#151822] border-[#252A3A]' : 'bg-white border-slate-200 shadow-sm'
-        }`}>
-          <div
-            className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0"
-            style={{
-              color: '#faf0ac',
-              backgroundColor: isDark ? 'rgba(250, 240, 172, 0.12)' : '#96183c',
-              borderColor: isDark ? 'rgba(250, 240, 172, 0.28)' : '#96183c',
-            }}
-          >
-            <ShieldCheck className="w-4 h-4" strokeWidth={1.75} />
-          </div>
-          <div>
-            <span className={`text-xs font-bold block uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Gestores Ativos</span>
-            <span className="text-2xl font-black">
-              {groupsResult.stats.totalGroups}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* Barra de Filtros e Busca */}
-      <div className={`p-4 rounded-2xl border flex flex-col sm:flex-row items-center justify-between gap-4 ${
-        isDark ? 'bg-[#151822] border-[#252A3A]' : 'bg-white border-slate-200'
-      }`}>
-        <div className="flex flex-col sm:flex-row items-center gap-3 w-full sm:w-auto flex-1">
-          {/* Busca por Texto */}
-          <div className="relative w-full sm:w-72">
-            <Search className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 ${isDark ? 'text-slate-400' : 'text-slate-400'}`} />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Buscar por nome, e-mail ou código..."
-              className={`w-full pl-10 pr-4 py-2.5 rounded-xl text-xs font-semibold border outline-none transition-all ${
-                isDark 
-                  ? 'bg-[#0b0c10] border-[#252A3A] text-white focus:border-[#f89642]' 
-                  : 'bg-slate-50 border-slate-200 text-slate-900 focus:border-[#96183c]'
-              }`}
-            />
-          </div>
-
-          {/* Filtro por Departamento */}
-          <div className="relative w-full sm:w-56">
-            <Filter className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 ${isDark ? 'text-slate-400' : 'text-slate-400'}`} />
-            <select
-              value={selectedDept}
-              onChange={(e) => setSelectedDept(e.target.value)}
-              className={`w-full pl-10 pr-4 py-2.5 rounded-xl text-xs font-semibold border outline-none appearance-none cursor-pointer ${
-                isDark 
-                  ? 'bg-[#0b0c10] border-[#252A3A] text-white focus:border-[#f89642]' 
-                  : 'bg-slate-50 border-slate-200 text-slate-900 focus:border-[#96183c]'
-              }`}
+      {isRhUser ? (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div className={`p-4 rounded-2xl border flex items-center gap-3.5 ${
+            isDark ? 'bg-[#151822] border-[#252A3A]' : 'bg-white border-slate-200 shadow-sm'
+          }`}>
+            <div
+              className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0"
+              style={{
+                color: '#96183c',
+                backgroundColor: 'rgba(150, 24, 60, 0.14)',
+                borderColor: 'rgba(150, 24, 60, 0.32)',
+              }}
             >
-              <option value="all">Todos os Departamentos</option>
-              {departments.map(d => (
-                <option key={d} value={d}>{d}</option>
-              ))}
-            </select>
+              <Users className="w-4 h-4" strokeWidth={1.75} />
+            </div>
+            <div className="min-w-0">
+              <span className={`text-[10px] font-bold block uppercase tracking-wider truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Colaboradores</span>
+              <span className="text-2xl font-black">{employees.length}</span>
+            </div>
+          </div>
+
+          <div className={`p-4 rounded-2xl border flex items-center gap-3.5 ${
+            isDark ? 'bg-[#151822] border-[#252A3A]' : 'bg-white border-slate-200 shadow-sm'
+          }`}>
+            <div
+              className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0"
+              style={{
+                color: '#f89642',
+                backgroundColor: 'rgba(248, 150, 66, 0.14)',
+                borderColor: 'rgba(248, 150, 66, 0.30)',
+              }}
+            >
+              <LayoutGrid className="w-4 h-4" strokeWidth={1.75} />
+            </div>
+            <div className="min-w-0">
+              <span className={`text-[10px] font-bold block uppercase tracking-wider truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Departamentos</span>
+              <span className="text-2xl font-black">{departments.length}</span>
+            </div>
+          </div>
+
+          <div className={`p-4 rounded-2xl border flex items-center gap-3.5 ${
+            isDark ? 'bg-[#151822] border-[#252A3A]' : 'bg-white border-slate-200 shadow-sm'
+          }`}>
+            <div
+              className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0"
+              style={{
+                color: '#faf0ac',
+                backgroundColor: isDark ? 'rgba(250, 240, 172, 0.12)' : '#96183c',
+                borderColor: isDark ? 'rgba(250, 240, 172, 0.28)' : '#96183c',
+              }}
+            >
+              <ShieldCheck className="w-4 h-4" strokeWidth={1.75} />
+            </div>
+            <div className="min-w-0">
+              <span className={`text-[10px] font-bold block uppercase tracking-wider truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Grupos de Gestores</span>
+              <span className="text-2xl font-black">{groupsResult.stats.totalGroups}</span>
+            </div>
+          </div>
+
+          <div className={`p-4 rounded-2xl border flex items-center gap-3.5 ${
+            isDark ? 'bg-[#151822] border-[#252A3A]' : 'bg-white border-slate-200 shadow-sm'
+          }`}>
+            <div
+              className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0"
+              style={{
+                color: '#F59242',
+                backgroundColor: 'rgba(245, 146, 66, 0.14)',
+                borderColor: 'rgba(245, 146, 66, 0.32)',
+              }}
+            >
+              <Layers className="w-4 h-4" strokeWidth={1.75} />
+            </div>
+            <div className="min-w-0">
+              <span className={`text-[10px] font-bold block uppercase tracking-wider truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Sub-equipes / Turmas</span>
+              <span className="text-2xl font-black">{subTeams.length}</span>
+            </div>
           </div>
         </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+          <div className={`p-4 rounded-2xl border flex items-center gap-3.5 ${
+            isDark ? 'bg-[#151822] border-[#252A3A]' : 'bg-white border-slate-200 shadow-sm'
+          }`}>
+            <div
+              className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0"
+              style={{
+                color: '#96183c',
+                backgroundColor: 'rgba(150, 24, 60, 0.14)',
+                borderColor: 'rgba(150, 24, 60, 0.32)',
+              }}
+            >
+              <Users className="w-4 h-4" strokeWidth={1.75} />
+            </div>
+            <div className="min-w-0">
+              <span className={`text-[10px] font-bold block uppercase tracking-wider truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Liderados</span>
+              <span className="text-2xl font-black">
+                {employees.filter((e) => e.id !== activeEmployee?.id).length}
+              </span>
+            </div>
+          </div>
 
-        {/* Modo de Exibição (Grid / Tabela) - oculto na sub-aba Grupos por Gestor */}
-        {(!isRhUser || activeSubTab === 'colaboradores') && (
-          <div className={`flex items-center gap-1 p-1 rounded-xl border ${isDark ? 'bg-[#0b0c10] border-[#252A3A]' : 'bg-slate-100 border-slate-200'}`}>
+          <div className={`p-4 rounded-2xl border flex items-center gap-3.5 ${
+            isDark ? 'bg-[#151822] border-[#252A3A]' : 'bg-white border-slate-200 shadow-sm'
+          }`}>
+            <div
+              className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0"
+              style={{
+                color: '#f89642',
+                backgroundColor: 'rgba(248, 150, 66, 0.14)',
+                borderColor: 'rgba(248, 150, 66, 0.30)',
+              }}
+            >
+              <LayoutGrid className="w-4 h-4" strokeWidth={1.75} />
+            </div>
+            <div className="min-w-0">
+              <span className={`text-[10px] font-bold block uppercase tracking-wider truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Departamentos</span>
+              <span className="text-2xl font-black">{departments.length}</span>
+            </div>
+          </div>
+
+          <div className={`p-4 rounded-2xl border flex items-center gap-3.5 ${
+            isDark ? 'bg-[#151822] border-[#252A3A]' : 'bg-white border-slate-200 shadow-sm'
+          }`}>
+            <div
+              className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0"
+              style={{
+                color: '#F59242',
+                backgroundColor: 'rgba(245, 146, 66, 0.14)',
+                borderColor: 'rgba(245, 146, 66, 0.32)',
+              }}
+            >
+              <Layers className="w-4 h-4" strokeWidth={1.75} />
+            </div>
+            <div className="min-w-0">
+              <span className={`text-[10px] font-bold block uppercase tracking-wider truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Minhas Equipes</span>
+              <span className="text-2xl font-black">{mySubTeamsCount}</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Barra de Filtros e Busca — exibida apenas na aba Colaboradores (Grupos & Equipes tem barra unificada própria) */}
+      {activeSubTab === 'colaboradores' && (
+        <div className={`p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 ${
+          isDark ? 'bg-[#151822] border-[#252A3A]' : 'bg-white border-slate-200'
+        }`}>
+          <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto flex-1 min-w-0">
+            {/* Busca por Texto */}
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 ${isDark ? 'text-slate-400' : 'text-slate-400'}`} />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Buscar por nome, e-mail ou código..."
+                className={`w-full pl-10 pr-4 py-2.5 rounded-xl text-xs font-semibold border outline-none transition-all ${
+                  isDark 
+                    ? 'bg-[#0b0c10] border-[#252A3A] text-white focus:border-[#f89642]' 
+                    : 'bg-slate-50 border-slate-200 text-slate-900 focus:border-[#96183c]'
+                }`}
+              />
+            </div>
+
+            {/* Filtro por Departamento */}
+            <div className="relative w-full sm:w-52">
+              <Filter className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 ${isDark ? 'text-slate-400' : 'text-slate-400'}`} />
+              <select
+                value={selectedDept}
+                onChange={(e) => setSelectedDept(e.target.value)}
+                className={`w-full pl-10 pr-4 py-2.5 rounded-xl text-xs font-semibold border outline-none appearance-none cursor-pointer ${
+                  isDark 
+                    ? 'bg-[#0b0c10] border-[#252A3A] text-white focus:border-[#f89642]' 
+                    : 'bg-slate-50 border-slate-200 text-slate-900 focus:border-[#96183c]'
+                }`}
+              >
+                <option value="all">Todos os Departamentos</option>
+                {departments.map(d => (
+                  <option key={d} value={d}>{d}</option>
+                ))}
+              </select>
+            </div>
+
+            {groupFilterOptions.length > 0 && (
+              <TeamGroupFilterSelect
+                value={selectedGroupFilter}
+                onChange={setSelectedGroupFilter}
+                options={groupFilterOptions}
+                isDark={isDark}
+                allLabel="Todas as Equipes"
+                ariaLabel="Filtrar colaboradores por grupo ou equipe"
+                className={`w-full sm:w-52 px-3.5 py-2.5 rounded-xl text-xs font-semibold border outline-none cursor-pointer truncate ${
+                  isDark
+                    ? 'bg-[#0b0c10] border-[#252A3A] text-white focus:border-[#f89642]'
+                    : 'bg-slate-50 border-slate-200 text-slate-900 focus:border-[#96183c]'
+                }`}
+              />
+            )}
+
+            {(searchQuery || selectedDept !== 'all' || selectedGroupFilter !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSelectedDept('all');
+                  setSelectedGroupFilter('all');
+                }}
+                className={`px-3 py-2.5 rounded-xl text-xs font-bold border inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                  isDark
+                    ? 'border-white/10 text-slate-300 hover:bg-white/5 hover:text-white'
+                    : 'border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Limpar</span>
+              </button>
+            )}
+          </div>
+
+          {/* Modo de Exibição (Grid / Tabela) */}
+          <div className={`flex items-center gap-1 p-1 rounded-xl border shrink-0 ${isDark ? 'bg-[#0b0c10] border-[#252A3A]' : 'bg-slate-100 border-slate-200'}`}>
             <button
               onClick={() => setViewMode('grid')}
               className={`p-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
@@ -494,11 +661,11 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
               <List className="w-4 h-4" />
             </button>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
-      {/* Exibição: Grupos por Gestor (RH) ou Colaboradores */}
-      {isRhUser && activeSubTab === 'grupos' ? (
+      {/* Exibição: Grupos por Gestor (RH), Minhas Equipes (Gestor) ou Colaboradores */}
+      {activeSubTab === 'grupos' && isRhUser ? (
         <ManagerGroupsSection
           employees={employees}
           groupsResult={groupsResult}
@@ -506,12 +673,31 @@ export const EmployeesManagementView: React.FC<EmployeesManagementViewProps> = (
           justifications={justifications}
           searchQuery={searchQuery}
           selectedDept={selectedDept}
+          departments={departments}
+          onSearchChange={setSearchQuery}
+          onDeptChange={setSelectedDept}
           isDark={isDark}
+          groupMetaByManagerId={groupMetaByManagerId}
+          subTeams={subTeams}
+          usingLocalFallback={usingLocalGroupsFallback}
           onEditEmployee={handleOpenEdit}
           onUpdateEmployee={onUpdateEmployee}
           onUpdateEmployeesBatch={onUpdateEmployeesBatch}
           onOpenTeamChat={onOpenTeamChat}
           onNavigateToApprovals={onNavigateToApprovals}
+          onSaveGroupMeta={onSaveGroupMeta}
+          onSaveSubTeam={onSaveSubTeam}
+          onDeleteSubTeam={onDeleteSubTeam}
+        />
+      ) : activeSubTab === 'grupos' && activeEmployee ? (
+        <ManagerSubTeamsSection
+          manager={activeEmployee}
+          employees={employees}
+          subTeams={subTeams}
+          isDark={isDark}
+          usingLocalFallback={usingLocalGroupsFallback}
+          onSaveSubTeam={onSaveSubTeam}
+          onDeleteSubTeam={onDeleteSubTeam}
         />
       ) : filteredEmployees.length === 0 ? (
         <div className={`p-12 rounded-3xl border text-center space-y-4 ${

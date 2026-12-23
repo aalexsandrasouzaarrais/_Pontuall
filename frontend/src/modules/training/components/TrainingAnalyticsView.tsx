@@ -32,6 +32,13 @@ import {
 } from 'recharts';
 import type { Employee } from '@/types';
 import { sanitizeCsvCell } from '@/shared/utils/security';
+import { TeamGroupFilterSelect } from '@/shared/components/TeamGroupFilterSelect';
+import {
+  ManagerGroupMetaMap,
+  TeamSubGroup,
+  buildTeamGroupFilterOptions,
+  resolveGroupSelectLabel,
+} from '@/shared/utils/teamGroupUtils';
 import { showPolishedToast } from '@/components/ui/halo-toast';
 import type {
   Training,
@@ -58,6 +65,8 @@ interface TrainingAnalyticsViewProps {
   employees: Employee[];
   dispatches?: TrainingDispatch[];
   managerLinks?: ManagerEmployeeLink[];
+  groupMetaByManagerId?: ManagerGroupMetaMap;
+  subTeams?: TeamSubGroup[];
   isDark: boolean;
   onSelectTrainingForDispatch?: (trainingId: string) => void;
 }
@@ -154,6 +163,8 @@ export const TrainingAnalyticsView: React.FC<TrainingAnalyticsViewProps> = ({
   employees,
   dispatches = [],
   managerLinks = [],
+  groupMetaByManagerId = {},
+  subTeams = [],
   isDark,
   onSelectTrainingForDispatch,
 }) => {
@@ -202,6 +213,18 @@ export const TrainingAnalyticsView: React.FC<TrainingAnalyticsViewProps> = ({
       .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   }, [employees, managerLinks, enrollments]);
 
+  const groupFilterOptions = useMemo(
+    () =>
+      buildTeamGroupFilterOptions({
+        employees,
+        groupMetaMap: groupMetaByManagerId,
+        subTeams,
+        includeManagerGroups: true,
+        includeUnassigned: true,
+      }),
+    [employees, groupMetaByManagerId, subTeams]
+  );
+
   const report: TrainingAnalyticsReport = useMemo(
     () =>
       computeTrainingAnalytics({
@@ -211,9 +234,10 @@ export const TrainingAnalyticsView: React.FC<TrainingAnalyticsViewProps> = ({
         employees,
         dispatches,
         managerLinks,
+        subTeams,
         filters,
       }),
-    [trainings, enrollments, penalties, employees, dispatches, managerLinks, filters]
+    [trainings, enrollments, penalties, employees, dispatches, managerLinks, subTeams, filters]
   );
 
   const attendancePieData = useMemo(
@@ -601,19 +625,33 @@ export const TrainingAnalyticsView: React.FC<TrainingAnalyticsViewProps> = ({
             </select>
           </div>
           <div>
-            <label className="text-[10px] font-bold uppercase opacity-65 block mb-1">Líder</label>
-            <select
-              value={filters.leaderId}
-              onChange={(e) => setFilters((prev) => ({ ...prev, leaderId: e.target.value }))}
-              className={`w-full px-2.5 py-1.5 rounded-xl border text-xs ${inputClass}`}
-            >
-              <option value="all">Todos os Líderes</option>
-              {leadersList.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.name}
-                </option>
-              ))}
-            </select>
+            <label className="text-[10px] font-bold uppercase opacity-65 block mb-1">
+              {groupFilterOptions.length > 0 ? 'Grupo / Equipe' : 'Líder'}
+            </label>
+            {groupFilterOptions.length > 0 ? (
+              <TeamGroupFilterSelect
+                value={filters.leaderId}
+                onChange={(nextVal) => setFilters((prev) => ({ ...prev, leaderId: nextVal }))}
+                options={groupFilterOptions}
+                isDark={isDark}
+                allLabel="Todos os Grupos / Equipes"
+                ariaLabel="Filtrar treinamentos por grupo ou equipe"
+                className={`w-full max-w-full truncate px-2.5 py-1.5 rounded-xl border text-xs outline-none cursor-pointer ${inputClass}`}
+              />
+            ) : (
+              <select
+                value={filters.leaderId}
+                onChange={(e) => setFilters((prev) => ({ ...prev, leaderId: e.target.value }))}
+                className={`w-full px-2.5 py-1.5 rounded-xl border text-xs ${inputClass}`}
+              >
+                <option value="all">Todos os Líderes</option>
+                {leadersList.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {resolveGroupSelectLabel(l, groupMetaByManagerId)}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
         </div>
       </div>

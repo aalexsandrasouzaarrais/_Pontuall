@@ -1,4 +1,5 @@
 import type { Employee } from '@/types';
+import type { TeamSubGroup } from '@/shared/utils/teamGroupUtils';
 import type {
   Training,
   TrainingDispatch,
@@ -112,6 +113,7 @@ export interface TrainingAnalyticsInput {
   employees: Employee[];
   dispatches?: TrainingDispatch[];
   managerLinks?: ManagerEmployeeLink[];
+  subTeams?: TeamSubGroup[];
   filters: TrainingAnalyticsFilters;
   now?: Date;
 }
