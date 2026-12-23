@@ -606,6 +606,30 @@ function buildLinearGradient(angle: string, stops: string[], threeStopMidPct: nu
   return `linear-gradient(${angle}, ${formatted.join(', ')})`;
 }
 
+function buildNoteTokens(index: 1 | 2 | 3, baseHex: string): Record<string, string> {
+  const onColor = pickReadableTextColor(baseHex);
+  const isLightInk = onColor === '#FFFFFF';
+  const baseContrast = calculateContrastRatio(baseHex, onColor);
+  const prefix = `--brand-note-${index}`;
+
+  return {
+    [`${prefix}-bg`]: baseHex,
+    [`${prefix}-text`]: onColor,
+    [`${prefix}-muted`]: isLightInk ? 'rgba(255, 255, 255, 0.86)' : 'rgba(17, 24, 39, 0.68)',
+    [`${prefix}-border`]: isLightInk ? 'rgba(255, 255, 255, 0.30)' : 'rgba(17, 24, 39, 0.22)',
+    [`${prefix}-control`]: isLightInk ? 'rgba(0, 0, 0, 0.18)' : 'rgba(255, 255, 255, 0.42)',
+    [`${prefix}-control-hover`]: isLightInk ? 'rgba(0, 0, 0, 0.32)' : 'rgba(255, 255, 255, 0.64)',
+    [`${prefix}-veil`]: isLightInk
+      ? baseContrast < 5.5
+        ? 'rgba(0, 0, 0, 0.28)'
+        : 'rgba(0, 0, 0, 0.10)'
+      : baseContrast < 5.5
+        ? 'rgba(255, 255, 255, 0.28)'
+        : 'rgba(255, 255, 255, 0.06)',
+    [`${prefix}-shadow`]: isLightInk ? '0 1px 2px rgba(0, 0, 0, 0.32)' : 'none',
+  };
+}
+
 export function buildBrandingCssVariables(
   config: CompanyBrandingConfig,
   mode: 'light' | 'dark'
@@ -689,6 +713,10 @@ export function buildBrandingCssVariables(
     '--brand-accent-text': accentText,
     '--brand-preset-bg': presetBg,
     '--brand-preset-surface': presetSurface,
+    // Tokens de cor e contraste para os 3 cards de notas (Temas Prontos e Minha Marca)
+    ...buildNoteTokens(1, primary),
+    ...buildNoteTokens(2, secondary),
+    ...buildNoteTokens(3, accent),
     // Sincroniza os tokens globais Pontual para refletir em botões, gradientes e scrollbars
     '--pontual-vinho': primary,
     '--pontual-vinho-escuro': preset ? primaryDark : secondary,

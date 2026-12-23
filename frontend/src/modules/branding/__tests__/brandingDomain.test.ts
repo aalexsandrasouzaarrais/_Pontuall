@@ -755,4 +755,72 @@ describe('brandingDomain', () => {
     expect(customDarkSurfaceVars['--brand-surface']).toBe('#16202E');
     expect(customDarkSurfaceVars['--brand-preset-surface']).toBe('#16202E');
   });
+
+  it('emits per-note color, veil, and readable ink tokens for all 11 presets and custom Minha Marca themes', () => {
+    const noteKeys = (index: 1 | 2 | 3) => [
+      `--brand-note-${index}-bg`,
+      `--brand-note-${index}-text`,
+      `--brand-note-${index}-muted`,
+      `--brand-note-${index}-border`,
+      `--brand-note-${index}-control`,
+      `--brand-note-${index}-control-hover`,
+      `--brand-note-${index}-veil`,
+      `--brand-note-${index}-shadow`,
+    ];
+
+    for (const preset of BRAND_THEME_PRESETS) {
+      const cfg = {
+        ...DEFAULT_PONTUAL_BRANDING,
+        presetId: preset.id,
+        palette: { ...preset.palette },
+      };
+      for (const mode of ['light', 'dark'] as const) {
+        const vars = buildBrandingCssVariables(cfg, mode);
+        const expectedColors: Array<[1 | 2 | 3, string]> = [
+          [1, preset.palette.primary],
+          [2, preset.palette.secondary],
+          [3, preset.palette.accent],
+        ];
+        for (const [index, hex] of expectedColors) {
+          for (const key of noteKeys(index)) {
+            expect(vars[key]).toBeTruthy();
+          }
+          expect(vars[`--brand-note-${index}-bg`]).toBe(hex);
+          expect(vars[`--brand-note-${index}-text`]).toBe(pickReadableTextColor(hex));
+        }
+      }
+    }
+
+    const velvetLight = buildBrandingCssVariables(
+      {
+        ...DEFAULT_PONTUAL_BRANDING,
+        presetId: 'velvet-berry',
+        palette: { ...getPresetById('velvet-berry')!.palette },
+      },
+      'light'
+    );
+    expect(velvetLight['--brand-note-1-text']).toBe('#FFFFFF');
+    expect(velvetLight['--brand-note-3-text']).toBe('#111827');
+
+    const customVars = buildBrandingCssVariables(
+      sanitizeBrandingConfig({
+        ...DEFAULT_PONTUAL_BRANDING,
+        presetId: null,
+        palette: {
+          primary: '#0077B6',
+          secondary: '#03045E',
+          accent: '#90E0EF',
+          background: '#F4FAFC',
+          darkBackground: '#0C121B',
+          surface: '#FFFFFF',
+        },
+      }),
+      'dark'
+    );
+    expect(customVars['--brand-note-1-bg']).toBe('#0077B6');
+    expect(customVars['--brand-note-2-bg']).toBe('#03045E');
+    expect(customVars['--brand-note-2-text']).toBe('#FFFFFF');
+    expect(customVars['--brand-note-3-bg']).toBe('#90E0EF');
+    expect(customVars['--brand-note-3-text']).toBe('#111827');
+  });
 });
