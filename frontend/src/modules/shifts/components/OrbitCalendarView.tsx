@@ -983,11 +983,27 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
           isDark ? 'bg-[#12131A]/95 border-[#222634]' : 'bg-white/95 border-slate-200 shadow-xs'
         }`}>
           {/* Linha 1 — Busca + filtro por setor | ações principais */}
-          <div className="px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
+          <div className="px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+            <div
+              className={
+                isRh
+                  ? 'flex flex-wrap items-center justify-between gap-3 w-full'
+                  : isSidebarOpen
+                    ? 'flex flex-col gap-2 w-fit max-w-full min-w-[min(100%,310px)]'
+                    : 'flex flex-wrap items-center gap-2 flex-1 min-w-[260px]'
+              }
+            >
 
               {/* Busca por colaborador, turno ou atividade */}
-              <div className="relative flex-1 min-w-[160px] max-w-[260px]">
+              <div
+                className={
+                  isRh
+                    ? 'relative flex-1 min-w-[240px] max-w-2xl'
+                    : isSidebarOpen
+                      ? 'relative w-full'
+                      : 'relative flex-1 min-w-[180px] max-w-md'
+                }
+              >
                 <Search className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 ${
                   isDark ? 'text-slate-400' : 'text-slate-400'
                 }`} />
@@ -1015,50 +1031,52 @@ export const OrbitCalendarView: React.FC<OrbitCalendarViewProps> = ({
                 )}
               </div>
 
-              {/* Filtro por Grupo / Equipe */}
-              {groupFilterOptions.length > 0 && (
-                <div className="relative shrink-0 max-w-[190px]">
-                  <TeamGroupFilterSelect
-                    value={selectedGroupFilter}
-                    onChange={(val) => {
-                      setSelectedGroupFilter(val);
-                      setSelectedCollaboratorId(null);
-                    }}
-                    options={groupFilterOptions}
-                    isDark={isDark}
-                    allLabel="Todas as Equipes"
-                    ariaLabel="Filtrar escalas por grupo ou equipe"
-                    className={`h-9 w-full max-w-[190px] truncate pl-3 pr-7 rounded-xl text-xs font-semibold outline-none cursor-pointer transition-all border ${
+              <div className={`flex flex-wrap items-center gap-2${isRh || !isSidebarOpen ? ' shrink-0' : ''}`}>
+                {/* Filtro por Setor */}
+                <div className={`relative shrink-0 ${!isRh && !isSidebarOpen ? 'max-w-[185px]' : 'max-w-[220px]'}`}>
+                  <select
+                    value={selectedDepartment}
+                    onChange={(e) => setSelectedDepartment(e.target.value)}
+                    className={`h-9 w-full ${!isRh && !isSidebarOpen ? 'max-w-[185px]' : 'max-w-[220px]'} truncate pl-3 pr-8 rounded-xl text-xs font-semibold outline-none appearance-none cursor-pointer transition-all border ${
                       isDark
                         ? 'bg-[#1A1C24] border-white/10 text-slate-200 hover:border-[#F59242]/40 focus:border-[#F59242]'
                         : 'bg-slate-50 border-slate-200 text-slate-800 hover:border-slate-300 focus:bg-white focus:border-[#96183c]'
                     }`}
-                  />
+                    style={{ colorScheme: isDark ? 'dark' : 'light' }}
+                  >
+                    <option value="all" className={isDark ? "bg-[#1A1C24] text-white" : "bg-white text-slate-800"}>Todos os Setores</option>
+                    {departments.map((dept) => (
+                      <option key={dept} value={dept} className={isDark ? "bg-[#1A1C24] text-white" : "bg-white text-slate-800"}>
+                        {dept}
+                      </option>
+                    ))}
+                  </select>
+                  <Building2 className={`w-3.5 h-3.5 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none ${
+                    isDark ? 'text-slate-400' : 'text-slate-500'
+                  }`} />
                 </div>
-              )}
 
-              {/* Filtro por Setor */}
-              <div className="relative shrink-0 max-w-[175px]">
-                <select
-                  value={selectedDepartment}
-                  onChange={(e) => setSelectedDepartment(e.target.value)}
-                  className={`h-9 w-full max-w-[175px] truncate pl-3 pr-8 rounded-xl text-xs font-semibold outline-none appearance-none cursor-pointer transition-all border ${
-                    isDark
-                      ? 'bg-[#1A1C24] border-white/10 text-slate-200 hover:border-[#F59242]/40 focus:border-[#F59242]'
-                      : 'bg-slate-50 border-slate-200 text-slate-800 hover:border-slate-300 focus:bg-white focus:border-[#96183c]'
-                  }`}
-                  style={{ colorScheme: isDark ? 'dark' : 'light' }}
-                >
-                  <option value="all" className={isDark ? "bg-[#1A1C24] text-white" : "bg-white text-slate-800"}>Todos os Setores</option>
-                  {departments.map((dept) => (
-                    <option key={dept} value={dept} className={isDark ? "bg-[#1A1C24] text-white" : "bg-white text-slate-800"}>
-                      {dept}
-                    </option>
-                  ))}
-                </select>
-                <Building2 className={`w-3.5 h-3.5 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none ${
-                  isDark ? 'text-slate-400' : 'text-slate-500'
-                }`} />
+                {/* Filtro por Grupo / Equipe */}
+                {groupFilterOptions.length > 0 && (
+                  <div className={`relative shrink-0 ${!isRh && !isSidebarOpen ? 'max-w-[205px]' : 'max-w-[240px]'}`}>
+                    <TeamGroupFilterSelect
+                      value={selectedGroupFilter}
+                      onChange={(val) => {
+                        setSelectedGroupFilter(val);
+                        setSelectedCollaboratorId(null);
+                      }}
+                      options={groupFilterOptions}
+                      isDark={isDark}
+                      allLabel="Todas as Equipes"
+                      ariaLabel="Filtrar escalas por grupo ou equipe"
+                      className={`h-9 w-full ${!isRh && !isSidebarOpen ? 'max-w-[205px]' : 'max-w-[240px]'} truncate pl-3 pr-7 rounded-xl text-xs font-semibold outline-none cursor-pointer transition-all border ${
+                        isDark
+                          ? 'bg-[#1A1C24] border-white/10 text-slate-200 hover:border-[#F59242]/40 focus:border-[#F59242]'
+                          : 'bg-slate-50 border-slate-200 text-slate-800 hover:border-slate-300 focus:bg-white focus:border-[#96183c]'
+                      }`}
+                    />
+                  </div>
+                )}
               </div>
             </div>
 

@@ -6,6 +6,7 @@ import {
   ChevronUp,
   Download,
   Edit3,
+  Filter,
   Layers,
   MessageSquare,
   Palmtree,
@@ -48,6 +49,9 @@ interface ManagerGroupsSectionProps {
   justifications?: AbsenceJustification[];
   searchQuery: string;
   selectedDept: string;
+  departments?: string[];
+  onSearchChange?: (val: string) => void;
+  onDeptChange?: (val: string) => void;
   isDark: boolean;
   groupMetaByManagerId?: ManagerGroupMetaMap;
   subTeams?: TeamSubGroup[];
@@ -120,6 +124,9 @@ export const ManagerGroupsSection: React.FC<ManagerGroupsSectionProps> = ({
   groupsResult,
   searchQuery,
   selectedDept,
+  departments = [],
+  onSearchChange,
+  onDeptChange,
   isDark,
   groupMetaByManagerId = {},
   subTeams = [],
@@ -134,8 +141,10 @@ export const ManagerGroupsSection: React.FC<ManagerGroupsSectionProps> = ({
   onDeleteSubTeam,
 }) => {
   const [statusFilter, setStatusFilter] = useState<ManagerGroupsStatusFilter>('all');
-  const [collapsedManagerIds, setCollapsedManagerIds] = useState<Record<string, boolean>>({});
-  const [isUnassignedCollapsed, setIsUnassignedCollapsed] = useState(false);
+  const [expandedManagerIds, setExpandedManagerIds] = useState<Record<string, boolean>>({});
+  const [isUnassignedCollapsed, setIsUnassignedCollapsed] = useState(true);
+  const [isSubTeamsCollapsed, setIsSubTeamsCollapsed] = useState(true);
+  const [dismissedFallbackNotice, setDismissedFallbackNotice] = useState(false);
 
   // Modal 5: Nomear / Renomear Grupo Principal do Gestor
   const [renameModalGroup, setRenameModalGroup] = useState<ManagerTeamGroup | null>(null);
@@ -244,9 +253,9 @@ export const ManagerGroupsSection: React.FC<ManagerGroupsSectionProps> = ({
   );
 
   const allVisibleExpanded = useMemo(() => {
-    if (filtered.groups.length === 0) return true;
-    return filtered.groups.every((g) => !collapsedManagerIds[g.manager.id]);
-  }, [filtered.groups, collapsedManagerIds]);
+    if (filtered.groups.length === 0) return false;
+    return filtered.groups.every((g) => Boolean(expandedManagerIds[g.manager.id]));
+  }, [filtered.groups, expandedManagerIds]);
 
   const applyBatchUpdates = async (
     updates: Employee[],
@@ -269,17 +278,17 @@ export const ManagerGroupsSection: React.FC<ManagerGroupsSectionProps> = ({
 
   const handleToggleAllCards = () => {
     if (allVisibleExpanded) {
-      const next: Record<string, boolean> = { ...collapsedManagerIds };
-      for (const g of filtered.groups) {
-        next[g.manager.id] = true;
-      }
-      setCollapsedManagerIds(next);
-    } else {
-      const next: Record<string, boolean> = { ...collapsedManagerIds };
+      const next: Record<string, boolean> = { ...expandedManagerIds };
       for (const g of filtered.groups) {
         next[g.manager.id] = false;
       }
-      setCollapsedManagerIds(next);
+      setExpandedManagerIds(next);
+    } else {
+      const next: Record<string, boolean> = { ...expandedManagerIds };
+      for (const g of filtered.groups) {
+        next[g.manager.id] = true;
+      }
+      setExpandedManagerIds(next);
     }
   };
 
@@ -342,7 +351,7 @@ export const ManagerGroupsSection: React.FC<ManagerGroupsSectionProps> = ({
           : `${updates.length} colaborador(es) vinculado(s) a ${addModalManager.name}.`,
     });
 
-    setCollapsedManagerIds((prev) => ({ ...prev, [addModalManager.id]: false }));
+    setExpandedManagerIds((prev) => ({ ...prev, [addModalManager.id]: true }));
     setAddModalManager(null);
   };
 
@@ -393,7 +402,7 @@ export const ManagerGroupsSection: React.FC<ManagerGroupsSectionProps> = ({
       title: 'Equipe transferida',
       description: `${updates.length} colaborador(es) transferido(s) de ${transferTeamGroup.manager.name} para ${targetName}.`,
     });
-    setCollapsedManagerIds((prev) => ({ ...prev, [transferTeamTargetId]: false }));
+    setExpandedManagerIds((prev) => ({ ...prev, [transferTeamTargetId]: true }));
     setTransferTeamGroup(null);
   };
 
@@ -433,7 +442,7 @@ export const ManagerGroupsSection: React.FC<ManagerGroupsSectionProps> = ({
           : `${member.name} foi vinculado a ${targetName}.`,
     });
 
-    setCollapsedManagerIds((prev) => ({ ...prev, [singleTargetManagerId]: false }));
+    setExpandedManagerIds((prev) => ({ ...prev, [singleTargetManagerId]: true }));
     setSingleTransferMember(null);
   };
 
@@ -516,192 +525,311 @@ export const ManagerGroupsSection: React.FC<ManagerGroupsSectionProps> = ({
 
   return (
     <div className="space-y-4">
-      {usingLocalFallback && (
+      {usingLocalFallback && !dismissedFallbackNotice && (
         <div
-          className={`p-3.5 rounded-2xl border flex items-start gap-2.5 text-xs ${
+          className={`p-3.5 rounded-2xl border flex items-start justify-between gap-3 text-xs ${
             isDark
               ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
               : 'bg-amber-50 border-amber-300 text-amber-900'
           }`}
         >
-          <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-          <p className="leading-relaxed">
-            <strong>Modo local ativo:</strong> A tabela <code className="font-mono">TAB_Grupo_Equipe</code> ainda não foi criada no Supabase, então grupos e sub-equipes estão salvos apenas neste navegador. Execute <code className="font-mono">backend/scripts/20_grupos_equipes.sql</code> no SQL Editor do Supabase para sincronizar entre Gestor e RH.
-          </p>
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+            <p className="leading-relaxed">
+              <strong>Modo local ativo:</strong> A tabela <code className="font-mono">TAB_Grupo_Equipe</code> ainda não foi criada no Supabase, então grupos e sub-equipes estão salvos apenas neste navegador. Execute <code className="font-mono">backend/scripts/20_grupos_equipes.sql</code> no SQL Editor do Supabase para sincronizar entre Gestor e RH.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDismissedFallbackNotice(true)}
+            title="Ocultar aviso"
+            aria-label="Ocultar aviso de modo local"
+            className={`p-1 rounded-lg shrink-0 cursor-pointer transition-colors ${
+              isDark ? 'text-amber-300/70 hover:bg-white/10 hover:text-amber-100' : 'text-amber-700/70 hover:bg-amber-200/70 hover:text-amber-950'
+            }`}
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
-      {/* Barra secundária: filtros de grupo + expandir/recolher + exportar CSV */}
-      <div
-        className={`p-3.5 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${surfaceCardClass}`}
-      >
-        <div className="flex flex-wrap items-center gap-1.5">
-          {pillFilters.map((pill) => {
-            const isActive = statusFilter === pill.id;
-            return (
-              <button
-                key={pill.id}
-                type="button"
-                onClick={() => setStatusFilter(pill.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition-all cursor-pointer ${
-                  isActive
-                    ? 'text-white border-transparent shadow-xs'
-                    : pill.highlightAmber
-                      ? isDark
-                        ? 'bg-amber-500/10 border-amber-500/30 text-amber-300 hover:bg-amber-500/20'
-                        : 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
-                      : isDark
-                        ? 'bg-[#0b0c10] border-[#252A3A] text-slate-300 hover:bg-white/5'
-                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                }`}
-                style={
-                  isActive
-                    ? {
-                        backgroundColor: 'var(--brand-primary)',
-                        color: 'var(--brand-on-primary)',
-                      }
-                    : undefined
-                }
-              >
-                <span>{pill.label}</span>
-                <span
-                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
-                    isActive
-                      ? 'bg-black/20 text-current'
-                      : pill.highlightAmber
-                        ? isDark
-                          ? 'bg-amber-500/25 text-amber-200'
-                          : 'bg-amber-200/80 text-amber-900'
-                        : isDark
-                          ? 'bg-white/10 text-slate-300'
-                          : 'bg-slate-200 text-slate-700'
+      {/* Barra unificada: busca + departamento + ações | pílulas de status */}
+      <div className={`p-4 rounded-2xl border space-y-3 ${surfaceCardClass}`}>
+        {(onSearchChange || onDeptChange || filtered.groups.length > 0) && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[240px]">
+              {onSearchChange && (
+                <div className="relative flex-1 min-w-[200px]">
+                  <Search className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 ${isDark ? 'text-slate-400' : 'text-slate-400'}`} />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => onSearchChange(e.target.value)}
+                    placeholder="Buscar gestor, grupo, sub-equipe ou colaborador..."
+                    className={`w-full pl-10 pr-4 py-2 rounded-xl text-xs font-semibold border outline-none transition-all ${
+                      isDark
+                        ? 'bg-[#0b0c10] border-[#252A3A] text-white placeholder:text-slate-500 focus:border-[#f89642]'
+                        : 'bg-slate-50 border-slate-200 text-slate-900 placeholder:text-slate-400 focus:border-[#96183c]'
+                    }`}
+                  />
+                </div>
+              )}
+
+              {onDeptChange && (
+                <div className="relative w-full sm:w-52">
+                  <Filter className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none ${isDark ? 'text-slate-400' : 'text-slate-400'}`} />
+                  <select
+                    value={selectedDept}
+                    onChange={(e) => onDeptChange(e.target.value)}
+                    className={`w-full pl-10 pr-4 py-2 rounded-xl text-xs font-semibold border outline-none appearance-none cursor-pointer ${
+                      isDark
+                        ? 'bg-[#0b0c10] border-[#252A3A] text-white focus:border-[#f89642]'
+                        : 'bg-slate-50 border-slate-200 text-slate-900 focus:border-[#96183c]'
+                    }`}
+                  >
+                    <option value="all">Todos os Departamentos</option>
+                    {departments.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {filtered.groups.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleToggleAllCards}
+                  className={`px-3 py-2 rounded-xl text-xs font-semibold border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    isDark
+                      ? 'border-[#252A3A] bg-[#0b0c10] text-slate-300 hover:bg-white/5 hover:text-white'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
                   }`}
                 >
-                  {pill.count}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+                  {allVisibleExpanded ? (
+                    <>
+                      <ChevronUp className="w-3.5 h-3.5" />
+                      <span>Recolher todos</span>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="w-3.5 h-3.5" />
+                      <span>Expandir todos</span>
+                    </>
+                  )}
+                </button>
+              )}
 
-        <div className="flex flex-wrap items-center gap-2">
-          {filtered.groups.length > 0 && (
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  isDark
+                    ? 'border-white/15 bg-white/5 text-white hover:bg-white/10'
+                    : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
+                }`}
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Exportar CSV</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 ${
+            onSearchChange || onDeptChange || filtered.groups.length > 0
+              ? `pt-3 border-t ${isDark ? 'border-white/5' : 'border-slate-100'}`
+              : ''
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            {pillFilters.map((pill) => {
+              const isActive = statusFilter === pill.id;
+              return (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter(pill.id);
+                    if (pill.id === 'unassigned') setIsUnassignedCollapsed(false);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition-all cursor-pointer ${
+                    isActive
+                      ? 'text-white border-transparent shadow-xs'
+                      : pill.highlightAmber
+                        ? isDark
+                          ? 'bg-amber-500/10 border-amber-500/30 text-amber-300 hover:bg-amber-500/20'
+                          : 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                        : isDark
+                          ? 'bg-[#0b0c10] border-[#252A3A] text-slate-300 hover:bg-white/5'
+                          : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                  }`}
+                  style={
+                    isActive
+                      ? {
+                          backgroundColor: 'var(--brand-primary)',
+                          color: 'var(--brand-on-primary)',
+                        }
+                      : undefined
+                  }
+                >
+                  <span>{pill.label}</span>
+                  <span
+                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
+                      isActive
+                        ? 'bg-black/20 text-current'
+                        : pill.highlightAmber
+                          ? isDark
+                            ? 'bg-amber-500/25 text-amber-200'
+                            : 'bg-amber-200/80 text-amber-900'
+                          : isDark
+                            ? 'bg-white/10 text-slate-300'
+                            : 'bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {pill.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {(searchQuery || selectedDept !== 'all' || statusFilter !== 'all') && (
             <button
               type="button"
-              onClick={handleToggleAllCards}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              onClick={() => {
+                onSearchChange?.('');
+                onDeptChange?.('all');
+                setStatusFilter('all');
+              }}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
                 isDark
-                  ? 'border-[#252A3A] bg-[#0b0c10] text-slate-300 hover:bg-white/5 hover:text-white'
-                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                  ? 'border-white/10 text-slate-300 hover:bg-white/5 hover:text-white'
+                  : 'border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
-              {allVisibleExpanded ? (
-                <>
-                  <ChevronUp className="w-3.5 h-3.5" />
-                  <span>Recolher todos</span>
-                </>
-              ) : (
-                <>
-                  <ChevronDown className="w-3.5 h-3.5" />
-                  <span>Expandir todos</span>
-                </>
-              )}
+              <X className="w-3.5 h-3.5" />
+              <span>Limpar filtros</span>
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-              isDark
-                ? 'border-white/15 bg-white/5 text-white hover:bg-white/10'
-                : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
-            }`}
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Exportar CSV</span>
-          </button>
         </div>
       </div>
 
-      {/* Visão consolidada das Sub-equipes / Turmas criadas */}
+      {/* Visão consolidada das Sub-equipes / Turmas criadas (recolhida por padrão) */}
       {visibleSubTeams.length > 0 && (
-        <div className={`p-4 sm:p-5 rounded-2xl border space-y-3 ${surfaceCardClass}`}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Layers className="w-4 h-4 text-[#F59242]" />
+        <div className={`rounded-2xl border overflow-hidden ${surfaceCardClass}`}>
+          <button
+            type="button"
+            onClick={() => setIsSubTeamsCollapsed((prev) => !prev)}
+            className="w-full px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-left cursor-pointer"
+          >
+            <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+              <Layers className="w-4 h-4 text-[#F59242] shrink-0" />
               <h3 className="text-sm font-black tracking-tight">
                 Equipes / Turmas criadas ({visibleSubTeams.length})
               </h3>
+              {isSubTeamsCollapsed && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {visibleSubTeams.slice(0, 3).map(({ subTeam }) => (
+                    <span
+                      key={subTeam.id}
+                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10.5px] font-semibold border max-w-[160px] ${
+                        isDark
+                          ? 'bg-white/5 border-white/10 text-slate-200'
+                          : 'bg-slate-100 border-slate-200 text-slate-700'
+                      }`}
+                    >
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: subTeam.color || '#9F243C' }}
+                      />
+                      <span className="truncate">{subTeam.name}</span>
+                    </span>
+                  ))}
+                  {visibleSubTeams.length > 3 && (
+                    <span className={`text-[10.5px] font-bold ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                      +{visibleSubTeams.length - 3}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
-            <span className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-              Sub-equipes configuradas por gestores e RH
-            </span>
-          </div>
+            {isSubTeamsCollapsed ? (
+              <ChevronDown className="w-4 h-4 shrink-0 opacity-70" />
+            ) : (
+              <ChevronUp className="w-4 h-4 shrink-0 opacity-70" />
+            )}
+          </button>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
-            {visibleSubTeams.map(({ subTeam, manager, managerDisplay, candidateMembers }) => (
-              <div
-                key={subTeam.id}
-                className={`p-3 rounded-xl border flex items-center justify-between gap-2.5 ${subtleBoxClass}`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span
-                    className="w-2.5 h-2.5 rounded-full shrink-0"
-                    style={{ backgroundColor: subTeam.color || '#9F243C' }}
-                  />
-                  <div className="min-w-0">
-                    <p className="text-xs font-extrabold truncate">{subTeam.name}</p>
-                    <p className={`text-[10.5px] truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                      {managerDisplay} • {subTeam.memberIds.length}{' '}
-                      {subTeam.memberIds.length === 1 ? 'integrante' : 'integrantes'}
-                    </p>
+          {!isSubTeamsCollapsed && (
+            <div className={`px-5 pb-4 pt-3 border-t grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 ${isDark ? 'border-white/5' : 'border-slate-100'}`}>
+              {visibleSubTeams.map(({ subTeam, manager, managerDisplay, candidateMembers }) => (
+                <div
+                  key={subTeam.id}
+                  className={`p-3 rounded-xl border flex items-center justify-between gap-2.5 ${subtleBoxClass}`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: subTeam.color || '#9F243C' }}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-extrabold truncate">{subTeam.name}</p>
+                      <p className={`text-[10.5px] truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                        {managerDisplay} • {subTeam.memberIds.length}{' '}
+                        {subTeam.memberIds.length === 1 ? 'integrante' : 'integrantes'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    {onSaveSubTeam && manager && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSubTeamModalState({
+                            manager,
+                            members: candidateMembers,
+                            editingSubTeam: subTeam,
+                          })
+                        }
+                        title="Editar sub-equipe"
+                        className={`p-1.5 rounded-lg cursor-pointer transition-colors ${
+                          isDark
+                            ? 'text-slate-400 hover:bg-white/10 hover:text-white'
+                            : 'text-slate-500 hover:bg-slate-200/70 hover:text-slate-900'
+                        }`}
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {onDeleteSubTeam && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (window.confirm(`Deseja excluir a sub-equipe "${subTeam.name}"?`)) {
+                            void onDeleteSubTeam(subTeam.id);
+                          }
+                        }}
+                        title="Excluir sub-equipe"
+                        className={`p-1.5 rounded-lg cursor-pointer transition-colors ${
+                          isDark
+                            ? 'text-slate-400 hover:bg-rose-500/15 hover:text-rose-400'
+                            : 'text-slate-500 hover:bg-rose-50 hover:text-rose-600'
+                        }`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
-
-                <div className="flex items-center gap-1 shrink-0">
-                  {onSaveSubTeam && manager && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSubTeamModalState({
-                          manager,
-                          members: candidateMembers,
-                          editingSubTeam: subTeam,
-                        })
-                      }
-                      title="Editar sub-equipe"
-                      className={`p-1.5 rounded-lg cursor-pointer transition-colors ${
-                        isDark
-                          ? 'text-slate-400 hover:bg-white/10 hover:text-white'
-                          : 'text-slate-500 hover:bg-slate-200/70 hover:text-slate-900'
-                      }`}
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                  {onDeleteSubTeam && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (window.confirm(`Deseja excluir a sub-equipe "${subTeam.name}"?`)) {
-                          void onDeleteSubTeam(subTeam.id);
-                        }
-                      }}
-                      title="Excluir sub-equipe"
-                      className={`p-1.5 rounded-lg cursor-pointer transition-colors ${
-                        isDark
-                          ? 'text-slate-400 hover:bg-rose-500/15 hover:text-rose-400'
-                          : 'text-slate-500 hover:bg-rose-50 hover:text-rose-600'
-                      }`}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -822,7 +950,7 @@ export const ManagerGroupsSection: React.FC<ManagerGroupsSectionProps> = ({
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
           {filtered.groups.map((group) => {
             const { manager, members, contractBreakdown, departments, operational } = group;
-            const isExpanded = !collapsedManagerIds[manager.id];
+            const isExpanded = Boolean(expandedManagerIds[manager.id]);
             const otherLeaders = allLeaders.filter((l) => l.id !== manager.id);
             const isManagerRh = Boolean(
               manager.isRh || manager.roleType === 'rh' || manager.isMasterManager
@@ -903,7 +1031,7 @@ export const ManagerGroupsSection: React.FC<ManagerGroupsSectionProps> = ({
                       <button
                         type="button"
                         onClick={() =>
-                          setCollapsedManagerIds((prev) => ({
+                          setExpandedManagerIds((prev) => ({
                             ...prev,
                             [manager.id]: !prev[manager.id],
                           }))

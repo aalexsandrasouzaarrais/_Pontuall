@@ -44,6 +44,7 @@ export interface BrandThemePreset {
   titleGradientLight?: string[];
   titleGradientDark?: string[];
   decorGradientStops?: string[];
+  calendarHeaderStops?: string[];
   highlightLight?: string;
   highlightDark?: string;
   accentTextLight?: string;

@@ -535,23 +535,32 @@ html[data-brand-custom="true"][data-brand-source="preset"] [class*=" bg-[#4a0e19
 }
 
 /* Botão "Hoje" sobre o cabeçalho em degradê do calendário no modo claro: cor sólida mais escura do tema para contraste nítido */
-html[data-brand-custom="true"][data-brand-source="preset"].light [class^="bg-[#5b0d23]" i]:not([class*="bg-[#5b0d23]/" i]),
-html[data-brand-custom="true"][data-brand-source="preset"].light [class*=" bg-[#5b0d23]" i]:not([class*="bg-[#5b0d23]/" i]),
-html[data-brand-custom="true"][data-brand-source="preset"].light [class^="bg-[#4a091b]" i]:not([class*="bg-[#4a091b]/" i]),
-html[data-brand-custom="true"][data-brand-source="preset"].light [class*=" bg-[#4a091b]" i]:not([class*="bg-[#4a091b]/" i]) {
+html[data-brand-custom="true"][data-brand-source].light [class^="bg-[#5b0d23]" i]:not([class*="bg-[#5b0d23]/" i]),
+html[data-brand-custom="true"][data-brand-source].light [class*=" bg-[#5b0d23]" i]:not([class*="bg-[#5b0d23]/" i]),
+html[data-brand-custom="true"][data-brand-source].light [class^="bg-[#4a091b]" i]:not([class*="bg-[#4a091b]/" i]),
+html[data-brand-custom="true"][data-brand-source].light [class*=" bg-[#4a091b]" i]:not([class*="bg-[#4a091b]/" i]) {
   background-color: var(--brand-primary-dark) !important;
   background-image: none !important;
   color: #ffffff !important;
 }
 
-/* 10C. Cabeçalho do calendário no modo claro preserva degradê do tema pronto (botões inline herdam a Seção 5 em cor sólida) */
-/* Especificidade (0, 7, 1) supera a Seção 5 (0, 6, 3) exclusivamente no cabeçalho claro dos Temas Prontos */
-html[data-brand-custom="true"][data-brand-source="preset"].light .calendar-header-gradient[data-calendar-header="light-gradient"][style*="linear-gradient" i][style] {
-  background: var(--brand-gradient) !important;
+/* 10C. Cabeçalho do calendário no modo claro usa o degradê completo com todas as cores do tema (presets e Minha Marca) */
+/* Especificidade (0, 7, 1) supera a Seção 5 (0, 6, 3) exclusivamente no cabeçalho claro dos temas personalizados/prontos */
+html[data-brand-custom="true"][data-brand-source].light .calendar-header-gradient[data-calendar-header="light-gradient"][style*="linear-gradient" i][style] {
+  background: var(--brand-calendar-header-gradient, var(--brand-gradient)) !important;
   background-color: var(--brand-grad-mid) !important;
   -webkit-background-clip: border-box !important;
   background-clip: border-box !important;
   box-shadow: 0 4px 16px color-mix(in srgb, var(--brand-grad-mid) 26%, transparent) !important;
+}
+
+html[data-brand-custom="true"][data-brand-source].light .calendar-header-gradient [class*="bg-[#fce5dc]" i] {
+  background-color: color-mix(in srgb, var(--brand-surface) 84%, transparent) !important;
+  backdrop-filter: blur(4px);
+}
+
+html[data-brand-custom="true"][data-brand-source].light .calendar-header-gradient [class*="text-[#e65a37]" i] {
+  color: var(--brand-highlight, var(--brand-primary)) !important;
 }
 
 /* 10D. Controles do cronômetro PJ (#670D20) em cor sólida primária e badges decorativos PJ */

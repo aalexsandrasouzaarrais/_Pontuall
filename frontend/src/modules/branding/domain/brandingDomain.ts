@@ -89,6 +89,8 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
     gradient: { start: '#6B0230', mid: '#89023E', end: '#B83B5E' },
     titleGradientLight: ['#6B0230', '#89023E', '#CC7178'],
     titleGradientDark: ['#FFD9DA', '#CC7178', '#A81E56'],
+    decorGradientStops: ['#89023E', '#CC7178', '#FFD9DA', '#FFF5F6', '#1B2021'],
+    calendarHeaderStops: ['#89023E', '#CC7178', '#FFD9DA', '#FFF5F6', '#1B2021'],
     highlightLight: '#89023E',
     highlightDark: '#E66A8E',
     accentTextLight: '#A84252',
@@ -111,6 +113,8 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
     gradient: { start: '#B51D4A', mid: '#D9335E', end: '#F7567C' },
     titleGradientLight: ['#2D2A32', '#D9335E', '#F7567C'],
     titleGradientDark: ['#FFFAE3', '#FFCAD4', '#F7567C'],
+    decorGradientStops: ['#F7567C', '#FFCAD4', '#FFFAE3', '#FCFCFC', '#2D2A32'],
+    calendarHeaderStops: ['#F7567C', '#FFCAD4', '#FFFAE3', '#FCFCFC', '#2D2A32'],
     highlightLight: '#D9335E',
     highlightDark: '#FF85A1',
     accentTextLight: '#2D2A32',
@@ -133,6 +137,8 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
     gradient: { start: '#7E0C00', mid: '#BA1200', end: '#D94626' },
     titleGradientLight: ['#031927', '#BA1200', '#508AA8'],
     titleGradientDark: ['#9DD1F1', '#508AA8', '#EE5A3A'],
+    decorGradientStops: ['#BA1200', '#508AA8', '#C8E0F4', '#9DD1F1', '#031927'],
+    calendarHeaderStops: ['#BA1200', '#508AA8', '#C8E0F4', '#9DD1F1', '#031927'],
     highlightLight: '#BA1200',
     highlightDark: '#F26B4E',
     accentTextLight: '#2F6E8F',
@@ -155,6 +161,8 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
     gradient: { start: '#502D55', mid: '#76427C', end: '#935073' },
     titleGradientLight: ['#502D55', '#935073', '#B57B52'],
     titleGradientDark: ['#F6DBC0', '#C782A4', '#935073'],
+    decorGradientStops: ['#502D55', '#F6DBC0', '#F8F4E9', '#935073'],
+    calendarHeaderStops: ['#502D55', '#F6DBC0', '#F8F4E9', '#935073'],
     highlightLight: '#502D55',
     highlightDark: '#C98BB0',
     accentTextLight: '#935073',
@@ -177,6 +185,8 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
     gradient: { start: '#03045E', mid: '#0077B6', end: '#009CC9' },
     titleGradientLight: ['#03045E', '#0077B6', '#0096C7'],
     titleGradientDark: ['#CAF0F8', '#90E0EF', '#0096C7'],
+    decorGradientStops: ['#03045E', '#90E0EF', '#CAF0F8', '#0077B6'],
+    calendarHeaderStops: ['#03045E', '#90E0EF', '#CAF0F8', '#0077B6'],
     highlightLight: '#0077B6',
     highlightDark: '#48CAE4',
     accentTextLight: '#03045E',
@@ -199,6 +209,8 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
     gradient: { start: '#5E1F25', mid: '#8D3A3C', end: '#9E7652' },
     titleGradientLight: ['#3B1319', '#8D3A3C', '#7B694E'],
     titleGradientDark: ['#E3D2BC', '#C6B39A', '#B85456'],
+    decorGradientStops: ['#280B0F', '#3B1319', '#8D3A3C', '#C6B39A', '#7B694E'],
+    calendarHeaderStops: ['#280B0F', '#3B1319', '#8D3A3C', '#C6B39A', '#7B694E'],
     highlightLight: '#8D3A3C',
     highlightDark: '#D48A7E',
     accentTextLight: '#7B694E',
@@ -227,6 +239,7 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
     titleGradientLight: ['#1F2A05', '#3D520B', '#648215'],
     titleGradientDark: ['#648215', '#8FB61F', '#B4D944', '#D6EE8D', '#F1FBD3'],
     decorGradientStops: ['#1F2A05', '#3D520B', '#648215', '#8FB61F', '#B4D944', '#D6EE8D', '#F1FBD3'],
+    calendarHeaderStops: ['#1F2A05', '#3D520B', '#648215', '#B4D944', '#F1FBD3', '#8FB61F'],
     highlightLight: '#3D520B',
     highlightDark: '#8FB61F',
     accentTextLight: '#648215',
@@ -249,6 +262,8 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
     gradient: { start: '#450C3F', mid: '#8E2D66', end: '#A33E79' },
     titleGradientLight: ['#450C3F', '#A33E79', '#5B7A29'],
     titleGradientDark: ['#D9EFBD', '#B9D175', '#D46FA6'],
+    decorGradientStops: ['#450C3F', '#A33E79', '#F5FBDA', '#D9EFBD', '#B9D175'],
+    calendarHeaderStops: ['#450C3F', '#A33E79', '#F5FBDA', '#D9EFBD', '#B9D175'],
     highlightLight: '#8E2D66',
     highlightDark: '#DF7CB3',
     accentTextLight: '#5B7A29',
@@ -271,6 +286,8 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
     gradient: { start: '#27153D', mid: '#33737E', end: '#4E96A3' },
     titleGradientLight: ['#27153D', '#3E828E', '#B8545A'],
     titleGradientDark: ['#F6B6B7', '#A6C9B6', '#5BA6B2'],
+    decorGradientStops: ['#27153D', '#F6B6B7', '#FFEBED', '#A6C9B6', '#3E828E'],
+    calendarHeaderStops: ['#27153D', '#F6B6B7', '#FFEBED', '#A6C9B6', '#3E828E'],
     highlightLight: '#2E6B76',
     highlightDark: '#6EC2CE',
     accentTextLight: '#B8545A',
@@ -294,6 +311,7 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
     titleGradientLight: ['#2A120A', '#6B2A16', '#B5532E'],
     titleGradientDark: ['#F4E3CC', '#D9925B', '#B5532E'],
     decorGradientStops: ['#2A120A', '#6B2A16', '#B5532E', '#D9925B', '#F4E3CC'],
+    calendarHeaderStops: ['#2A120A', '#6B2A16', '#B5532E', '#F4E3CC', '#D9925B'],
     highlightLight: '#B5532E',
     highlightDark: '#D9925B',
     accentTextLight: '#6B2A16',
@@ -322,6 +340,7 @@ export const BRAND_THEME_PRESETS: BrandThemePreset[] = [
     titleGradientLight: ['#CA3537', '#DC5C34', '#B57C18', '#558F3E', '#1E7E96'],
     titleGradientDark: ['#CA3537', '#FA855A', '#FFDE97', '#F6FFEA', '#61C4DB'],
     decorGradientStops: ['#CA3537', '#FA855A', '#FFDE97', '#F6FFEA', '#61C4DB'],
+    calendarHeaderStops: ['#CA3537', '#FA855A', '#FFDE97', '#F6FFEA', '#61C4DB'],
     highlightLight: '#CA3537',
     highlightDark: '#FA855A',
     accentTextLight: '#1E7E96',
@@ -611,6 +630,13 @@ export function buildBrandingCssVariables(
   const decorStops = preset?.decorGradientStops?.length
     ? preset.decorGradientStops
     : [gradStart, gradMid, accentText];
+  const calendarHeaderStops = preset?.calendarHeaderStops?.length
+    ? preset.calendarHeaderStops
+    : Array.from(
+        new Set(
+          [primaryDark, primary, accent, safe.palette.background, secondary].filter(Boolean)
+        )
+      );
   const presetBg =
     mode === 'dark'
       ? preset?.darkBackground || '#0F1117'
@@ -637,6 +663,7 @@ export function buildBrandingCssVariables(
     '--brand-gradient-on': gradOn,
     '--brand-title-gradient': buildLinearGradient('90deg', titleStops, 52),
     '--brand-decor-gradient': buildLinearGradient('90deg', decorStops, 52),
+    '--brand-calendar-header-gradient': buildLinearGradient('90deg', calendarHeaderStops, 50),
     '--brand-highlight': highlightColor,
     '--brand-accent-text': accentText,
     '--brand-preset-bg': presetBg,

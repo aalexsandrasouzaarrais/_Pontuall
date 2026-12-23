@@ -1077,7 +1077,7 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
                   <div
                     className="h-2.5 w-full rounded-full"
                     style={{
-                      backgroundImage: `linear-gradient(90deg, ${activePrimary}, ${draft.palette.accent})`,
+                      backgroundImage: `linear-gradient(90deg, ${activePrimary}, ${draft.palette.accent}, ${draft.palette.background}, ${draft.palette.secondary})`,
                     }}
                   />
                 </div>

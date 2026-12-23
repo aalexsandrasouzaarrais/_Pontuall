@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, Edit3, Layers, Plus, Trash2, Users } from 'lucide-react';
+import { AlertTriangle, Edit3, Layers, Plus, Trash2, Users, X } from 'lucide-react';
 import { Employee } from '@/types';
 import { TeamSubGroup } from '@/shared/utils/teamGroupUtils';
 import { SubTeamEditorModal } from './SubTeamEditorModal';
@@ -32,6 +32,7 @@ export const ManagerSubTeamsSection: React.FC<ManagerSubTeamsSectionProps> = ({
 }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTeam, setEditingTeam] = useState<TeamSubGroup | null>(null);
+  const [dismissedFallbackNotice, setDismissedFallbackNotice] = useState(false);
 
   const myMembers = useMemo(
     () =>
@@ -106,18 +107,31 @@ export const ManagerSubTeamsSection: React.FC<ManagerSubTeamsSectionProps> = ({
         </button>
       </div>
 
-      {usingLocalFallback && (
+      {usingLocalFallback && !dismissedFallbackNotice && (
         <div
-          className={`p-3.5 rounded-2xl border flex items-start gap-2.5 text-xs ${
+          className={`p-3.5 rounded-2xl border flex items-start justify-between gap-3 text-xs ${
             isDark
               ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
               : 'bg-amber-50 border-amber-300 text-amber-900'
           }`}
         >
-          <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-          <p className="leading-relaxed">
-            <strong>Modo local ativo:</strong> A tabela <code className="font-mono">TAB_Grupo_Equipe</code> ainda não foi criada no Supabase, então as equipes estão salvas apenas neste navegador. Execute <code className="font-mono">backend/scripts/20_grupos_equipes.sql</code> no SQL Editor do Supabase para sincronizar entre Gestor e RH.
-          </p>
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+            <p className="leading-relaxed">
+              <strong>Modo local ativo:</strong> A tabela <code className="font-mono">TAB_Grupo_Equipe</code> ainda não foi criada no Supabase, então as equipes estão salvas apenas neste navegador. Execute <code className="font-mono">backend/scripts/20_grupos_equipes.sql</code> no SQL Editor do Supabase para sincronizar entre Gestor e RH.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDismissedFallbackNotice(true)}
+            title="Ocultar aviso"
+            aria-label="Ocultar aviso de modo local"
+            className={`p-1 rounded-lg shrink-0 cursor-pointer transition-colors ${
+              isDark ? 'text-amber-300/70 hover:bg-white/10 hover:text-amber-100' : 'text-amber-700/70 hover:bg-amber-200/70 hover:text-amber-950'
+            }`}
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
