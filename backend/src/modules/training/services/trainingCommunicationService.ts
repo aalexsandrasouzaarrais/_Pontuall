@@ -125,6 +125,31 @@ export function getMailTransporter(): Transporter | null {
   return cachedTransporter;
 }
 
+export const DEFAULT_TRAINING_APP_URL = 'https://pontuall.vercel.app';
+const VERCEL_PREVIEW_HOST_REGEX = /-git-[a-z0-9-]+\.vercel\.app$/i;
+const LOCAL_HOST_REGEX = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\d+\.\d+\.\d+\.\d+)$/i;
+
+export function resolveTrainingAppUrl(rawUrl?: string | null): string {
+  const fallback = `${DEFAULT_TRAINING_APP_URL}/?open=trainings`;
+  const clean = sanitizeHttpUrl(rawUrl);
+  if (!clean) return fallback;
+  try {
+    const parsed = new URL(clean);
+    if (
+      VERCEL_PREVIEW_HOST_REGEX.test(parsed.hostname) ||
+      LOCAL_HOST_REGEX.test(parsed.hostname)
+    ) {
+      return fallback;
+    }
+    if (!parsed.searchParams.has('open')) {
+      parsed.searchParams.set('open', 'trainings');
+    }
+    return parsed.toString();
+  } catch {
+    return fallback;
+  }
+}
+
 export function sanitizeHttpUrl(rawUrl?: string | null): string | null {
   if (typeof rawUrl !== 'string') return null;
   const trimmed = rawUrl.trim();
@@ -239,7 +264,7 @@ export function buildDispatchCopy(params: {
       ? `Resta 1 de ${maxSeats} vagas — sem lista de espera`
       : `Restam ${remainingSeats} de ${maxSeats} vagas — sem lista de espera`;
 
-  const cleanAppUrl = sanitizeHttpUrl(appUrl);
+  const cleanAppUrl = appUrl ? resolveTrainingAppUrl(appUrl) : '';
   const lines = [
     `*Novo Treinamento*`,
     `*${training.Nme_Titulo}*`,
@@ -304,7 +329,7 @@ export function buildDispatchEmailHtml(params: {
         : 'Treinamento Obrigatório'
       : ''
   );
-  const safeAppUrl = escapeHtml(sanitizeHttpUrl(params.appUrl) || '#');
+  const safeAppUrl = escapeHtml(params.appUrl ? resolveTrainingAppUrl(params.appUrl) : '#');
 
   const text = [
     `Olá, ${params.recipientName || 'Colaborador(a)'}!`,

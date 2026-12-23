@@ -1,5 +1,5 @@
 import { getTodayDateString, evaluatePunchTolerance, formatDateBR, formatMinutesToHoursString, normalizeDateToISO } from '@/shared/utils/dateUtils';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useLayoutEffect } from 'react';
 import { 
   EmployeeSidebar 
 } from '@/shared/components/EmployeeSidebar';
@@ -346,7 +346,38 @@ function AppContent() {
     return 'manager';
   });
 
+  const lastAppliedBrandSigRef = React.useRef<string>('');
+
+  const applyCachedBrandingSync = (user: Employee) => {
+    const userId = user?.id;
+    if (!userId) return;
+    const companyId = user.companyId || null;
+    const isRhOrMaster = canEditTeamBranding(user);
+    const isSectorManager = canEditManagerTeamBranding(user);
+    const cachedIndividual = loadCachedCompanyBranding(userId);
+    const cachedManagerTeam = isRhOrMaster
+      ? null
+      : isSectorManager
+        ? loadCachedManagerTeamBranding(userId)
+        : loadCachedUserInheritedManagerBranding(userId);
+    const cachedCompany = companyId ? loadCachedTeamBranding(companyId) : null;
+    const effective = resolveEffectiveBranding({
+      individual: cachedIndividual,
+      managerTeam: cachedManagerTeam,
+      company: cachedCompany,
+      userId,
+    });
+    const runtimeState = toBrandRuntimeState(effective.config);
+    lastAppliedBrandSigRef.current = `${userId}:${effective.source}:${JSON.stringify(effective.config)}`;
+    setManagerTeamBranding(cachedManagerTeam);
+    setTeamBranding(cachedCompany);
+    setCompanyBranding(effective.config);
+    setBrandingSource(effective.source);
+    setBranding(runtimeState, userId);
+  };
+
   const handleLoginSuccess = (user: Employee, role: 'manager' | 'employee') => {
+    applyCachedBrandingSync(user);
     setActiveEmployee(user);
     setCurrentRole(role);
     setEmployeeTab('overview');
@@ -439,9 +470,10 @@ function AppContent() {
     return effective.source;
   });
 
-  // Sincronização White Label Opção C (Individual > Equipe do Gestor > Empresa/RH > Padrão Pontual)
-  useEffect(() => {
+  // Hidratação síncrona do cache White Label antes da pintura (evita flash do Padrão Pontual)
+  useLayoutEffect(() => {
     if (!isAuthenticated || !activeEmployee?.id) {
+      lastAppliedBrandSigRef.current = '';
       clearBranding();
       setManagerTeamBranding(null);
       setTeamBranding(null);
@@ -466,12 +498,36 @@ function AppContent() {
       company: cachedCompany,
       userId,
     });
+    const initialSig = `${userId}:${initialEffective.source}:${JSON.stringify(initialEffective.config)}`;
 
     setManagerTeamBranding(cachedManagerTeam);
     setTeamBranding(cachedCompany);
-    setCompanyBranding(initialEffective.config);
-    setBrandingSource(initialEffective.source);
-    setBranding(toBrandRuntimeState(initialEffective.config));
+    if (lastAppliedBrandSigRef.current !== initialSig) {
+      lastAppliedBrandSigRef.current = initialSig;
+      setCompanyBranding(initialEffective.config);
+      setBrandingSource(initialEffective.source);
+      setBranding(toBrandRuntimeState(initialEffective.config), userId);
+    }
+  }, [
+    isAuthenticated,
+    activeEmployee?.id,
+    activeEmployee?.companyId,
+    activeEmployee?.roleType,
+    activeEmployee?.isRh,
+    activeEmployee?.isMasterManager,
+    activeManagerIdsKey,
+    setBranding,
+    clearBranding,
+  ]);
+
+  // Sincronização silenciosa em segundo plano com o Supabase (Opção C: Individual > Equipe > Empresa > Padrão)
+  useEffect(() => {
+    if (!isAuthenticated || !activeEmployee?.id) return;
+
+    const userId = activeEmployee.id;
+    const companyId = activeEmployee.companyId || null;
+    const isRhOrMaster = canEditTeamBranding(activeEmployee);
+    const isSectorManager = canEditManagerTeamBranding(activeEmployee);
 
     let cancelled = false;
     resolveUserBrandingSupabase({
@@ -484,9 +540,13 @@ function AppContent() {
       if (cancelled) return;
       setManagerTeamBranding(remote.managerTeam);
       setTeamBranding(remote.company);
-      setCompanyBranding(remote.config);
-      setBrandingSource(remote.source);
-      setBranding(toBrandRuntimeState(remote.config));
+      const remoteSig = `${userId}:${remote.source}:${JSON.stringify(remote.config)}`;
+      if (lastAppliedBrandSigRef.current !== remoteSig) {
+        lastAppliedBrandSigRef.current = remoteSig;
+        setCompanyBranding(remote.config);
+        setBrandingSource(remote.source);
+        setBranding(toBrandRuntimeState(remote.config), userId);
+      }
     });
 
     return () => {
@@ -501,7 +561,6 @@ function AppContent() {
     activeEmployee?.isMasterManager,
     activeManagerIdsKey,
     setBranding,
-    clearBranding,
   ]);
 
   const customHeaderBrandName = getCustomBrandHeaderName(branding?.appName);
@@ -827,7 +886,7 @@ function AppContent() {
     isChatOpen: isChatModalOpen || isChatViewActive || (currentRole === 'employee' && employeeTab === 'chat'),
   });
 
-  // Abre o Chat automaticamente ao tocar em uma notificação Web Push (?open=chat ou evento do Service Worker)
+  // Abre o Chat ou Treinamentos automaticamente ao acessar deep link (?open=chat / ?open=trainings) ou clicar em notificação Web Push
   React.useEffect(() => {
     if (typeof window === 'undefined' || !isAuthenticated) return;
 
@@ -840,10 +899,23 @@ function AppContent() {
       resetUnreadChatCount();
     };
 
+    const openTrainingsScreen = () => {
+      if (currentRole === 'manager') {
+        setManagerActiveTab('treinamentos');
+      } else {
+        setEmployeeTab('trainings');
+      }
+    };
+
     try {
       const currentUrl = new URL(window.location.href);
-      if (currentUrl.searchParams.get('open') === 'chat') {
-        openChatScreen();
+      const openParam = currentUrl.searchParams.get('open');
+      if (openParam === 'chat' || openParam === 'trainings') {
+        if (openParam === 'chat') {
+          openChatScreen();
+        } else {
+          openTrainingsScreen();
+        }
         currentUrl.searchParams.delete('open');
         const cleanSearch = currentUrl.searchParams.toString();
         const cleanUrl = `${currentUrl.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${currentUrl.hash}`;
@@ -854,11 +926,12 @@ function AppContent() {
     if (!('serviceWorker' in navigator)) return;
 
     const handleServiceWorkerMessage = (event: MessageEvent) => {
-      if (
-        event.data?.type === 'PONTUAL_NOTIFICATION_CLICK' &&
-        String(event.data?.data?.url || '').includes('open=chat')
-      ) {
+      if (event.data?.type !== 'PONTUAL_NOTIFICATION_CLICK') return;
+      const targetUrl = String(event.data?.data?.url || '');
+      if (targetUrl.includes('open=chat')) {
         openChatScreen();
+      } else if (targetUrl.includes('open=trainings')) {
+        openTrainingsScreen();
       }
     };
 

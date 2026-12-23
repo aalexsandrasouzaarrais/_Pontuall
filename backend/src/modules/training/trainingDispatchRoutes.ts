@@ -22,6 +22,7 @@ import {
   insertNotificationsBatch,
   resolveCollaboratorEmail,
   resolveDirectLeaderIds,
+  resolveTrainingAppUrl,
   sanitizeHttpUrl,
   sendMailBatchTracked,
   sendMailSafe,
@@ -226,7 +227,7 @@ trainingDispatchRoutes.post(
       const { data: recipientsData } = await colabQuery;
       const recipients = (recipientsData || []) as CollaboratorContactRow[];
 
-      const appUrl = getTrustedAppUrl();
+      const appUrl = resolveTrainingAppUrl(getTrustedAppUrl());
       const copy = buildDispatchCopy({
         training,
         remainingSeats,

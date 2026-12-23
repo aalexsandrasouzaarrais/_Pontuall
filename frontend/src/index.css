@@ -1378,3 +1378,24 @@ html[data-brand-custom="true"].light .freq-card-atestados .freq-card-label {
   color: var(--brand-accent-text) !important;
 }
 
+/* 10M. Botões "+N escalas" com cor secundária em Temas Prontos e Minha Marca (Padrão Pontual preservado) */
+html[data-brand-custom="true"] button.orbit-more-shifts-btn,
+html[data-brand-custom="true"][data-brand-source] button.orbit-more-shifts-btn {
+  background-color: var(--brand-secondary) !important;
+  background-image: none !important;
+  color: var(--brand-on-secondary) !important;
+  border-color: color-mix(in srgb, var(--brand-secondary) 75%, transparent) !important;
+}
+
+html[data-brand-custom="true"] button.orbit-more-shifts-btn:hover,
+html[data-brand-custom="true"][data-brand-source] button.orbit-more-shifts-btn:hover {
+  background-color: color-mix(in srgb, var(--brand-secondary) 88%, var(--brand-on-secondary)) !important;
+  border-color: var(--brand-secondary) !important;
+}
+
+/* 10N. Bolinha semântica "Operacional / Presencial" na legenda sempre vermelha (independe do tema) */
+.legend-dot-presencial {
+  background-color: #96183c !important;
+  box-shadow: 0 0 8px #96183c !important;
+}
+

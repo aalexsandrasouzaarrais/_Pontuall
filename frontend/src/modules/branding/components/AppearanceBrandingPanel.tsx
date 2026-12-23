@@ -36,6 +36,7 @@ import {
   canEditTeamBranding,
   getCustomBrandHeaderName,
   getFontOption,
+  hasCustomVisualTheme,
   isDefaultPontualBranding,
   isValidHexColor,
   normalizeBrandAppName,
@@ -191,6 +192,51 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
   const previewVars = useMemo(() => buildBrandingCssVariables(draft, previewMode), [draft, previewMode]);
   const previewActiveIcon = resolveBrandIconForMode(draft, previewMode);
   const isAlreadyDefault = useMemo(() => isDefaultPontualBranding(draft), [draft]);
+
+  const customCompanyTheme = useMemo(() => {
+    if (!teamBranding || teamBranding.presetId) return null;
+    const clean = normalizeDraftIcons(sanitizeBrandingConfig(teamBranding, currentUser.id));
+    const hasCustomName = clean.appName.trim().toLowerCase() !== 'pontual';
+    const hasCustomIcon = Boolean(clean.logoLightUrl || clean.logoDarkUrl || clean.faviconUrl);
+    if (!hasCustomVisualTheme(clean) && !hasCustomName && !hasCustomIcon) return null;
+    return clean;
+  }, [teamBranding, currentUser.id]);
+
+  const customCompanySwatches = useMemo(() => {
+    if (!customCompanyTheme) return [];
+    const raw = [
+      customCompanyTheme.palette.primary,
+      customCompanyTheme.palette.secondary,
+      customCompanyTheme.palette.accent,
+      customCompanyTheme.palette.background,
+      customCompanyTheme.palette.darkBackground || '#0B0B0E',
+    ];
+    return Array.from(new Set(raw.map((hex) => hex.toUpperCase()))).slice(0, 5);
+  }, [customCompanyTheme]);
+
+  const isCustomCompanyThemeSelected = useMemo(() => {
+    if (!customCompanyTheme || draft.presetId) return false;
+    return (
+      draft.appName === customCompanyTheme.appName &&
+      draft.fontFamily === customCompanyTheme.fontFamily &&
+      draft.logoLightUrl === customCompanyTheme.logoLightUrl &&
+      draft.logoDarkUrl === customCompanyTheme.logoDarkUrl &&
+      draft.palette.primary.toUpperCase() === customCompanyTheme.palette.primary.toUpperCase() &&
+      draft.palette.secondary.toUpperCase() === customCompanyTheme.palette.secondary.toUpperCase() &&
+      draft.palette.accent.toUpperCase() === customCompanyTheme.palette.accent.toUpperCase() &&
+      draft.palette.background.toUpperCase() === customCompanyTheme.palette.background.toUpperCase() &&
+      (draft.palette.darkBackground || '#0B0B0E').toUpperCase() ===
+        (customCompanyTheme.palette.darkBackground || '#0B0B0E').toUpperCase() &&
+      draft.palette.surface.toUpperCase() === customCompanyTheme.palette.surface.toUpperCase()
+    );
+  }, [customCompanyTheme, draft]);
+
+  const handleSelectCompanyTheme = () => {
+    if (!customCompanyTheme) return;
+    setAppNameInput(customCompanyTheme.appName);
+    setHexInputs(extractHexMap(customCompanyTheme.palette));
+    updateDraft(customCompanyTheme);
+  };
 
   const updateDraft = (next: CompanyBrandingConfig) => {
     setDraft(next);
@@ -768,6 +814,72 @@ export const AppearanceBrandingPanel: React.FC<AppearanceBrandingPanelProps> = (
                       </button>
                     );
                   })}
+
+                  {customCompanyTheme && (
+                    <button
+                      type="button"
+                      onClick={handleSelectCompanyTheme}
+                      className={`text-left p-3.5 rounded-2xl border transition-all cursor-pointer relative group ${
+                        isCustomCompanyThemeSelected
+                          ? 'shadow-sm'
+                          : isDark
+                          ? 'bg-white/[0.03] border-white/10 hover:border-white/25'
+                          : 'bg-white border-slate-200 hover:border-slate-300'
+                      }`}
+                      style={
+                        isCustomCompanyThemeSelected
+                          ? {
+                              borderColor: customCompanyTheme.palette.primary,
+                              backgroundColor: isDark
+                                ? `${customCompanyTheme.palette.primary}22`
+                                : `${customCompanyTheme.palette.primary}14`,
+                            }
+                          : undefined
+                      }
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-2.5">
+                        <div className="flex items-center gap-1.5">
+                          {customCompanySwatches.map((hex, idx) => (
+                            <span
+                              key={`company-rh-${idx}`}
+                              className="w-4 h-4 rounded-full border border-black/15 dark:border-white/20 shadow-xs"
+                              style={{ backgroundColor: hex }}
+                              title={hex}
+                            />
+                          ))}
+                        </div>
+
+                        {isCustomCompanyThemeSelected && (
+                          <span
+                            className="w-5 h-5 rounded-full flex items-center justify-center shrink-0 shadow-xs"
+                            style={{
+                              backgroundColor: customCompanyTheme.palette.primary,
+                              color: pickReadableTextColor(customCompanyTheme.palette.primary),
+                            }}
+                          >
+                            <Check className="w-3 h-3 stroke-[3]" />
+                          </span>
+                        )}
+                      </div>
+
+                      <p
+                        className={`text-sm font-bold leading-tight truncate ${
+                          isDark ? 'text-white' : 'text-slate-900'
+                        }`}
+                      >
+                        {customCompanyTheme.appName.trim().toLowerCase() !== 'pontual'
+                          ? customCompanyTheme.appName
+                          : 'Tema da Empresa'}
+                      </p>
+                      <p
+                        className={`text-[11px] mt-0.5 ${
+                          isDark ? 'text-slate-400' : 'text-slate-500'
+                        }`}
+                      >
+                        Tema da empresa • RH
+                      </p>
+                    </button>
+                  )}
                 </div>
               </div>
             )}

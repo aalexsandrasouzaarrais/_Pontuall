@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import React, { createContext, useContext, useState, useLayoutEffect, useCallback, useRef } from 'react';
 import { safeStorage } from '../utils/safeStorage';
 
 export type ThemeMode = 'light' | 'dark';
@@ -16,22 +16,94 @@ export interface BrandRuntimeState {
   isCustom: boolean;
 }
 
+interface StoredBrandRuntimeSnapshot {
+  userId?: string | null;
+  state: BrandRuntimeState;
+}
+
 interface ThemeContextType {
   theme: ThemeMode;
   isDark: boolean;
   toggleTheme: () => void;
   setTheme: (theme: ThemeMode) => void;
   branding: BrandRuntimeState | null;
-  setBranding: (next: BrandRuntimeState | null) => void;
+  setBranding: (next: BrandRuntimeState | null, ownerUserId?: string | null) => void;
   clearBranding: () => void;
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 const THEME_STORAGE_KEY = 'pontual_theme_preference';
+const ACTIVE_BRAND_RUNTIME_KEY = 'pontual_active_brand_runtime_v1';
 const DEFAULT_FAVICON_HREF = '/logo_pontual_transparente.png';
 const DEFAULT_DOCUMENT_TITLE = 'Pontual | Gestão de Escalas & Ponto';
 const BRAND_FONT_LINK_ID = 'pontual-brand-font';
+
+function readActiveSessionUserId(): string | null {
+  try {
+    const rawUser = safeStorage.getItem('pontual_active_user');
+    if (!rawUser) return null;
+    const parsed = JSON.parse(rawUser);
+    const id = parsed?.Idf_Colaborador || parsed?.id;
+    return typeof id === 'string' && id.trim() ? id.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadCachedRuntimeBranding(): BrandRuntimeState | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const activeUserId = readActiveSessionUserId();
+    if (!activeUserId) return null;
+    const raw = window.localStorage.getItem(ACTIVE_BRAND_RUNTIME_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredBrandRuntimeSnapshot | BrandRuntimeState;
+    if (!parsed || typeof parsed !== 'object') return null;
+    if ('state' in parsed && parsed.state && typeof parsed.state === 'object') {
+      if (parsed.userId && parsed.userId !== activeUserId) return null;
+      return parsed.state;
+    }
+    return parsed as BrandRuntimeState;
+  } catch {
+    return null;
+  }
+}
+
+function persistRuntimeBranding(next: BrandRuntimeState | null, ownerUserId?: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!next) {
+      window.localStorage.removeItem(ACTIVE_BRAND_RUNTIME_KEY);
+      return;
+    }
+    const resolvedUserId =
+      typeof ownerUserId === 'string' && ownerUserId.trim()
+        ? ownerUserId.trim()
+        : readActiveSessionUserId();
+    const payload: StoredBrandRuntimeSnapshot = {
+      userId: resolvedUserId,
+      state: next,
+    };
+    try {
+      window.localStorage.setItem(ACTIVE_BRAND_RUNTIME_KEY, JSON.stringify(payload));
+    } catch {
+      // Caso ícones base64 excedam a quota do localStorage, salva snapshot leve para evitar flash de cores
+      const lightPayload: StoredBrandRuntimeSnapshot = {
+        userId: resolvedUserId,
+        state: {
+          ...next,
+          logoLightUrl: null,
+          logoDarkUrl: null,
+          faviconUrl: null,
+        },
+      };
+      window.localStorage.setItem(ACTIVE_BRAND_RUNTIME_KEY, JSON.stringify(lightPayload));
+    }
+  } catch {
+    // Ignora falhas de storage
+  }
+}
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [theme, setThemeState] = useState<ThemeMode>(() => {
@@ -46,8 +118,14 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return 'dark'; // Dark como padrão oficial do sistema
   });
 
-  const [branding, setBrandingState] = useState<BrandRuntimeState | null>(null);
-  const appliedCssKeysRef = useRef<string[]>([]);
+  const [branding, setBrandingState] = useState<BrandRuntimeState | null>(() =>
+    loadCachedRuntimeBranding()
+  );
+  const appliedCssKeysRef = useRef<string[]>(
+    typeof window !== 'undefined' && Array.isArray((window as any).__pontualPreAppliedBrandVars)
+      ? ([...(window as any).__pontualPreAppliedBrandVars] as string[])
+      : []
+  );
 
   const setTheme = useCallback((newTheme: ThemeMode) => {
     setThemeState(newTheme);
@@ -70,15 +148,23 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   }, []);
 
-  const setBranding = useCallback((next: BrandRuntimeState | null) => {
-    setBrandingState(next);
-  }, []);
+  const setBranding = useCallback(
+    (next: BrandRuntimeState | null, ownerUserId?: string | null) => {
+      setBrandingState(next);
+      persistRuntimeBranding(next, ownerUserId);
+    },
+    []
+  );
 
   const clearBranding = useCallback(() => {
     setBrandingState(null);
+    persistRuntimeBranding(null);
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (typeof window !== 'undefined' && '__pontualPreAppliedBrandVars' in window) {
+      delete (window as any).__pontualPreAppliedBrandVars;
+    }
     const root = document.documentElement;
     if (theme === 'dark') {
       root.classList.add('dark');

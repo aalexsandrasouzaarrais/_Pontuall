@@ -14,6 +14,7 @@ import {
   insertNotificationsBatch,
   normalizeChannels,
   resolveCollaboratorEmail,
+  resolveTrainingAppUrl,
   SEAT_OCCUPYING_STATUSES,
   sendMailBatchTracked,
   sendMailSafe,
@@ -184,7 +185,7 @@ export default async function handler(req, res) {
     const { data: recipientsData } = await colabQuery;
     const recipients = recipientsData || [];
 
-    const appUrl = getTrustedAppUrl();
+    const appUrl = resolveTrainingAppUrl(getTrustedAppUrl());
     const copy = buildDispatchCopy({ training, remainingSeats, appUrl, customNote });
     const channelsSent = [];
     let emailStats;
